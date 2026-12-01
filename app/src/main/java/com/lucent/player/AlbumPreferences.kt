@@ -69,6 +69,27 @@ class AlbumPreferences(context: Context) {
         private set
     var sortDescending by mutableStateOf(prefs.getBoolean("sortDescending", true))
         private set
+    private var otherSorts by mutableStateOf(LibraryTab.entries.drop(1).associateWith { tab ->
+        val mode = AlbumSort.from(prefs.getString("${tab.page}SortMode", sortMode.key))
+        LibrarySort(mode.takeIf { it in tab.sortModes } ?: AlbumSort.MODIFIED,
+            prefs.getBoolean("${tab.page}SortDescending", sortDescending))
+    })
+
+    internal fun librarySort(tab: LibraryTab): LibrarySort =
+        if (tab == LibraryTab.PHOTOS) LibrarySort(sortMode, sortDescending) else otherSorts.getValue(tab)
+
+    internal fun updateLibrarySort(tab: LibraryTab, mode: AlbumSort) {
+        require(mode in tab.sortModes)
+        if (tab == LibraryTab.PHOTOS) {
+            updateSort(mode)
+        } else {
+            val next = librarySort(tab).change(mode)
+            check(prefs.edit().putString("${tab.page}SortMode", next.mode.key)
+                .putBoolean("${tab.page}SortDescending", next.descending).commit())
+            otherSorts = otherSorts + (tab to next)
+        }
+    }
+
     // Legacy v1.5.0 shared image/video folder. Never silently reuse it for music.
     var downloadTree by mutableStateOf(prefs.getString("downloadTree", "").orEmpty())
         private set
@@ -178,6 +199,10 @@ class AlbumPreferences(context: Context) {
         .put("seed", style.seed).put("black", style.black).put("font", style.font.toDouble()).put("weight", style.weight)
         .put("weightCustom", style.customWeight).put("glass", style.glass).put("translucent", style.translucent).put("motion", style.motion).put("haptics", style.haptics)
         .put("columns", columns).put("folderColumns", folderColumns).put("showMediaNames", showMediaNames).put("compactMediaNames", compactMediaNames).put("sortMode", sortMode.key).put("sortDescending", sortDescending).put("predictive", predictive).put("privacy", privacy).put("refresh", refresh)
+        .put("librarySorts", JSONObject().apply {
+            for ((tab, sort) in otherSorts) put(tab.page, JSONObject()
+                .put("mode", sort.mode.key).put("descending", sort.descending))
+        })
         .put("musicMiniPlayer", musicMiniPlayer).put("musicMiniRecovery", musicMiniRecovery.key)
         .put("musicKeepBackground", musicKeepBackground)
         .put("musicProgressWavy", musicProgressWavy)
@@ -197,6 +222,13 @@ class AlbumPreferences(context: Context) {
         val newPrivacy = json.getBoolean("privacy"); val newRefresh = json.getInt("refresh")
         val newSort = AlbumSort.from(json.optString("sortMode", "modified"))
         val newDescending = json.optBoolean("sortDescending", true)
+        val importedSorts = json.optJSONObject("librarySorts")
+        val newOtherSorts = otherSorts.keys.associateWith { tab ->
+            val saved = importedSorts?.optJSONObject(tab.page)
+            val mode = AlbumSort.from(saved?.optString("mode", newSort.key) ?: newSort.key)
+            LibrarySort(mode.takeIf { it in tab.sortModes } ?: AlbumSort.MODIFIED,
+                saved?.optBoolean("descending", newDescending) ?: newDescending)
+        }
         val newShowNames = json.optBoolean("showMediaNames", false)
         val newCompactNames = json.optBoolean("compactMediaNames", false)
         val newMusicMini = json.optBoolean("musicMiniPlayer", true)
@@ -225,6 +257,12 @@ class AlbumPreferences(context: Context) {
             .putBoolean("musicLyricsStagger", newLyricStagger)
             .putString("musicLyricKaraoke", newLyricKaraoke.key)
             .putString("sortMode", newSort.key).putBoolean("sortDescending", newDescending)
+            .apply {
+                for ((tab, sort) in newOtherSorts) {
+                    putString("${tab.page}SortMode", sort.mode.key)
+                    putBoolean("${tab.page}SortDescending", sort.descending)
+                }
+            }
             .putBoolean("predictive", newPredictive).putBoolean("privacy", newPrivacy)
             .putInt("refresh", newRefresh).remove("cacheThreshold").commit())
         style = value; columns = newColumns; folderColumns = newFolderColumns
@@ -236,7 +274,7 @@ class AlbumPreferences(context: Context) {
         musicLyricsCenter = newLyricCenter; musicLyricsBlur = newLyricBlur
         musicLyricsStagger = newLyricStagger
         musicLyricKaraoke = newLyricKaraoke
-        sortMode = newSort; sortDescending = newDescending; predictive = newPredictive; privacy = newPrivacy; refresh = newRefresh
+        sortMode = newSort; sortDescending = newDescending; otherSorts = newOtherSorts; predictive = newPredictive; privacy = newPrivacy; refresh = newRefresh
     }
     fun setIcon(context: Context, value: Int) {
         require(value in 0..2)

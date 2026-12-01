@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import kotlinx.coroutines.Dispatchers
@@ -47,12 +48,34 @@ internal fun mediaReadPermissions(): Array<String> = when {
     else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 }
 
-internal const val MUSIC_PAGE = "music"
+internal enum class LibraryTab(val page: String, val label: String) {
+    PHOTOS("photos", "照片"),
+    ALBUMS("albums", "图集"),
+    MUSIC("music", "音乐");
+
+    val sortModes: List<AlbumSort> get() = if (this == MUSIC)
+        listOf(AlbumSort.MODIFIED, AlbumSort.NAME) else AlbumSort.entries
+}
+
+internal data class LibraryLocation(val tab: LibraryTab, val album: String? = null) {
+    val page: String get() = album ?: tab.page
+    val title: String get() = album?.let(::mediaFolderTitle) ?: tab.label
+    val sortTab: LibraryTab get() = if (album == null) tab else LibraryTab.PHOTOS
+}
 
 internal data class IndexedMedia(val item: LocalMedia, val folder: String)
 
+internal data class MediaAlbum(
+    val folder: String,
+    val cover: LocalMedia,
+    val newestCapture: Long?,
+    val newestModified: Long?,
+) {
+    val name: String get() = mediaFolderTitle(folder)
+}
+
 internal data class MediaLibrary(
-    val folders: List<String> = emptyList(),
+    val albums: List<MediaAlbum> = emptyList(),
     val pages: Map<String, List<LocalMedia>> = emptyMap(),
 )
 
@@ -60,7 +83,36 @@ internal fun mediaFolderKey(volume: String, path: String): String = "$volume:" +
     if (it.isEmpty()) "" else "$it/"
 }
 
-internal fun mediaFolderTitle(folder: String): String = folder.substringAfter(':').trimEnd('/').ifEmpty { "存储根目录" }
+internal fun mediaFolderTitle(folder: String): String =
+    folder.substringAfter(':').trimEnd('/').substringAfterLast('/').ifEmpty { "存储根目录" }
+
+internal const val STORAGE_DOCUMENTS_AUTHORITY = "com.android.externalstorage.documents"
+
+internal fun blockedFolderFromPicker(uri: Uri, modern: Boolean = Build.VERSION.SDK_INT >= 29): String? {
+    if (uri.scheme != "content" || !DocumentsContract.isTreeUri(uri)) return null
+    val id = DocumentsContract.getTreeDocumentId(uri)
+    val root = id.substringBefore(':')
+    if (':' !in id) return null
+    val path = id.substringAfter(':')
+    val primary = if (modern) "external_primary" else "external"
+    if (path.split('/').any { it == "." || it == ".." }) return null
+    return when (uri.authority) {
+        STORAGE_DOCUMENTS_AUTHORITY -> when {
+            path.startsWith('/') -> null
+            root == "primary" -> mediaFolderKey(primary, path)
+            root == "home" -> mediaFolderKey(primary, "Documents/$path")
+            root.matches(Regex("[0-9a-fA-F]+(?:-[0-9a-fA-F]+)*")) ->
+                if (modern) mediaFolderKey(root.lowercase(), path) else mediaFolderKey("external", "storage/$root/$path")
+            else -> null
+        }
+        "com.android.providers.downloads.documents" -> {
+            val base = Environment.getExternalStorageDirectory().path.trimEnd('/') + "/"
+            if (root != "raw" || !path.startsWith(base)) null
+            else mediaFolderKey(primary, path.removePrefix(base))
+        }
+        else -> null
+    }
+}
 
 internal fun isFolderBlocked(folder: String, excluded: Set<String>): Boolean {
     var parent = folder
@@ -73,42 +125,49 @@ internal fun isFolderBlocked(folder: String, excluded: Set<String>): Boolean {
 }
 
 internal fun buildMediaLibrary(index: List<IndexedMedia>, excluded: Set<String>): MediaLibrary {
-    val allFolders = linkedSetOf<String>()
-    val albums = linkedMapOf<String, MutableList<LocalMedia>>()
+    val folders = linkedMapOf<String, MutableList<LocalMedia>>()
+    val photos = mutableListOf<LocalMedia>()
     val audio = mutableListOf<IndexedMedia>()
     val lyricFiles = mutableMapOf<Pair<String, String>, MutableList<String>>()
     val blockedByFolder = HashMap<String, Boolean>()
     for ((item, folder) in index) {
-        if (item.image || item.video || item.audio) {
-            var ancestor = folder
-            while (allFolders.add(ancestor)) {
-                val separator = ancestor.dropLast(1).lastIndexOf('/')
-                if (separator < 0) break
-                ancestor = ancestor.substring(0, separator + 1)
-            }
-        }
         if (excluded.isNotEmpty() && blockedByFolder.getOrPut(folder) { isFolderBlocked(folder, excluded) }) continue
         when {
-            item.image || item.video -> albums.getOrPut(folder) { mutableListOf() }.add(item)
+            item.image || item.video -> {
+                photos.add(item)
+                folders.getOrPut(folder) { mutableListOf() }.add(item)
+            }
             item.audio -> audio.add(IndexedMedia(item, folder))
             item.name.endsWith(".lrc", ignoreCase = true) ->
                 lyricFiles.getOrPut(folder to item.name.substringBeforeLast('.')) { mutableListOf() }.add(item.url)
         }
     }
-    val home = mutableListOf<LocalMedia>()
-    val pages = linkedMapOf<String, List<LocalMedia>>("" to home)
-    if (audio.isNotEmpty()) {
-        home.add(LocalMedia(MUSIC_PAGE, "音乐", true, ""))
-        pages[MUSIC_PAGE] = audio.map { (item, folder) ->
-            val lyric = lyricFiles[folder to item.name.substringBeforeLast('.')]?.singleOrNull()
-            if (lyric == null) item else item.copy(lyricsUrl = lyric)
-        }
+    val pages = linkedMapOf<String, List<LocalMedia>>(LibraryTab.PHOTOS.page to photos)
+    pages[LibraryTab.MUSIC.page] = audio.map { (item, folder) ->
+        val lyric = lyricFiles[folder to item.name.substringBeforeLast('.')]?.singleOrNull()
+        if (lyric == null) item else item.copy(lyricsUrl = lyric)
     }
-    for ((folder, items) in albums.entries.sortedBy { mediaFolderTitle(it.key).lowercase() }) {
-        home.add(LocalMedia(folder, mediaFolderTitle(folder), true, ""))
+    val albums = folders.map { (folder, items) ->
         pages[folder] = items
+        var cover = items.first()
+        var coverTime = Long.MIN_VALUE
+        var newestCapture: Long? = null
+        var newestModified: Long? = null
+        for (item in items) {
+            val modified = modifiedTimestamp(item)
+            val capture = item.takenAt ?: modified
+            if (modified != null && modified > (newestModified ?: Long.MIN_VALUE)) newestModified = modified
+            if (capture != null && capture > (newestCapture ?: Long.MIN_VALUE)) newestCapture = capture
+            val time = capture ?: Long.MIN_VALUE
+            if ((item.image && !cover.image) || (item.image == cover.image &&
+                    (time > coverTime || (time == coverTime && item.url < cover.url)))) {
+                cover = item
+                coverTime = time
+            }
+        }
+        MediaAlbum(folder, cover, newestCapture, newestModified)
     }
-    return MediaLibrary(allFolders.sortedWith(compareBy({ mediaFolderTitle(it).lowercase() }, { it })), pages)
+    return MediaLibrary(albums, pages)
 }
 
 internal fun isMediaItem(uri: Uri, kind: String? = null): Boolean {

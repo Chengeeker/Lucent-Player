@@ -3,6 +3,7 @@ package com.lucent.player
 import android.os.Build
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -68,14 +70,24 @@ internal fun SettingsHome(prefs: AlbumPreferences, access: MediaAccess, lock: Ap
 internal fun LibrarySettingsPage(
     prefs: AlbumPreferences,
     access: MediaAccess,
-    folders: List<String>,
+    locked: Boolean,
     onBack: () -> Unit,
     authorize: () -> Unit,
     systemSettings: () -> Unit,
     report: (String) -> Unit,
 ) {
     val blocked = prefs.blockedFolders
-    val candidates = remember(folders, blocked) { folders.filterNot { isFolderBlocked(it, blocked) } }
+    var pendingFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    val chooseFolder = rememberLauncherForActivityResult(LocalFolderPicker()) { uri ->
+        if (uri != null) {
+            val folder = blockedFolderFromPicker(uri)
+            when {
+                folder == null -> report("请选择内部存储或 SD 卡中的文件夹。")
+                isFolderBlocked(folder, blocked) -> report("此文件夹已被屏蔽。")
+                else -> pendingFolder = folder
+            }
+        }
+    }
     fun toggle(folder: String, hide: Boolean) {
         runCatching { prefs.setMediaFolderBlocked(folder, hide) }
             .onFailure { report("无法保存文件夹屏蔽设置，请重试。") }
@@ -100,8 +112,14 @@ internal fun LibrarySettingsPage(
                 }
             }
             item {
-                Text("被屏蔽的文件夹及其子文件夹会从相册和音乐库隐藏。", Modifier.padding(horizontal = 12.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LucentSection("文件夹屏蔽") {
+                    LucentRow("选择要屏蔽的文件夹", "选中后隐藏该文件夹及其子文件夹中的媒体。",
+                        Icons.Outlined.FolderOpen, onClick = {
+                            val start = DocumentsContract.buildDocumentUri(STORAGE_DOCUMENTS_AUTHORITY, "primary:")
+                            runCatching { chooseFolder.launch(start) }
+                                .onFailure { report("无法打开系统文件管理器。") }
+                        })
+                }
             }
             if (blocked.isNotEmpty()) {
                 item { Text("已屏蔽", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleSmall) }
@@ -112,18 +130,20 @@ internal fun LibrarySettingsPage(
                     }
                 }
             }
-            item { Text("可屏蔽的文件夹", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleSmall) }
-            if (candidates.isEmpty()) item {
-                Text("没有可屏蔽的文件夹", Modifier.padding(horizontal = 12.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            items(candidates, key = { "available:$it" }) { folder ->
-                LucentCard {
-                    LucentRow(mediaFolderTitle(folder), mediaStorageTitle(folder),
-                        Icons.Outlined.FolderOpen, onClick = { toggle(folder, true) })
-                }
-            }
         }
+    }
+    pendingFolder?.takeUnless { locked }?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { pendingFolder = null },
+            title = { Text("屏蔽「${mediaFolderTitle(folder)}」") },
+            text = { Text("保存后，该文件夹及其子文件夹的媒体会从应用中隐藏。") },
+            confirmButton = {
+                TextButton(onClick = hapticClick { toggle(folder, true); pendingFolder = null }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = hapticClick { pendingFolder = null }) { Text("取消") }
+            },
+        )
     }
 }
 

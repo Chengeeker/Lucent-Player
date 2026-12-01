@@ -175,6 +175,21 @@ class PreferencesAndLockTest {
         assertTrue(restored.sortDescending)
     }
 
+    @Test fun libraryTabsKeepTheirOwnSortAndRestoreItFromBackup() {
+        val prefs = AlbumPreferences(app)
+        prefs.updateLibrarySort(LibraryTab.PHOTOS, AlbumSort.CAPTURE)
+        prefs.updateLibrarySort(LibraryTab.ALBUMS, AlbumSort.NAME)
+        prefs.updateLibrarySort(LibraryTab.ALBUMS, AlbumSort.NAME)
+        prefs.updateLibrarySort(LibraryTab.MUSIC, AlbumSort.MODIFIED)
+        val exported = prefs.exportSettings()
+        val restored = AlbumPreferences(app)
+        restored.updateLibrarySort(LibraryTab.ALBUMS, AlbumSort.MODIFIED)
+        restored.importSettings(exported)
+        assertEquals(LibrarySort(AlbumSort.CAPTURE, true), restored.librarySort(LibraryTab.PHOTOS))
+        assertEquals(LibrarySort(AlbumSort.NAME, false), restored.librarySort(LibraryTab.ALBUMS))
+        assertEquals(LibrarySort(AlbumSort.MODIFIED, false), restored.librarySort(LibraryTab.MUSIC))
+    }
+
     @Test fun settingsBackupValidatesBeforeRestoringAndPreservesPrivateData() {
         val prefs = AlbumPreferences(app)
         val blocked = mediaFolderKey("external_primary", "Music/录音")

@@ -48,7 +48,9 @@ internal fun musicListTrack(track: MusicTrack, tags: EmbeddedMusicTags?): MusicT
 }
 
 internal fun folderAudioQueue(items: List<LocalMedia>, mode: AlbumSort, descending: Boolean): List<MusicTrack> =
-    orderedMedia(items.filter { it.audio }, mode, descending)
+    orderedMedia(items.filter { it.audio }, mode, descending, nameOf = {
+        it.musicTitle.ifBlank { it.name }
+    })
         .map {
             val fallback = fallbackMusicLabels(it.name)
             MusicTrack(it.url, it.version, it.name,

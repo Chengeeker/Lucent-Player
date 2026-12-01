@@ -163,7 +163,7 @@ internal fun GreenMusicPlayerTransition(
     expanded: Boolean,
     available: Boolean,
     miniDismissed: Boolean,
-    selecting: Boolean,
+    bottomBarVisible: Boolean,
     revealFromBottom: Boolean,
     onExpand: () -> Unit,
     onCollapse: () -> Unit,
@@ -205,18 +205,18 @@ internal fun GreenMusicPlayerTransition(
     // became zero while fullscreen was visible, so shared elements flew to the
     // selection action bar instead of the raised mini-player.
     val liftTarget = miniSelectionLift(
-        selecting, hasTrack && prefs.musicMiniPlayer, inset,
+        bottomBarVisible, hasTrack && prefs.musicMiniPlayer, inset,
     )
     val lift by animateDpAsState(
         targetValue = liftTarget,
-        animationSpec = if (!motion) tween(0) else if (selecting)
+        animationSpec = if (!motion) tween(0) else if (bottomBarVisible)
             tween(MiniSelectionMotionTiming.MINI_RISE_MS, easing = ease)
         else tween(
             MiniSelectionMotionTiming.MINI_LOWER_MS,
             delayMillis = MiniSelectionMotionTiming.MINI_LOWER_DELAY_MS,
             easing = ease,
         ),
-        label = "mini-lifts-for-bottom-selection-bar",
+        label = "mini-lifts-for-bottom-bar",
     )
     // On return from fullscreen, do not paint the compact pill too early
     // over a still-expanded capsule. It becomes opaque only during the

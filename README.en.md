@@ -1,6 +1,6 @@
 # Lucent Player
 
-Lucent Player is a local media player for Android, derived from WebAlbum. Grant media access to browse the device's indexed photo albums, videos, and music. Use Settings → Media library to hide or restore folders and their contents.
+Lucent Player is a local media player for Android, derived from WebAlbum. Grant media access to browse all photos and videos, folder-based albums, and all music in three tabs. Each tab saves its sort order. Select folders to hide through the system file picker in Settings → Media library.
 
 LucentUI provides the photo gallery and video player. Music playback supports folder queues, background playback, embedded artwork and lyrics, and matching .lrc files when accessible through the system index.
 

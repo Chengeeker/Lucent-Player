@@ -40,13 +40,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import dev.chengeeker.lucent.review.recordBackdrop
 import androidx.compose.ui.platform.LocalContext
@@ -59,6 +64,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.Coil
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import dev.chengeeker.lucent.*
 import dev.chengeeker.lucent.review.GalleryMedia
 import dev.chengeeker.lucent.review.GalleryOrigin
@@ -84,8 +91,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     var revision by remember { mutableIntStateOf(0) }
     var index by remember { mutableStateOf<List<IndexedMedia>?>(null) }
     var library by remember { mutableStateOf(MediaLibrary()) }
-    var folders by remember { mutableStateOf(listOf<LocalMedia>()) }
-    val entries = library.pages[folders.lastOrNull()?.url.orEmpty()].orEmpty()
+    var tab by rememberSaveable { mutableStateOf(LibraryTab.PHOTOS) }
+    var selectedAlbum by rememberSaveable { mutableStateOf<String?>(null) }
+    val location = LibraryLocation(tab, selectedAlbum)
+    val entries = library.pages[location.page].orEmpty()
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val music = remember(app) { app.music }
@@ -140,7 +149,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     val locked = session.locked
     val motionDetector = remember(context) { MotionPhotoDetector(context) }
     val resolveMotion: suspend (GalleryMedia) -> String? = remember(motionDetector) { { motionDetector.find(it) } }
-    LaunchedEffect(folders) { selecting = false; selected.clear() }
+    LaunchedEffect(location) { selecting = false; selected.clear() }
     fun open(name: String) { if (routes.last().name != name) routes.add(ReviewRoute(nextKey++, name)) }
     fun back() { if (routes.size > 1) routes.removeAt(routes.lastIndex) }
     fun refreshLibrary() {
@@ -149,7 +158,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             access = next
             index = null
             library = MediaLibrary()
-            folders = emptyList()
+            selectedAlbum = null
             gallery = null; galleryCurrentIndex = null; galleryPrepareReturn = null
             properties = null; selected.clear(); selecting = false
             Coil.imageLoader(context).memoryCache?.clear()
@@ -189,8 +198,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         val excluded = prefs.blockedFolders
         val view = withContext(Dispatchers.Default) { buildMediaLibrary(currentIndex, excluded) }
         library = view
-        if (folders.lastOrNull()?.url?.let { it !in view.pages } == true) folders = emptyList()
-        val currentPage = view.pages[folders.lastOrNull()?.url.orEmpty()].orEmpty()
+        if (selectedAlbum?.let { it !in view.pages } == true) selectedAlbum = null
+        val currentPage = view.pages[selectedAlbum ?: tab.page].orEmpty()
         if (selected.isNotEmpty()) selected.retainAll(currentPage.asSequence().map { it.url }.toSet())
         if (gallery != null) {
             val available = currentPage.asSequence().map { it.url }.toHashSet()
@@ -200,7 +209,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         }
         val queued = music.state.value.songs
         if (queued.isNotEmpty()) {
-            val available = view.pages[MUSIC_PAGE].orEmpty().asSequence().map { it.url }.toHashSet()
+            val available = view.pages[LibraryTab.MUSIC.page].orEmpty().asSequence().map { it.url }.toHashSet()
             if (queued.any { it.url !in available }) music.stop(clear = true)
         }
     }
@@ -341,8 +350,11 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     val predictive = Build.VERSION.SDK_INT >= 34 && prefs.predictive && LocalLucentStyle.current.motion
     BackHandler(enabled = selecting && gallery == null && routes.size == 1) { selecting = false; selected.clear() }
     val canPageBack = !selecting && gallery == null && routes.size > 1
-    BackHandler(enabled = !selecting && gallery == null && (folders.isNotEmpty() || routes.size > 1) && !(canPageBack && predictive)) {
-        if (routes.size > 1) back() else if (folders.isNotEmpty()) folders = folders.dropLast(1)
+    BackHandler(enabled = !selecting && gallery == null &&
+        (selectedAlbum != null || tab != LibraryTab.PHOTOS || routes.size > 1) && !(canPageBack && predictive)) {
+        if (routes.size > 1) back()
+        else if (selectedAlbum != null) selectedAlbum = null
+        else tab = LibraryTab.PHOTOS
     }
     PredictiveBackHandler(enabled = canPageBack && predictive) { events ->
         val route = routes.last()
@@ -357,24 +369,23 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     val miniBackdrop = remember(miniBackdropLayer) {
         dev.chengeeker.lucent.review.ReviewBackdrop(miniBackdropLayer)
     }
+    val primaryBarVisible = access.any && !locked && routes.last().name == "root"
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Box(Modifier.fillMaxSize().recordBackdrop(miniBackdrop)) {
         PageStack(routes.toList()) { route ->
             when (route.name) {
                 "root" -> {
                     if (!access.any) MediaPermissionPage(::requestMediaAccess, ::openPermissionSettings) { open("settings") }
-                    else BrowsePage(folders, library.pages, prefs.columns, prefs.folderColumns, prefs.showMediaNames, prefs.compactMediaNames,
-                        musicState.current != null && prefs.musicMiniPlayer && !miniDismissed && !musicExpanded, music, prefs.sortMode, prefs.sortDescending, loading, folderError, selecting, selected,
-                         onBack = { folders = folders.dropLast(1) }, onFolder = { folders = listOf(it) },
+                    else BrowsePage(location, library, prefs, prefs.showMediaNames, prefs.compactMediaNames,
+                        musicState.current != null && prefs.musicMiniPlayer && !miniDismissed && !musicExpanded,
+                        music, loading, folderError, selecting, selected,
+                        onBack = { selectedAlbum = null }, onFolder = { selectedAlbum = it.folder },
                         onRefresh = { Coil.imageLoader(context).memoryCache?.clear(); refreshLibrary() }, onSettings = { open("settings") },
                         onSelection = { item -> selecting = true; if (item.url in selected) selected.remove(item.url) else selected.add(item.url) },
                         onSelectMode = { selecting = !selecting; selected.clear() },
-                        onColumnsChange = { prefs.updateColumns(it) },
-                        onSortChange = { prefs.updateSort(it) },
-                        onRangeSelection = { start, end, fresh ->
+                        onRangeSelection = { media, start, end, fresh ->
                             if (fresh) rangeOriginal = selected.toSet()
-                            val ordered = orderedMedia(entries.filter { it.image || it.video }, prefs.sortMode, prefs.sortDescending)
-                            val updated = rangeSelection(rangeOriginal, ordered, start, end)
+                            val updated = rangeSelection(rangeOriginal, media, start, end)
                             selecting = true
                             selected.clear()
                             selected.addAll(updated)
@@ -411,7 +422,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                         })
                 }
                 "settings" -> SettingsHome(prefs, access, lock, ::back, ::open)
-                "library" -> LibrarySettingsPage(prefs, access, library.folders, ::back,
+                "library" -> LibrarySettingsPage(prefs, access, locked, ::back,
                     ::requestMediaAccess, ::openPermissionSettings) { message = it }
                 "about" -> AboutLucentPlayerPage(::back)
                 "musicSettings" -> MusicSettingsPage(prefs, ::back, ::requestMusicNotification)
@@ -440,11 +451,24 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         CompositionLocalProvider(
             dev.chengeeker.lucent.review.LocalBackdrop provides miniBackdrop,
         ) {
+        if (primaryBarVisible && gallery == null && !musicExpanded && !selecting) {
+            Box(Modifier.align(Alignment.BottomCenter)) {
+                val style = LocalLucentStyle.current
+                ReviewBottomBar(tab.ordinal, floating = true, glass = style.glass, translucent = style.translucent,
+                    names = LibraryTab.entries.map { it.label },
+                    inactive = listOf(Icons.Outlined.Photo, Icons.Outlined.PhotoLibrary, Icons.Outlined.LibraryMusic),
+                    active = listOf(Icons.Filled.Photo, Icons.Filled.PhotoLibrary, Icons.Filled.LibraryMusic),
+                ) { target ->
+                    tab = LibraryTab.entries[target]
+                    selectedAlbum = null
+                }
+            }
+        }
         GreenMusicPlayerTransition(
             music = music, prefs = prefs, expanded = musicExpanded,
             available = !locked && gallery == null,
             miniDismissed = miniDismissed,
-            selecting = selecting && routes.lastOrNull()?.name == "root",
+            bottomBarVisible = primaryBarVisible,
             revealFromBottom = miniRevealFromBottom,
             onExpand = {
                 miniRevealFromBottom = false
@@ -528,10 +552,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
 
 @OptIn(ExperimentalAnimationApi::class, ExperimentalFoundationApi::class)
 @Composable
-private fun BrowsePage(folders: List<LocalMedia>, snapshots: Map<String, List<LocalMedia>>, columns: Int, folderColumns: Int,
-    showMediaNames: Boolean, compactMediaNames: Boolean, miniVisible: Boolean, music: LucentPlayerMusicPlayback, sortMode: AlbumSort, sortDescending: Boolean, loading: Boolean, folderError: String?, selecting: Boolean, selected: List<String>, onBack: () -> Unit, onFolder: (LocalMedia) -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit,
+private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: AlbumPreferences,
+    showMediaNames: Boolean, compactMediaNames: Boolean, miniVisible: Boolean, music: LucentPlayerMusicPlayback, loading: Boolean, folderError: String?, selecting: Boolean, selected: List<String>, onBack: () -> Unit, onFolder: (MediaAlbum) -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit,
     onSelection: (LocalMedia) -> Unit, onSelectMode: () -> Unit, onSelectAll: () -> Unit, onAction: (Int) -> Unit,
-    onColumnsChange: (Int) -> Unit, onSortChange: (AlbumSort) -> Unit, onRangeSelection: (Int, Int, Boolean) -> Unit,
+    onRangeSelection: (List<LocalMedia>, Int, Int, Boolean) -> Unit,
     galleryCurrentIndex: Int?,
     musicDismissed: Boolean,
     onRestoreMusic: () -> Unit,
@@ -540,329 +564,359 @@ private fun BrowsePage(folders: List<LocalMedia>, snapshots: Map<String, List<Lo
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     val motion = LocalLucentStyle.current.motion
     val visibleMusicTags by music.discoveredTags.collectAsState()
-    AnimatedContent(targetState = folders, transitionSpec = {
+    val saveableGrid = rememberSaveableStateHolder()
+    AnimatedContent(targetState = location, transitionSpec = {
         if (!motion) EnterTransition.None togetherWith ExitTransition.None
-        else if (targetState.size > initialState.size)
+        else if (targetState.tab != initialState.tab) fadeIn(tween(180)) togetherWith fadeOut(tween(150))
+        else if (targetState.album != null)
             (slideInHorizontally(tween(320, easing = CubicBezierEasing(.215f, .61f, .355f, 1f))) { it * direction } + fadeIn(tween(260))) togetherWith
                 (slideOutHorizontally(tween(220, easing = CubicBezierEasing(.55f, .055f, .675f, .19f))) { -it / 6 * direction } + fadeOut(tween(220)))
         else
             (slideInHorizontally(tween(280, easing = CubicBezierEasing(.215f, .61f, .355f, 1f))) { -it / 6 * direction } + fadeIn(tween(220))) togetherWith
                 (slideOutHorizontally(tween(260, easing = CubicBezierEasing(.55f, .055f, .675f, .19f))) { it * direction } + fadeOut(tween(220)))
-    }, label = "folder-transition") { path ->
-        val list = snapshots[path.lastOrNull()?.url.orEmpty()].orEmpty()
-        val folderItems = remember(list) { list.filter { it.directory } }
-        val mediaItems = remember(list, sortMode, sortDescending) {
-            orderedMedia(list.filter { it.image || it.video }, sortMode, sortDescending)
-        }
-        val photos = remember(mediaItems) { GalleryItems(mediaItems) }
-        val audioQueue = remember(list, sortMode, sortDescending) {
-            folderAudioQueue(list, sortMode, sortDescending)
-        }
-        val audioEntries = remember(list, audioQueue) {
-            val byUrl = list.asSequence().filter { it.audio }.associateBy { it.url }
-            audioQueue.map { byUrl.getValue(it.url) }
-        }
-        val sourceMap = remember(photos) { mutableMapOf<Int, GalleryOrigin>() }
-        val gridState = rememberLazyGridState()
-        suspend fun revealGalleryImage(index: Int, ensureAnchor: Boolean = false) {
-            val target = galleryGridItemIndex(folderItems.size, photos.size, index)
-                ?: return
-            if (path != folders) return
-            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == target })
-                gridState.scrollToItem(target)
-            // Follow EVERY current page without spending 12 frames waiting.
-            // Only an actual return requests an attached thumbnail origin.
-            if (ensureAnchor) repeat(4) {
-                withFrameNanos {}
-                if (gridState.layoutInfo.visibleItemsInfo.any { it.index == target } &&
-                    sourceMap[index]?.coordinates?.isAttached == true) return
+    }, label = "library-transition") { path ->
+        saveableGrid.SaveableStateProvider(path.page) {
+            val albumIndex = path.tab == LibraryTab.ALBUMS && path.album == null
+            val visualPage = path.tab == LibraryTab.PHOTOS || path.album != null
+            val musicPage = path.tab == LibraryTab.MUSIC
+            val list = library.pages[path.page].orEmpty()
+            val sort = prefs.librarySort(path.sortTab)
+            val columns = prefs.columns
+            val folderColumns = prefs.folderColumns
+            var folderItems by remember(library.albums, albumIndex) { mutableStateOf(emptyList<MediaAlbum>()) }
+            LaunchedEffect(library.albums, sort, albumIndex) {
+                if (albumIndex) folderItems = withContext(Dispatchers.Default) { orderedAlbums(library.albums, sort) }
             }
-        }
-        LaunchedEffect(galleryCurrentIndex, photos, path, folders) {
-            val index = galleryCurrentIndex
-            if (index != null && path == folders)
-                revealGalleryImage(index)
-        }
-        val scope = rememberCoroutineScope()
-        var moreOpen by remember { mutableStateOf(false) }
-        var columnsOpen by remember { mutableStateOf(false) }
-        var sortOpen by remember { mutableStateOf(false) }
-        val pressTick = reviewHaptic(ReviewHapticKind.LONG_PRESS)
-        val audioTapTick = reviewHaptic()
-        val selectionTick = reviewHaptic(ReviewHapticKind.SELECTION)
-        val titleTick = reviewHaptic()
-        BackdropHost(overlay = {
-            LucentHeader(if (selecting) "已选择 ${selected.size} 项" else if (path.isEmpty()) "Lucent Player" else path.last().name,
-                onBack = if (path.isNotEmpty()) onBack else null,
-                onTitleDoubleTap = { titleTick(); scope.launch { gridState.animateScrollToItem(0) } },
-                actions = {
-                    if (selecting) {
-                        LucentIcon(Icons.Outlined.SelectAll, "全选", onClick = onSelectAll)
-                        LucentIcon(Icons.Outlined.Close, "取消选择", onClick = onSelectMode)
-                    } else {
-                        if (musicDismissed) {
-                            LucentIcon(Icons.Outlined.LibraryMusic, "重新打开音乐播放器", onClick = onRestoreMusic)
-                        }
-                        Box {
-                            LucentIcon(Icons.Outlined.GridView, "每行媒体数量", onClick = { columnsOpen = true })
-                            DropdownMenu(expanded = columnsOpen, onDismissRequest = { columnsOpen = false },
-                                modifier = Modifier.widthIn(min = 188.dp, max = 240.dp),
-                                shape = RoundedCornerShape(22.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                                Text("每行图片与视频", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.labelMedium)
-                                (1..5).forEach { value ->
-                                    DropdownMenuItem(text = { Text("${value} 列") },
-                                        leadingIcon = { Icon(if (columns == value) Icons.Outlined.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked, null) },
-                                        onClick = hapticClick { columnsOpen = false; onColumnsChange(value) })
-                                }
-                            }
-                        }
-                        Box {
-                            LucentIcon(Icons.Outlined.MoreVert, "更多", onClick = { moreOpen = true; sortOpen = false })
-                            DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false },
-                                modifier = Modifier.widthIn(min = 208.dp, max = 240.dp),
-                                shape = RoundedCornerShape(24.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                                DropdownMenuItem(text = { Text("多选") }, leadingIcon = { Icon(Icons.Outlined.Checklist, null) },
-                                    onClick = hapticClick { moreOpen = false; onSelectMode() })
-                                DropdownMenuItem(text = { Text("刷新") }, leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
-                                    onClick = hapticClick { moreOpen = false; onRefresh() })
-                                HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                                DropdownMenuItem(text = { Text("排序方式") },
-                                    leadingIcon = { Icon(Icons.Outlined.Sort, null) },
-                                    trailingIcon = { Icon(Icons.Outlined.ChevronRight, "进入排序菜单") },
-                                    onClick = hapticClick { moreOpen = false; sortOpen = true })
-                                DropdownMenuItem(text = { Text("设置") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
-                                    onClick = hapticClick { moreOpen = false; onSettings() })
-                            }
-                            DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false },
-                                modifier = Modifier.widthIn(min = 208.dp, max = 240.dp),
-                                shape = RoundedCornerShape(24.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                                DropdownMenuItem(text = { Text("排序方式", style = MaterialTheme.typography.titleSmall) },
-                                    leadingIcon = { Icon(Icons.Outlined.ArrowBack, null) },
-                                    onClick = hapticClick { sortOpen = false; moreOpen = true })
-                                HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                                AlbumSort.entries.forEach { mode ->
-                                    DropdownMenuItem(text = { Text(mode.label) },
-                                        leadingIcon = { if (sortMode == mode) Icon(Icons.Outlined.Check, null) },
-                                        trailingIcon = {
-                                            if (sortMode == mode) Icon(
-                                                if (sortDescending) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,
-                                                if (sortDescending) "降序" else "升序"
-                                            )
-                                        },
-                                        onClick = hapticClick { sortOpen = false; onSortChange(mode) })
-                                }
-                            }
-                        }
-                    }
-                })
-            // The bottom action bar is stationary: MINI rises first, then this
-            // bar fades in. On exit the bar fades out before MINI lowers.
-            AnimatedVisibility(
-                visible = selecting && path == folders,
-                modifier = Modifier.align(Alignment.BottomCenter),
-                enter = if (motion) fadeIn(tween(
-                    MiniSelectionMotionTiming.BAR_FADE_IN_MS,
-                    delayMillis = if (miniVisible) MiniSelectionMotionTiming.BAR_FADE_IN_DELAY_MS else 0,
-                )) else EnterTransition.None,
-                exit = if (motion) fadeOut(tween(
-                    MiniSelectionMotionTiming.BAR_FADE_OUT_MS,
-                )) else ExitTransition.None,
-            ) {
-                    ReviewBottomBar(-1, floating = true,
-                        glass = LocalLucentStyle.current.glass,
-                        translucent = LocalLucentStyle.current.translucent,
-                        names = listOf("另存副本", "属性", "删除"),
-                        inactive = listOf(Icons.Outlined.Download, Icons.Outlined.Info, Icons.Outlined.Delete),
-                        active = listOf(Icons.Outlined.Download, Icons.Outlined.Info, Icons.Outlined.Delete),
-                        select = onAction,
-                    )
+            var mediaItems by remember(list, visualPage) { mutableStateOf(emptyList<LocalMedia>()) }
+            LaunchedEffect(list, sort, visualPage) {
+                if (visualPage) mediaItems = withContext(Dispatchers.Default) { orderedMedia(list, sort.mode, sort.descending) }
             }
-        }) {
-            val gridUnits = (1..20).first { it % columns == 0 && it % folderColumns == 0 }
-            val mediaStart = folderItems.size + if (folderItems.isNotEmpty() && mediaItems.isNotEmpty()) 1 else 0
-            PullToRefreshBox(
-                isRefreshing = loading && path == folders,
-                onRefresh = { if (!loading && path == folders) { titleTick(); onRefresh() } },
-                modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 56.dp),
-            ) {
-            LazyVerticalGrid(columns = GridCells.Fixed(gridUnits), state = gridState,
-                modifier = Modifier.fillMaxSize().pointerInput(path, mediaItems) {
-                    fun mediaAt(position: androidx.compose.ui.geometry.Offset): Int? {
-                        val cell = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                            position.x >= info.offset.x && position.x < info.offset.x + info.size.width &&
-                                position.y >= info.offset.y && position.y < info.offset.y + info.size.height
-                        } ?: return null
-                        return (cell.index - mediaStart).takeIf { it in mediaItems.indices }
-                    }
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val pressed = awaitLongPressOrCancellation(down.id)
-                        if (pressed != null && path == folders) {
-                            val anchor = mediaAt(pressed.position)
-                            if (anchor != null) {
-                                pressed.consume()
-                                pressTick()
-                                onRangeSelection(anchor, anchor, true)
-                                var latest = anchor
-                                while (true) {
-                                    // Consume UP before child click handlers run.
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) {
-                                        change.consume()
-                                        break
-                                    }
-                                    val index = mediaAt(change.position)
-                                    if (index != null && index != latest) {
-                                        latest = index
-                                        selectionTick()
-                                        onRangeSelection(anchor, latest, false)
-                                    }
-                                    change.consume()
-                                }
-                            }
-                        }
-                    }
-                },
-                contentPadding = PaddingValues(start = 13.dp, end = 13.dp, top = 13.dp,
-                    bottom = (if (selecting) 96.dp + selectionBarClearance(miniVisible)
-                            else if (miniVisible) 106.dp else 21.dp) +
-                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
-                items(folderItems, key = { it.url }, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(gridUnits / folderColumns) }) { folder ->
-                    FolderCard(folder, folderColumns, path == folders) { onFolder(folder) }
+            val photos = remember(mediaItems) { GalleryItems(mediaItems) }
+            var audioQueue by remember(list, musicPage) { mutableStateOf(emptyList<MusicTrack>()) }
+            LaunchedEffect(list, sort, musicPage) {
+                if (musicPage) audioQueue = withContext(Dispatchers.Default) {
+                    folderAudioQueue(list, sort.mode, sort.descending)
                 }
-                if (folderItems.isNotEmpty() && photos.isNotEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(2.dp)) }
-                items(photos.size, key = { mediaItems[it].url }, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(gridUnits / columns) }) { index ->
-                    val item = mediaItems[index]
-                    val namedCard = showMediaNames && columns <= 3
-                    val openOrSelect: () -> Unit = {
-                        if (path == folders) {
-                            if (selecting) onSelection(item)
-                            else onGallery(photos, index, sourceMap) { target ->
-                                revealGalleryImage(target, ensureAnchor = true)
+            }
+            val audioRows = remember(list, audioQueue) {
+                if (audioQueue.isEmpty()) emptyList() else {
+                    val byUrl = list.associateBy { it.url }
+                    audioQueue.mapIndexedNotNull { index, track -> byUrl[track.url]?.let { index to it } }
+                }
+            }
+            val sourceMap = remember(photos) { mutableMapOf<Int, GalleryOrigin>() }
+            val gridState = rememberLazyGridState()
+            suspend fun revealGalleryImage(index: Int, ensureAnchor: Boolean = false) {
+                val target = galleryGridItemIndex(folderItems.size, photos.size, index)
+                    ?: return
+                if (path != location) return
+                if (gridState.layoutInfo.visibleItemsInfo.none { it.index == target })
+                    gridState.scrollToItem(target)
+                // Follow EVERY current page without spending 12 frames waiting.
+                // Only an actual return requests an attached thumbnail origin.
+                if (ensureAnchor) repeat(4) {
+                    withFrameNanos {}
+                    if (gridState.layoutInfo.visibleItemsInfo.any { it.index == target } &&
+                        sourceMap[index]?.coordinates?.isAttached == true) return
+                }
+            }
+            LaunchedEffect(galleryCurrentIndex, photos, path, location) {
+                val index = galleryCurrentIndex
+                if (index != null && path == location)
+                    revealGalleryImage(index)
+            }
+            val scope = rememberCoroutineScope()
+            var moreOpen by remember { mutableStateOf(false) }
+            var columnsOpen by remember { mutableStateOf(false) }
+            var sortOpen by remember { mutableStateOf(false) }
+            val pressTick = reviewHaptic(ReviewHapticKind.LONG_PRESS)
+            val audioTapTick = reviewHaptic()
+            val selectionTick = reviewHaptic(ReviewHapticKind.SELECTION)
+            val titleTick = reviewHaptic()
+            BackdropHost(overlay = {
+                LucentHeader(if (selecting) "已选择 ${selected.size} 项" else path.title,
+                    onBack = if (path.album != null) onBack else null,
+                    onTitleDoubleTap = { titleTick(); scope.launch { gridState.animateScrollToItem(0) } },
+                    actions = {
+                        if (selecting) {
+                            LucentIcon(Icons.Outlined.SelectAll, "全选", onClick = onSelectAll)
+                            LucentIcon(Icons.Outlined.Close, "取消选择", onClick = onSelectMode)
+                        } else {
+                            if (musicDismissed) {
+                                LucentIcon(Icons.Outlined.LibraryMusic, "重新打开音乐播放器", onClick = onRestoreMusic)
+                            }
+                            if (!musicPage) Box {
+                                val currentColumns = if (albumIndex) folderColumns else columns
+                                val columnLabel = if (albumIndex) "每行图集数量" else "每行图片与视频"
+                                LucentIcon(Icons.Outlined.GridView, columnLabel, onClick = { columnsOpen = true })
+                                DropdownMenu(expanded = columnsOpen, onDismissRequest = { columnsOpen = false },
+                                    modifier = Modifier.widthIn(min = 188.dp, max = 240.dp),
+                                    shape = RoundedCornerShape(22.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                    Text(columnLabel, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.labelMedium)
+                                    (1..5).forEach { value ->
+                                        DropdownMenuItem(text = { Text("${value} 列") },
+                                            leadingIcon = { Icon(if (currentColumns == value) Icons.Outlined.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked, null) },
+                                            onClick = hapticClick { columnsOpen = false; if (albumIndex) prefs.updateFolderColumns(value) else prefs.updateColumns(value) })
+                                    }
+                                }
+                            }
+                            Box {
+                                LucentIcon(Icons.Outlined.MoreVert, "更多", onClick = { moreOpen = true; sortOpen = false })
+                                DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false },
+                                    modifier = Modifier.widthIn(min = 208.dp, max = 240.dp),
+                                    shape = RoundedCornerShape(24.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                    if (!albumIndex) DropdownMenuItem(text = { Text("多选") }, leadingIcon = { Icon(Icons.Outlined.Checklist, null) },
+                                        onClick = hapticClick { moreOpen = false; onSelectMode() })
+                                    DropdownMenuItem(text = { Text("刷新") }, leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
+                                        onClick = hapticClick { moreOpen = false; onRefresh() })
+                                    HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                                    DropdownMenuItem(text = { Text("排序方式") },
+                                        leadingIcon = { Icon(Icons.Outlined.Sort, null) },
+                                        trailingIcon = { Icon(Icons.Outlined.ChevronRight, "进入排序菜单") },
+                                        onClick = hapticClick { moreOpen = false; sortOpen = true })
+                                    DropdownMenuItem(text = { Text("设置") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
+                                        onClick = hapticClick { moreOpen = false; onSettings() })
+                                }
+                                DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false },
+                                    modifier = Modifier.widthIn(min = 208.dp, max = 240.dp),
+                                    shape = RoundedCornerShape(24.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                    DropdownMenuItem(text = { Text("排序方式", style = MaterialTheme.typography.titleSmall) },
+                                        leadingIcon = { Icon(Icons.Outlined.ArrowBack, null) },
+                                        onClick = hapticClick { sortOpen = false; moreOpen = true })
+                                    HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                                    path.sortTab.sortModes.forEach { mode ->
+                                        DropdownMenuItem(text = { Text(mode.label) },
+                                            leadingIcon = { if (sort.mode == mode) Icon(Icons.Outlined.Check, null) },
+                                            trailingIcon = {
+                                                if (sort.mode == mode) Icon(
+                                                    if (sort.descending) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,
+                                                    if (sort.descending) "降序" else "升序"
+                                                )
+                                            },
+                                            onClick = hapticClick { sortOpen = false; prefs.updateLibrarySort(path.sortTab, mode) })
+                                    }
+                                }
                             }
                         }
-                    }
-                    Column(
-                        Modifier.padding(3.dp).then(
-                            if (namedCard) Modifier.clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                            else Modifier
+                    })
+                // The bottom action bar is stationary: MINI rises first, then this
+                // bar fades in. On exit the bar fades out before MINI lowers.
+                AnimatedVisibility(
+                    visible = selecting && path == location,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = if (motion) fadeIn(tween(
+                        MiniSelectionMotionTiming.BAR_FADE_IN_MS,
+                        delayMillis = if (miniVisible) MiniSelectionMotionTiming.BAR_FADE_IN_DELAY_MS else 0,
+                    )) else EnterTransition.None,
+                    exit = if (motion) fadeOut(tween(
+                        MiniSelectionMotionTiming.BAR_FADE_OUT_MS,
+                    )) else ExitTransition.None,
+                ) {
+                        ReviewBottomBar(-1, floating = true,
+                            glass = LocalLucentStyle.current.glass,
+                            translucent = LocalLucentStyle.current.translucent,
+                            names = listOf("另存副本", "属性", "删除"),
+                            inactive = listOf(Icons.Outlined.Download, Icons.Outlined.Info, Icons.Outlined.Delete),
+                            active = listOf(Icons.Outlined.Download, Icons.Outlined.Info, Icons.Outlined.Delete),
+                            select = onAction,
                         )
-                    ) {
-                        Box {
-                            GalleryThumbnail(
-                                photos[index],
-                                sourceMap.getOrPut(index) { GalleryOrigin(12.dp) },
-                                Modifier.fillMaxWidth().aspectRatio(1f)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
-                                onLongClick = null,
-                                onClick = openOrSelect,
-                            )
-                            if (selecting) Icon(
-                                if (item.url in selected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                                "选择 ${item.name}",
-                                Modifier.align(Alignment.TopEnd).padding(6.dp).clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = .45f)).padding(2.dp),
-                                tint = Color.White,
-                            )
+                }
+            }) {
+                val gridUnits = (1..20).first { it % columns == 0 && it % folderColumns == 0 }
+                val mediaStart = folderItems.size + if (folderItems.isNotEmpty() && mediaItems.isNotEmpty()) 1 else 0
+                PullToRefreshBox(
+                    isRefreshing = loading && path == location,
+                    onRefresh = { if (!loading && path == location) { titleTick(); onRefresh() } },
+                    modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 56.dp),
+                ) {
+                LazyVerticalGrid(columns = GridCells.Fixed(gridUnits), state = gridState,
+                    modifier = Modifier.fillMaxSize().pointerInput(path, mediaItems) {
+                        fun mediaAt(position: androidx.compose.ui.geometry.Offset): Int? {
+                            val cell = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                position.x >= info.offset.x && position.x < info.offset.x + info.size.width &&
+                                    position.y >= info.offset.y && position.y < info.offset.y + info.size.height
+                            } ?: return null
+                            return (cell.index - mediaStart).takeIf { it in mediaItems.indices }
                         }
-                        if (namedCard) {
-                            Box(
-                                Modifier.fillMaxWidth().height(if (columns <= 2) 54.dp else 33.dp)
-                                    .lucentClick(onClick = openOrSelect)
-                                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                Text(
-                                    displayMediaFilename(item.name, compactMediaNames),
-                                    maxLines = if (columns <= 2) 2 else 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = if (columns <= 2) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val pressed = awaitLongPressOrCancellation(down.id)
+                            if (pressed != null && path == location) {
+                                val anchor = mediaAt(pressed.position)
+                                if (anchor != null) {
+                                    pressed.consume()
+                                    pressTick()
+                                    onRangeSelection(mediaItems, anchor, anchor, true)
+                                    var latest = anchor
+                                    while (true) {
+                                        // Consume UP before child click handlers run.
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) {
+                                            change.consume()
+                                            break
+                                        }
+                                        val index = mediaAt(change.position)
+                                        if (index != null && index != latest) {
+                                            latest = index
+                                            selectionTick()
+                                            onRangeSelection(mediaItems, anchor, latest, false)
+                                        }
+                                        change.consume()
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    contentPadding = PaddingValues(start = 13.dp, end = 13.dp, top = 13.dp,
+                        bottom = 96.dp + selectionBarClearance(miniVisible) +
+                            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
+                    items(folderItems, key = { it.folder }, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(gridUnits / folderColumns) }) { album ->
+                        FolderCard(album, folderColumns, path == location) { onFolder(album) }
+                    }
+                    if (folderItems.isNotEmpty() && photos.isNotEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(2.dp)) }
+                    items(photos.size, key = { mediaItems[it].url }, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(gridUnits / columns) }) { index ->
+                        val item = mediaItems[index]
+                        val namedCard = showMediaNames && columns <= 3
+                        val openOrSelect: () -> Unit = {
+                            if (path == location) {
+                                if (selecting) onSelection(item)
+                                else onGallery(photos, index, sourceMap) { target ->
+                                    revealGalleryImage(target, ensureAnchor = true)
+                                }
+                            }
+                        }
+                        Column(
+                            Modifier.padding(3.dp).then(
+                                if (namedCard) Modifier.clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                else Modifier
+                            )
+                        ) {
+                            Box {
+                                GalleryThumbnail(
+                                    photos[index],
+                                    sourceMap.getOrPut(index) { GalleryOrigin(12.dp) },
+                                    Modifier.fillMaxWidth().aspectRatio(1f)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
+                                    onLongClick = null,
+                                    onClick = openOrSelect,
+                                )
+                                if (selecting) Icon(
+                                    if (item.url in selected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                    "选择 ${item.name}",
+                                    Modifier.align(Alignment.TopEnd).padding(6.dp).clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = .45f)).padding(2.dp),
+                                    tint = Color.White,
                                 )
                             }
-                        }
-                    }
-                }
-                if (audioEntries.isNotEmpty()) {
-                    item(key = "music-heading", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                        Row(Modifier.fillMaxWidth().padding(start = 7.dp, end = 7.dp, top = 14.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.LibraryMusic, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(10.dp))
-                            Text("音乐 · " + audioEntries.size + " 首",
-                                style = MaterialTheme.typography.titleSmall)
-                        }
-                    }
-                    items(audioEntries.size, key = { "music-" + audioEntries[it].url },
-                        span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { index ->
-                        val item = audioEntries[index]
-                        val musicTrack = audioQueue[index]
-                        val mediaTags = visibleMusicTags[musicTrack.scopeId]
-                        LaunchedEffect(musicTrack.scopeId) { music.warmTags(musicTrack) }
-                        val track = remember(musicTrack, mediaTags) { musicListTrack(musicTrack, mediaTags) }
-                        val artworkBytes = mediaTags?.cover
-                        var artwork by remember(artworkBytes) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-                        LaunchedEffect(artworkBytes) {
-                            if (artworkBytes != null) artwork = withContext(Dispatchers.Default) { decodeMusicArtwork(artworkBytes) }
-                        }
-                        LucentCard(Modifier.padding(horizontal = 3.dp, vertical = 3.dp)) {
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .combinedClickable(
-                                        onClick = {
-                                            if (path == folders) {
-                                                audioTapTick()
-                                                if (selecting) onSelection(item) else onAudio(audioQueue, index)
-                                            }
-                                        },
-                                        onLongClick = { if (path == folders) { pressTick(); onSelection(item) } }
+                            if (namedCard) {
+                                Box(
+                                    Modifier.fillMaxWidth().height(if (columns <= 2) 54.dp else 33.dp)
+                                        .lucentClick(onClick = openOrSelect)
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    Text(
+                                        displayMediaFilename(item.name, compactMediaNames),
+                                        maxLines = if (columns <= 2) 2 else 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = if (columns <= 2) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GreenMusicCover(track, Modifier.size(48.dp), 14.dp, decodedForList = artwork, listArtworkReady = true)
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                                    Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.bodyLarge)
-                                    Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                Icon(if (selecting) {
-                                    if (item.url in selected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked
-                                } else Icons.Outlined.PlayArrow, "播放或选择")
                             }
                         }
                     }
+                    if (audioRows.isNotEmpty()) {
+                        item(key = "music-heading", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                            Row(Modifier.fillMaxWidth().padding(start = 7.dp, end = 7.dp, top = 14.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.LibraryMusic, null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(10.dp))
+                                Text("音乐 · " + audioRows.size + " 首",
+                                    style = MaterialTheme.typography.titleSmall)
+                            }
+                        }
+                        items(audioRows, key = { (_, item) -> item.url },
+                            span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { (index, item) ->
+                            val musicTrack = audioQueue[index]
+                            val mediaTags = visibleMusicTags[musicTrack.scopeId]
+                            LaunchedEffect(musicTrack.scopeId) { music.warmTags(musicTrack) }
+                            val track = remember(musicTrack, mediaTags) { musicListTrack(musicTrack, mediaTags) }
+                            val artworkBytes = mediaTags?.cover
+                            var artwork by remember(artworkBytes) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+                            LaunchedEffect(artworkBytes) {
+                                if (artworkBytes != null) artwork = withContext(Dispatchers.Default) { decodeMusicArtwork(artworkBytes) }
+                            }
+                            LucentCard(Modifier.padding(horizontal = 3.dp, vertical = 3.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (path == location) {
+                                                    audioTapTick()
+                                                    if (selecting) onSelection(item) else onAudio(audioQueue, index)
+                                                }
+                                            },
+                                            onLongClick = { if (path == location) { pressTick(); onSelection(item) } }
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    GreenMusicCover(track, Modifier.size(48.dp), 14.dp, decodedForList = artwork, listArtworkReady = true)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                                        Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodyLarge)
+                                        Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Icon(if (selecting) {
+                                        if (item.url in selected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked
+                                    } else Icons.Outlined.PlayArrow, "播放或选择")
+                                }
+                            }
+                        }
+                    }
+                    if (!loading && folderError != null && path == location) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        LucentCard { Column(Modifier.padding(16.dp)) { Text("无法读取媒体库", style = MaterialTheme.typography.titleMedium); Text(folderError, color = MaterialTheme.colorScheme.error); LucentAction("重试", onClick = onRefresh) } }
+                    }
+                    if (!loading && folderError == null && list.isEmpty() && (!albumIndex || library.albums.isEmpty())) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        val emptyTitle = when {
+                            albumIndex -> "暂无图集"
+                            musicPage -> "暂无音乐"
+                            else -> "暂无照片和视频"
+                        }
+                        LucentEmpty(emptyTitle, "可以在设置中检查媒体权限和文件夹屏蔽规则。")
+                    }
                 }
-                if (!loading && folderError != null && path == folders) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                    LucentCard { Column(Modifier.padding(16.dp)) { Text("无法读取媒体库", style = MaterialTheme.typography.titleMedium); Text(folderError, color = MaterialTheme.colorScheme.error); LucentAction("重试", onClick = onRefresh) } }
                 }
-                if (!loading && folderError == null && list.none { it.directory || it.image || it.video || it.audio }) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                    LucentEmpty("暂无媒体", "可以在设置中检查媒体权限和文件夹屏蔽规则。")
-                }
-            }
             }
         }
     }
 }
 
 @Composable
-private fun FolderCard(folder: LocalMedia, columns: Int, enabled: Boolean, onClick: () -> Unit) {
-    val compact = columns >= 4
-    val iconSize = when (columns) { 1 -> 34.dp; 2 -> 32.dp; 3 -> 28.dp; 4 -> 24.dp; else -> 21.dp }
-    val textSize = when (columns) { 1 -> 15.sp; 2 -> 13.sp; 3 -> 12.sp; 4 -> 11.sp; else -> 10.sp }
+private fun FolderCard(album: MediaAlbum, columns: Int, enabled: Boolean, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val cover = album.cover
+    val request = remember(context, cover) {
+        ImageRequest.Builder(context).data(cover.imageUrl)
+            .setParameter("sourceVersion", cover.version, cover.version).build()
+    }
     LucentCard(Modifier.padding(3.dp)) {
-        val content = Modifier.fillMaxWidth().heightIn(min = if (columns == 1) 68.dp else if (compact) 80.dp else 104.dp)
-            .lucentClick(enabled = enabled, onClick = onClick).padding(if (compact) 8.dp else 12.dp)
-        if (columns == 1) Row(content, verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Folder, null, Modifier.size(iconSize), tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(12.dp)); Text(folder.name, maxLines = 2, fontSize = textSize, lineHeight = textSize * 1.3f)
-        } else Column(content, verticalArrangement = Arrangement.Center) {
-            Icon(Icons.Outlined.Folder, null, Modifier.size(iconSize), tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(if (compact) 5.dp else 8.dp)); Text(folder.name, maxLines = 2, fontSize = textSize, lineHeight = textSize * 1.3f)
+        Column(Modifier.fillMaxWidth().lucentClick(enabled = enabled, onClick = onClick)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(if (columns == 1) 1.7f else 1.15f)
+                .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Folder, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (cover.video) Icon(Icons.Outlined.PlayCircle, null,
+                    Modifier.align(Alignment.BottomEnd).padding(6.dp), tint = Color.White)
+            }
+            Text(album.name, Modifier.fillMaxWidth().padding(horizontal = if (columns >= 4) 5.dp else 10.dp, vertical = 8.dp),
+                maxLines = 2, overflow = TextOverflow.Ellipsis, style = if (columns >= 4)
+                    MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodyMedium)
         }
     }
 }

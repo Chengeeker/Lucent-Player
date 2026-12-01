@@ -13,6 +13,10 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.*
 @Composable
 fun ReviewBottomBar(selected: Int, floating: Boolean, glass: Boolean, translucent: Boolean, names: List<String>, inactive: List<ImageVector>, active: List<ImageVector>, select: (Int) -> Unit) {
@@ -33,7 +37,14 @@ fun ReviewBottomBar(selected: Int, floating: Boolean, glass: Boolean, translucen
                 Row(Modifier.fillMaxSize()) { names.forEachIndexed { i, name ->
                     val tint by animateColorAsState(if (selected == i) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant, tween(150), label = "navigation-label")
                     val weight by animateIntAsState(if (selected == i) 600 else 400, tween(150), label = "navigation-weight")
-                    Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp)).reviewClickable { select(i) }, Arrangement.Center, Alignment.CenterHorizontally) {
+                    val isTab = selected >= 0
+                    val activeTab = selected == i
+                    Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp)).semantics {
+                        if (isTab) {
+                            role = Role.Tab
+                            this.selected = activeTab
+                        }
+                    }.reviewClickable { select(i) }, Arrangement.Center, Alignment.CenterHorizontally) {
                         AnimatedContent(icons[i], transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(150))) }, label = "navigation-icon") { icon -> Icon(icon, null, Modifier.size(22.dp), tint = tint) }
                         Spacer(Modifier.height(2.dp))
                         Text(name, fontSize = 11.5.sp, color = tint, fontWeight = reviewWeight(FontWeight(weight)))

@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.MediaStore
+import android.provider.DocumentsContract
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -83,6 +84,38 @@ class LocalMediaTest {
         assertTrue(intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
     }
 
+    @Test fun selectedTreeMatchesMediaStoreFolderKeysBeforeAnyMediaAppears() {
+        fun tree(id: String) = DocumentsContract.buildTreeDocumentUri(STORAGE_DOCUMENTS_AUTHORITY, id)
+        val folder = "DCIM/手动选择"
+        assertEquals("external_primary:$folder/", blockedFolderFromPicker(tree("primary:$folder")))
+        assertEquals("external:$folder/", blockedFolderFromPicker(tree("primary:$folder"), modern = false))
+        assertEquals("external_primary:Documents/录音/", blockedFolderFromPicker(tree("home:录音")))
+        assertEquals("ab12-cd34:$folder/", blockedFolderFromPicker(tree("AB12-CD34:$folder")))
+        assertEquals("external:storage/AB12-CD34/$folder/", blockedFolderFromPicker(tree("AB12-CD34:$folder"), modern = false))
+        assertEquals("手动选择", mediaFolderTitle("external_primary:$folder/"))
+        assertNull(blockedFolderFromPicker(tree("primary:DCIM/../Pictures")))
+        assertNull(blockedFolderFromPicker(DocumentsContract.buildTreeDocumentUri("test.cloud", "primary:$folder")))
+    }
+
+    @Test fun albumChoosesNewestPhotoAndKeepsVideoOnlyFolders() {
+        val photosFolder = "external_primary:DCIM/Camera/"
+        val videosFolder = "external_primary:Movies/屏幕录制/"
+        val old = LocalMedia("1", "old.jpg", false, "|50|10", takenAt = 5)
+        val new = LocalMedia("2", "new.jpg", false, "|60|20", takenAt = 10)
+        val video = LocalMedia("3", "video.mp4", false, "|200|40", takenAt = 200)
+        val moreVideo = LocalMedia("4", "record.mp4", false, "|400|40", takenAt = 400)
+        val library = buildMediaLibrary(listOf(IndexedMedia(old, photosFolder), IndexedMedia(new, photosFolder),
+            IndexedMedia(video, photosFolder), IndexedMedia(moreVideo, videosFolder)), emptySet())
+        assertEquals(listOf(old, new, video, moreVideo), library.pages[LibraryTab.PHOTOS.page])
+        assertEquals(listOf(old, new, video), library.pages[photosFolder])
+        val camera = library.albums.first { it.folder == photosFolder }
+        assertEquals("Camera", camera.name)
+        assertEquals(new, camera.cover)
+        val newestFirst = orderedAlbums(library.albums, LibrarySort(AlbumSort.MODIFIED, true))
+        assertEquals(moreVideo, newestFirst.first().cover)
+        assertEquals(camera, orderedAlbums(library.albums, LibrarySort(AlbumSort.NAME, false)).first())
+    }
+
     @Test fun blockingAParentHidesItsPhotosAndAudioOnlyOnThatVolume() {
         val hidden = mediaFolderKey("external_primary", "Android/media/App")
         val files = listOf(
@@ -94,14 +127,14 @@ class LocalMediaTest {
             IndexedMedia(LocalMedia("otherVolume", "album.jpg", false, ""), "card:Android/media/App/cache/"),
         )
         val full = buildMediaLibrary(files, emptySet())
-        assertTrue(hidden in full.folders)
-        assertEquals(2, full.pages.getValue(MUSIC_PAGE).size)
+        assertEquals(2, full.pages.getValue(LibraryTab.MUSIC.page).size)
+        assertEquals(3, full.pages.getValue(LibraryTab.PHOTOS.page).size)
         val filtered = buildMediaLibrary(files, setOf(hidden))
         assertFalse(hidden + "cache/" in filtered.pages)
         assertTrue("external_primary:Android/media/AppBackup/" in filtered.pages)
         assertTrue("card:Android/media/App/cache/" in filtered.pages)
-        assertTrue(hidden in filtered.folders)
-        val music = filtered.pages.getValue(MUSIC_PAGE).single()
+        assertEquals(setOf("neighbor", "otherVolume"), filtered.pages.getValue(LibraryTab.PHOTOS.page).map { it.url }.toSet())
+        val music = filtered.pages.getValue(LibraryTab.MUSIC.page).single()
         assertEquals("song", music.url)
         assertEquals("lyrics", music.lyricsUrl)
         assertEquals(full, buildMediaLibrary(files, emptySet()))
