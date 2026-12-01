@@ -64,6 +64,7 @@ internal fun navigationGlassMotion(
 
 @Composable
 fun GlassNavigation(selected: Int, translucent: Boolean, width: Dp, icons: List<ImageVector>, activeIcons: List<ImageVector>, names: List<String>, choose: (Int) -> Unit) {
+    if (names.isEmpty()) return
     val backdrop = LocalBackdrop.current ?: return
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val context = LocalContext.current
@@ -87,7 +88,8 @@ fun GlassNavigation(selected: Int, translucent: Boolean, width: Dp, icons: List<
     var longPressed by remember { mutableStateOf(false) }
     var target by remember { mutableFloatStateOf(selected.toFloat()) }
     val (logicalLens, press) = navigationGlassMotion(selected, touching, dragging, target, longPressed)
-    val lens = if (rtl) 2f - logicalLens else logicalLens
+    val lastSlot = names.lastIndex.toFloat()
+    val lens = if (rtl) lastSlot - logicalLens else logicalLens
     val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
     val pulse = reviewPulse()
     val onChoose by rememberUpdatedState(choose)
@@ -95,7 +97,7 @@ fun GlassNavigation(selected: Int, translucent: Boolean, width: Dp, icons: List<
 
 
 
-    Box(Modifier.width(width).height(56.dp).pointerInput(rtl, density.density) {
+    Box(Modifier.width(width).height(56.dp).pointerInput(rtl, density.density, names.size) {
         coroutineScope {
             val gestureScope = this
             awaitEachGesture {
@@ -104,7 +106,7 @@ fun GlassNavigation(selected: Int, translucent: Boolean, width: Dp, icons: List<
                 val tracker = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
                 var moved = false
                 var cancelled = false
-                fun slot(x: Float) = (x / size.width * 3 - .5f).coerceIn(0f, 2f).let { if (rtl) 2f - it else it }
+                fun slot(x: Float) = (x / size.width * names.size - .5f).coerceIn(0f, lastSlot).let { if (rtl) lastSlot - it else it }
                 target = slot(down.position.x)
                 touching = true
                 dragging = false
@@ -137,7 +139,7 @@ fun GlassNavigation(selected: Int, translucent: Boolean, width: Dp, icons: List<
                         if (!change.pressed) break
                     }
                     val velocity = tracker.calculateVelocity().x / density.density * if (rtl) -1 else 1
-                    glassReleaseTarget(start, target.roundToInt(), velocity, longPressed, dragging, moved, cancelled)?.let { index ->
+                    glassReleaseTarget(start, target.roundToInt(), velocity, longPressed, dragging, moved, cancelled, names.size)?.let { index ->
                         if (!longPressed) pulse()
                         onChoose(index)
                     }

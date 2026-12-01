@@ -8,6 +8,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ContractsTest {
+    @Test fun twoActionGlassBarCannotSelectAThirdActionOrActivateOnSwipe() {
+        assertEquals(1, dev.chengeeker.lucent.review.glassReleaseTarget(-1, 1, 0f, false, false, false, false, 2))
+        assertNull(dev.chengeeker.lucent.review.glassReleaseTarget(-1, 1, 1200f, false, true, true, false, 2))
+        assertNull(dev.chengeeker.lucent.review.glassReleaseTarget(1, 2, 1200f, false, true, true, false, 2))
+        assertEquals(2, dev.chengeeker.lucent.review.glassReleaseTarget(1, 2, 1200f, false, true, true, false))
+    }
+
     @Test
     fun allStaticPalettesMeetTextContrast() {
         for (pair in dev.chengeeker.lucent.review.ReviewPalettes) for (c in listOf(pair.first, pair.second)) {

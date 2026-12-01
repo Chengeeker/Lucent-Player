@@ -35,11 +35,17 @@ class AppBrandAndSettings150Test {
     @Test fun compactSettingsMergesMusicAndPersonalizationAndOmitsNoise() {
         val settings = appFile("src/main/java/com/lucent/player/SettingsScreens.kt").readText()
         val home = settings.substringAfter("fun SettingsHome(")
-            .substringBefore("fun StorageSettingsPage(")
+            .substringBefore("fun LibrarySettingsPage(")
         val group = home.substringAfter("LucentSection(\"偏好与功能\")")
-            .substringBefore("LucentSection(\"存储\")")
+            .substringBefore("LucentSection(\"隐私与安全\")")
         assertTrue(group.contains("LucentRow(\"个性化\""))
         assertTrue(group.contains("LucentRow(\"音乐播放器\""))
+        assertTrue(group.contains("LucentRow(\"媒体库\""))
+        for (title in listOf("存储设置", "缓存管理", "本地备份与迁移")) assertFalse(settings.contains(title))
+        val activity = appFile("src/main/java/com/lucent/player/MainActivity.kt").readText()
+        assertTrue(activity.contains("names = listOf(\"属性\", \"删除\")"))
+        assertFalse(activity.contains("onSave ="))
+        assertFalse(activity.contains("POST_NOTIFICATIONS"))
         assertFalse(group.contains("LucentSection(\"音乐播放\")"))
         assertFalse(home.contains("主题、字体与图库布局"))
         assertFalse(home.contains("GreenMusic 风格播放器"))
@@ -58,6 +64,6 @@ class AppBrandAndSettings150Test {
             it.isFile && it.readText().contains("applicationId = \"com.lucent.player\"")
         }
         val build = path.readText()
-        assertTrue(build.contains("versionCode = 4; versionName = \"1.0.3\""))
+        assertTrue(build.contains("versionCode = 5; versionName = \"1.0.4\""))
     }
 }

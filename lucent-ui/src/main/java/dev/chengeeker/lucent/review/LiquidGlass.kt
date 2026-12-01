@@ -90,8 +90,10 @@ fun Modifier.liquidBackdrop(tint: Color, indicator: Boolean = false, pressed: Fl
         drawContent()
     }
 }
-fun glassReleaseTarget(start: Int, proposed: Int, velocity: Float, longPress: Boolean, dragged: Boolean, vertical: Boolean, cancelled: Boolean): Int? {
-    if (cancelled || (vertical && !dragged)) return null
-    val target = if (dragged && abs(velocity) >= 1000f) (start + if (velocity > 0) 1 else -1).coerceIn(0, 2) else proposed.coerceIn(0, 2)
+fun glassReleaseTarget(start: Int, proposed: Int, velocity: Float, longPress: Boolean, dragged: Boolean, vertical: Boolean, cancelled: Boolean, itemCount: Int = 3): Int? {
+    if (itemCount <= 0 || cancelled || (vertical && !dragged)) return null
+    if (start < 0 && (longPress || dragged)) return null
+    val target = if (dragged && abs(velocity) >= 1000f) (start + if (velocity > 0) 1 else -1).coerceIn(0, itemCount - 1)
+        else proposed.coerceIn(0, itemCount - 1)
     return if ((longPress || dragged) && target == start) null else target
 }

@@ -75,15 +75,6 @@ class LocalMediaTest {
         assertEquals(199L, files.first().item.takenAt)
     }
 
-    @Test fun copyPickerUsesTheActualMediaTypeAndAName() {
-        val file = LocalMedia("content://media/external_primary/audio/media/4", "歌曲.m4a", false, "", mimeType = "audio/mp4")
-        val intent = localMediaSaveIntent(file)
-        assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
-        assertEquals("audio/mp4", intent.type)
-        assertEquals("歌曲.m4a", intent.getStringExtra(Intent.EXTRA_TITLE))
-        assertTrue(intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
-    }
-
     @Test fun selectedTreeMatchesMediaStoreFolderKeysBeforeAnyMediaAppears() {
         fun tree(id: String) = DocumentsContract.buildTreeDocumentUri(STORAGE_DOCUMENTS_AUTHORITY, id)
         val folder = "DCIM/手动选择"
@@ -105,7 +96,7 @@ class LocalMediaTest {
         val video = LocalMedia("3", "video.mp4", false, "|200|40", takenAt = 200)
         val moreVideo = LocalMedia("4", "record.mp4", false, "|400|40", takenAt = 400)
         val library = buildMediaLibrary(listOf(IndexedMedia(old, photosFolder), IndexedMedia(new, photosFolder),
-            IndexedMedia(video, photosFolder), IndexedMedia(moreVideo, videosFolder)), emptySet())
+            IndexedMedia(video, photosFolder), IndexedMedia(moreVideo, videosFolder)), emptyMap())
         assertEquals(listOf(old, new, video, moreVideo), library.pages[LibraryTab.PHOTOS.page])
         assertEquals(listOf(old, new, video), library.pages[photosFolder])
         val camera = library.albums.first { it.folder == photosFolder }
@@ -114,6 +105,32 @@ class LocalMediaTest {
         val newestFirst = orderedAlbums(library.albums, LibrarySort(AlbumSort.MODIFIED, true))
         assertEquals(moreVideo, newestFirst.first().cover)
         assertEquals(camera, orderedAlbums(library.albums, LibrarySort(AlbumSort.NAME, false)).first())
+    }
+
+    @Test fun rulesApplyToEachMediaTypeBeforeAlbumsAndPlaybackQueueAreBuilt() {
+        val inside = "external_primary:Music/Album/"
+        val other = "external_primary:Music recordings/"
+        val card = "card:Music/Album/"
+        val items = listOf(
+            IndexedMedia(LocalMedia("photo", "photo.jpg", false, ""), inside),
+            IndexedMedia(LocalMedia("video", "video.mp4", false, ""), inside),
+            IndexedMedia(LocalMedia("song", "song.flac", false, ""), inside),
+            IndexedMedia(LocalMedia("lyric", "song.lrc", false, ""), inside),
+            IndexedMedia(LocalMedia("voice", "rec.m4a", false, ""), other),
+            IndexedMedia(LocalMedia("sd", "song.flac", false, ""), card),
+        )
+        val rules = mapOf(
+            MediaKind.IMAGE to MediaFolderRules(blacklist = setOf(inside)),
+            MediaKind.AUDIO to MediaFolderRules(FolderListMode.WHITELIST, whitelist = setOf("external_primary:Music/")),
+        )
+        val library = buildMediaLibrary(items, rules)
+        assertEquals("video", library.albums.single().cover.url)
+        assertEquals(listOf("video"), library.pages.getValue(LibraryTab.PHOTOS.page).map { it.url })
+        val song = library.pages.getValue(LibraryTab.MUSIC.page).single()
+        assertEquals("song", song.url)
+        assertEquals("lyric", song.lyricsUrl)
+        assertTrue(buildMediaLibrary(items, mapOf(MediaKind.AUDIO to MediaFolderRules(FolderListMode.WHITELIST)))
+            .pages.getValue(LibraryTab.MUSIC.page).isEmpty())
     }
 
     @Test fun blockingAParentHidesItsPhotosAndAudioOnlyOnThatVolume() {
@@ -126,10 +143,10 @@ class LocalMediaTest {
             IndexedMedia(LocalMedia("neighbor", "album.jpg", false, ""), "external_primary:Android/media/AppBackup/"),
             IndexedMedia(LocalMedia("otherVolume", "album.jpg", false, ""), "card:Android/media/App/cache/"),
         )
-        val full = buildMediaLibrary(files, emptySet())
+        val full = buildMediaLibrary(files, emptyMap())
         assertEquals(2, full.pages.getValue(LibraryTab.MUSIC.page).size)
         assertEquals(3, full.pages.getValue(LibraryTab.PHOTOS.page).size)
-        val filtered = buildMediaLibrary(files, setOf(hidden))
+        val filtered = buildMediaLibrary(files, MediaKind.entries.associateWith { MediaFolderRules(blacklist = setOf(hidden)) })
         assertFalse(hidden + "cache/" in filtered.pages)
         assertTrue("external_primary:Android/media/AppBackup/" in filtered.pages)
         assertTrue("card:Android/media/App/cache/" in filtered.pages)
@@ -137,6 +154,6 @@ class LocalMediaTest {
         val music = filtered.pages.getValue(LibraryTab.MUSIC.page).single()
         assertEquals("song", music.url)
         assertEquals("lyrics", music.lyricsUrl)
-        assertEquals(full, buildMediaLibrary(files, emptySet()))
+        assertEquals(full, buildMediaLibrary(files, emptyMap()))
     }
 }

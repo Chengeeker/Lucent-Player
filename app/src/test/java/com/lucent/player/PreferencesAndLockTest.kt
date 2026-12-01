@@ -45,7 +45,7 @@ class PreferencesAndLockTest {
         assertEquals(5, reloaded.columns)
     }
 
-    @Test fun musicPreferencesPersistAndOldBackupsHaveSensibleDefaults() {
+    @Test fun musicPreferencesPersistAndHaveSensibleDefaults() {
         val p = AlbumPreferences(app)
         assertTrue(p.musicMiniPlayer)
         assertEquals(MiniPlayerRecovery.MANUAL, p.musicMiniRecovery)
@@ -63,7 +63,6 @@ class PreferencesAndLockTest {
         p.updateMusicLyricsBlur(false)
         p.updateMusicLyricsStagger(false)
         p.updateMusicLyricKaraoke(MusicKaraokeMode.TIMED)
-        val backup = p.exportSettings()
         val reloaded = AlbumPreferences(app)
         assertFalse(reloaded.musicMiniPlayer)
         assertEquals(MiniPlayerRecovery.RESUME, reloaded.musicMiniRecovery)
@@ -72,89 +71,42 @@ class PreferencesAndLockTest {
         assertEquals(32, reloaded.musicLyricsFontSize)
         assertEquals(700, reloaded.musicLyricsWeight)
         assertEquals(MusicKaraokeMode.TIMED, reloaded.musicLyricKaraoke)
-        reloaded.updateMusicMiniPlayer(true)
-        reloaded.importSettings(backup)
-        assertFalse(reloaded.musicMiniPlayer)
-        assertEquals(MiniPlayerRecovery.RESUME, reloaded.musicMiniRecovery)
-        assertTrue(reloaded.musicProgressWavy)
         assertFalse(reloaded.musicLyricsCenter)
         assertFalse(reloaded.musicLyricsBlur)
         assertFalse(reloaded.musicLyricsStagger)
-        assertEquals(MusicKaraokeMode.TIMED, reloaded.musicLyricKaraoke)
-        val legacy = org.json.JSONObject(backup).apply {
-            remove("musicMiniPlayer"); remove("musicKeepBackground"); remove("musicMiniRecovery")
-            remove("musicProgressWavy")
-            remove("musicLyricsFontSize"); remove("musicLyricsWeight")
-            remove("musicLyricsCenter"); remove("musicLyricsBlur")
-            remove("musicLyricsStagger"); remove("musicLyricKaraoke")
-        }.toString()
-        reloaded.importSettings(legacy)
-        assertTrue(reloaded.musicMiniPlayer)
-        assertEquals(MiniPlayerRecovery.MANUAL, reloaded.musicMiniRecovery)
-        assertTrue(reloaded.musicKeepBackground)
-        assertFalse(reloaded.musicProgressWavy)
-        assertEquals(24, reloaded.musicLyricsFontSize)
-        assertEquals(600, reloaded.musicLyricsWeight)
-        assertTrue(reloaded.musicLyricsCenter)
-        assertTrue(reloaded.musicLyricsBlur)
-        assertTrue(reloaded.musicLyricsStagger)
-        assertEquals(MusicKaraokeMode.ALL, reloaded.musicLyricKaraoke)
     }
 
-    @Test fun mediaSaveDirectoriesAreIndependentAndLegacyFoldersMigrateSafely() {
-        val old = AlbumPreferences(app)
-        old.updateDownloadTree("content://test/tree/legacy")
-        val migrated = AlbumPreferences(app)
-        assertEquals("content://test/tree/legacy", migrated.imageDownloadTree)
-        assertEquals("content://test/tree/legacy", migrated.videoDownloadTree)
-        assertEquals("", migrated.musicDownloadTree)
+    @Test fun oldFolderExclusionsSurviveAndMusicListsStaySeparate() {
+        val shared = "external_primary:Recordings/"
+        val songs = "external_primary:Music/"
+        val storage = app.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+        storage.edit().putStringSet("blockedMediaFolders", setOf(shared))
+            .putString("downloadTree", "content://test/tree/photos").putInt("cacheThreshold", 16).commit()
 
-        migrated.updateMediaDownloadTree(MediaSaveKind.IMAGE, "content://test/tree/photos")
-        migrated.updateMediaDownloadTree(MediaSaveKind.VIDEO, "content://test/tree/videos")
-        migrated.updateMediaDownloadTree(MediaSaveKind.MUSIC, "content://test/tree/music")
-        val reloaded = AlbumPreferences(app)
-        assertEquals("content://test/tree/photos", reloaded.treeFor(MediaSaveKind.IMAGE))
-        assertEquals("content://test/tree/videos", reloaded.treeFor(MediaSaveKind.VIDEO))
-        assertEquals("content://test/tree/music", reloaded.treeFor(MediaSaveKind.MUSIC))
-        assertEquals("content://test/tree/photos",
-            reloaded.treeFor(LocalMedia("https://host.test/a.jpg", "a.jpg", false, "")))
-        assertEquals("content://test/tree/videos",
-            reloaded.treeFor(LocalMedia("https://host.test/a.mp4", "a.mp4", false, "")))
-        assertEquals("content://test/tree/music",
-            reloaded.treeFor(LocalMedia("https://host.test/a.flac", "a.flac", false, "")))
-        assertNull(mediaSaveKind(LocalMedia("https://host.test/dir/", "dir", true, "")))
-        assertEquals("", reloaded.treeFor(LocalMedia("https://host.test/no.txt", "no.txt", false, "")))
+        val prefs = AlbumPreferences(app)
+        assertTrue(MediaKind.entries.all { prefs.mediaFolderRules.getValue(it).blacklist == setOf(shared) })
+        prefs.changeFolderListMode(MediaKind.AUDIO, FolderListMode.WHITELIST)
+        prefs.setListedFolder(MediaKind.AUDIO, FolderListMode.WHITELIST, songs, true)
+        prefs.setListedFolder(MediaKind.AUDIO, FolderListMode.BLACKLIST, shared, false)
+        prefs.releaseLegacyStorageAccess()
 
-        // Explicitly clearing a per-category directory may NOT resurrect the
-        // old common directory from SharedPreferences.
-        reloaded.updateMediaDownloadTree(MediaSaveKind.IMAGE, "")
-        assertEquals("", AlbumPreferences(app).treeFor(MediaSaveKind.IMAGE))
-        assertEquals("content://test/tree/videos",
-            AlbumPreferences(app).treeFor(MediaSaveKind.VIDEO))
-        assertEquals("content://test/tree/music",
-            AlbumPreferences(app).treeFor(MediaSaveKind.MUSIC))
+        val restored = AlbumPreferences(app)
+        val audio = restored.mediaFolderRules.getValue(MediaKind.AUDIO)
+        assertEquals(FolderListMode.WHITELIST, audio.mode)
+        assertEquals(setOf(songs), audio.whitelist)
+        assertTrue(audio.blacklist.isEmpty())
+        assertEquals(setOf(shared), restored.mediaFolderRules.getValue(MediaKind.IMAGE).blacklist)
+        assertEquals(setOf(shared), restored.mediaFolderRules.getValue(MediaKind.VIDEO).blacklist)
+        assertFalse(storage.contains("downloadTree"))
+        assertFalse(storage.contains("cacheThreshold"))
 
-        // Settings export excludes SAF URIs; import must preserve local grants.
-        val backup = reloaded.exportSettings()
-        assertFalse(backup.contains("content://test/tree"))
-        reloaded.importSettings(backup)
-        assertEquals("content://test/tree/videos", reloaded.videoDownloadTree)
-        assertEquals("content://test/tree/music", reloaded.musicDownloadTree)
+        restored.changeFolderListMode(MediaKind.AUDIO, FolderListMode.BLACKLIST)
+        assertTrue(AlbumPreferences(app).mediaFolderRules.getValue(MediaKind.AUDIO).shows(shared))
+        restored.changeFolderListMode(MediaKind.AUDIO, FolderListMode.WHITELIST)
+        assertTrue(AlbumPreferences(app).mediaFolderRules.getValue(MediaKind.AUDIO).shows(songs))
     }
 
-    @Test fun sharedMediaFolderPermissionIsNotRevokedUntilItsLastUserChanges() {
-        val p = AlbumPreferences(app)
-        val shared = "content://test/tree/shared"
-        p.updateMediaDownloadTree(MediaSaveKind.IMAGE, shared)
-        p.updateMediaDownloadTree(MediaSaveKind.MUSIC, shared)
-        assertTrue(p.isTreeStillUsed(shared))
-        p.updateMediaDownloadTree(MediaSaveKind.IMAGE, "")
-        assertTrue(p.isTreeStillUsed(shared))
-        p.updateMediaDownloadTree(MediaSaveKind.MUSIC, "")
-        assertFalse(p.isTreeStillUsed(shared))
-    }
-
-    @Test fun sortingPersistsAndOlderBackupsUseNewestModifiedFirst() {
+    @Test fun sortingPersistsAndDefaultsToNewestModifiedFirst() {
         val prefs = AlbumPreferences(app)
         assertEquals(AlbumSort.MODIFIED, prefs.sortMode)
         assertTrue(prefs.sortDescending)
@@ -165,65 +117,21 @@ class PreferencesAndLockTest {
         val restored = AlbumPreferences(app)
         assertEquals(AlbumSort.NAME, restored.sortMode)
         assertFalse(restored.sortDescending)
-        val backup = restored.exportSettings()
-        restored.updateSort(AlbumSort.CAPTURE)
-        restored.importSettings(backup)
-        assertEquals(AlbumSort.NAME, restored.sortMode)
-        assertFalse(restored.sortDescending)
-        restored.importSettings(org.json.JSONObject(backup).apply { remove("sortMode"); remove("sortDescending") }.toString())
-        assertEquals(AlbumSort.MODIFIED, restored.sortMode)
-        assertTrue(restored.sortDescending)
     }
 
-    @Test fun libraryTabsKeepTheirOwnSortAndRestoreItFromBackup() {
+    @Test fun libraryTabsPersistTheirOwnSort() {
         val prefs = AlbumPreferences(app)
         prefs.updateLibrarySort(LibraryTab.PHOTOS, AlbumSort.CAPTURE)
         prefs.updateLibrarySort(LibraryTab.ALBUMS, AlbumSort.NAME)
         prefs.updateLibrarySort(LibraryTab.ALBUMS, AlbumSort.NAME)
         prefs.updateLibrarySort(LibraryTab.MUSIC, AlbumSort.MODIFIED)
-        val exported = prefs.exportSettings()
         val restored = AlbumPreferences(app)
-        restored.updateLibrarySort(LibraryTab.ALBUMS, AlbumSort.MODIFIED)
-        restored.importSettings(exported)
         assertEquals(LibrarySort(AlbumSort.CAPTURE, true), restored.librarySort(LibraryTab.PHOTOS))
         assertEquals(LibrarySort(AlbumSort.NAME, false), restored.librarySort(LibraryTab.ALBUMS))
         assertEquals(LibrarySort(AlbumSort.MODIFIED, false), restored.librarySort(LibraryTab.MUSIC))
     }
 
-    @Test fun settingsBackupValidatesBeforeRestoringAndPreservesPrivateData() {
-        val prefs = AlbumPreferences(app)
-        val blocked = mediaFolderKey("external_primary", "Music/录音")
-        prefs.setMediaFolderBlocked(blocked, true)
-        prefs.updateDownloadTree("content://local/tree/private")
-        prefs.updateColumns(5)
-        prefs.updateFolderColumns(4)
-        prefs.updateStyle(prefs.style.copy(mode = "dark", glass = true, translucent = false))
-        val lock = AppLock(app); lock.setBiometric(true)
-        val backup = prefs.exportSettings()
-        assertFalse(backup.contains(blocked))
-        assertFalse(backup.contains("content://local"))
-        prefs.updateColumns(2); prefs.updateStyle(prefs.style.copy(mode = "light", glass = false))
-        prefs.importSettings(backup)
-        assertEquals(5, prefs.columns)
-        assertEquals(4, prefs.folderColumns)
-        assertEquals("content://local/tree/private", prefs.downloadTree)
-        assertEquals("dark", prefs.style.mode)
-        assertTrue(prefs.style.glass)
-        assertFalse(prefs.style.translucent)
-        assertEquals(setOf(blocked), AlbumPreferences(app).blockedFolders)
-        prefs.setMediaFolderBlocked(blocked, false)
-        assertTrue(AlbumPreferences(app).blockedFolders.isEmpty())
-        assertTrue(lock.biometricEnabled)
-        val invalid = org.json.JSONObject(backup).put("columns", 9).toString()
-        try { prefs.importSettings(invalid); fail("Invalid settings must fail") } catch (_: IllegalArgumentException) { }
-        assertEquals(5, prefs.columns)
-        assertEquals("dark", AlbumPreferences(app).style.mode)
-        prefs.importSettings(org.json.JSONObject(backup).apply { remove("folderColumns"); remove("translucent") }.toString())
-        assertEquals(2, prefs.folderColumns)
-        assertTrue(prefs.style.translucent)
-    }
-
-    @Test fun mediaNameCardPreferencesPersistAndOldBackupRestoresSafely() {
+    @Test fun mediaNameCardPreferencesPersist() {
         val prefs = AlbumPreferences(app)
         assertFalse(prefs.showMediaNames)
         assertFalse(prefs.compactMediaNames)
@@ -232,22 +140,6 @@ class PreferencesAndLockTest {
         val reloaded = AlbumPreferences(app)
         assertTrue(reloaded.showMediaNames)
         assertTrue(reloaded.compactMediaNames)
-        val backup = reloaded.exportSettings()
-        assertTrue(org.json.JSONObject(backup).getBoolean("showMediaNames"))
-        assertTrue(org.json.JSONObject(backup).getBoolean("compactMediaNames"))
-        prefs.updateShowMediaNames(false)
-        prefs.updateCompactMediaNames(false)
-        prefs.importSettings(backup)
-        assertTrue(prefs.showMediaNames)
-        assertTrue(prefs.compactMediaNames)
-        val legacy = org.json.JSONObject(backup).apply {
-            remove("showMediaNames")
-            remove("compactMediaNames")
-        }.toString()
-        prefs.importSettings(legacy)
-        assertFalse(prefs.showMediaNames)
-        assertFalse(prefs.compactMediaNames)
-        prefs.updateShowMediaNames(true)
         prefs.updateColumns(5)
         assertTrue(prefs.showMediaNames) // 4-5 columns hide labels visually, not persistently
     }

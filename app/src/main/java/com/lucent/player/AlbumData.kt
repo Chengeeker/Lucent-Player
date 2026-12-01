@@ -38,8 +38,6 @@ internal class LocalFolderPicker : ActivityResultContracts.OpenDocumentTree() {
         super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
 }
 
-internal val treePermissions = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-
 class AlbumApplication : Application(), ImageLoaderFactory {
     val music by lazy { LucentPlayerMusicPlayback(this) }
 

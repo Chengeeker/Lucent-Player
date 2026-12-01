@@ -20,18 +20,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.*
 @Composable
 fun ReviewBottomBar(selected: Int, floating: Boolean, glass: Boolean, translucent: Boolean, names: List<String>, inactive: List<ImageVector>, active: List<ImageVector>, select: (Int) -> Unit) {
+    if (names.isEmpty()) return
     val icons = inactive.mapIndexed { i, icon -> if (selected == i) active[i] else icon }
     if (!floating) {
         NavigationBar(Modifier.height(68.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()), windowInsets = WindowInsets.navigationBars) { names.forEachIndexed { i, name -> NavigationBarItem(selected == i, hapticClick { select(i) }, icon = { Icon(icons[i], null) }, label = { Text(name) }) } }
     } else BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = if (WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() > 0.dp) 6.dp else 14.dp), contentAlignment = Alignment.Center) {
-        val width = minOf(440.dp, maxWidth - 40.dp) * (2f / 3f)
+        val width = minOf(440.dp, maxWidth - 40.dp) * (2f / 3f) * (names.size / 3f).coerceAtMost(1f)
         if (glass) {
             GlassNavigation(selected, translucent, width, inactive, active, names, select)
             return@BoxWithConstraints
         }
         Surface(Modifier.width(width).height(56.dp).dropShadow(RoundedCornerShape(32.dp), Shadow(radius = 16.dp, color = Color.Black.copy(alpha = if (MaterialTheme.colorScheme.background.luminance() < .5f) .35f else .12f), offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp))), color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(32.dp)) {
             Box(Modifier.padding(4.dp)) {
-                val cell = (width - 8.dp) / 3
+                val cell = (width - 8.dp) / names.size
                 val x by animateDpAsState(cell * selected, tween(240, easing = CubicBezierEasing(.215f, .61f, .355f, 1f)), label = "navigation")
                 if (selected >= 0) Box(Modifier.offset(x = x).width(cell).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.secondaryContainer))
                 Row(Modifier.fillMaxSize()) { names.forEachIndexed { i, name ->
@@ -43,7 +44,7 @@ fun ReviewBottomBar(selected: Int, floating: Boolean, glass: Boolean, translucen
                         if (isTab) {
                             role = Role.Tab
                             this.selected = activeTab
-                        }
+                        } else role = Role.Button
                     }.reviewClickable { select(i) }, Arrangement.Center, Alignment.CenterHorizontally) {
                         AnimatedContent(icons[i], transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(150))) }, label = "navigation-icon") { icon -> Icon(icon, null, Modifier.size(22.dp), tint = tint) }
                         Spacer(Modifier.height(2.dp))

@@ -1,6 +1,7 @@
 package com.lucent.player
 
 import android.content.Context
+import android.content.Intent
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import androidx.compose.runtime.getValue
@@ -8,23 +9,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.chengeeker.lucent.LucentStyle
-import org.json.JSONObject
 
-/** Persisted Storage Access Framework folders per media category. */
-enum class MediaSaveKind(val label: String) {
-    IMAGE("图片"), VIDEO("视频"), MUSIC("音乐"),
-}
-
-/** Do not treat an audio file as an image/video just because it is browsed together. */
-internal fun mediaSaveKind(item: LocalMedia): MediaSaveKind? = when {
-    item.directory -> null
-    item.audio -> MediaSaveKind.MUSIC
-    item.video -> MediaSaveKind.VIDEO
-    item.image -> MediaSaveKind.IMAGE
-    else -> null
-}
-
-class AlbumPreferences(context: Context) {
+class AlbumPreferences(private val context: Context) {
     private val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
     var style by mutableStateOf(LucentStyle(
         mode = prefs.getString("mode", "system")?.takeIf { it in listOf("system", "light", "dark") } ?: "system",
@@ -90,15 +76,6 @@ class AlbumPreferences(context: Context) {
         }
     }
 
-    // Legacy v1.5.0 shared image/video folder. Never silently reuse it for music.
-    var downloadTree by mutableStateOf(prefs.getString("downloadTree", "").orEmpty())
-        private set
-    var imageDownloadTree by mutableStateOf(prefs.getString("imageDownloadTree", downloadTree).orEmpty())
-        private set
-    var videoDownloadTree by mutableStateOf(prefs.getString("videoDownloadTree", downloadTree).orEmpty())
-        private set
-    var musicDownloadTree by mutableStateOf(prefs.getString("musicDownloadTree", "").orEmpty())
-        private set
     var predictive by mutableStateOf(prefs.getBoolean("predictive", false))
         private set
     var privacy by mutableStateOf(prefs.getBoolean("privacy", false))
@@ -107,7 +84,15 @@ class AlbumPreferences(context: Context) {
         private set
     var icon by mutableIntStateOf(prefs.getInt("icon", 0).coerceIn(0, 2))
         private set
-    var blockedFolders by mutableStateOf(prefs.getStringSet("blockedMediaFolders", emptySet()).orEmpty().toSet())
+    internal var mediaFolderRules by mutableStateOf(MediaKind.entries.associateWith { kind ->
+        val modeKey = prefs.getString("${kind.key}FolderListMode", null)
+        MediaFolderRules(
+            mode = FolderListMode.entries.firstOrNull { it.key == modeKey } ?: FolderListMode.BLACKLIST,
+            blacklist = prefs.getStringSet("${kind.key}FolderBlacklist",
+                prefs.getStringSet("blockedMediaFolders", emptySet())).orEmpty().toSet(),
+            whitelist = prefs.getStringSet("${kind.key}FolderWhitelist", emptySet()).orEmpty().toSet(),
+        )
+    })
         private set
 
     val mediaPermissionRequested: Boolean get() = prefs.getBoolean("mediaPermissionRequested", false)
@@ -116,18 +101,39 @@ class AlbumPreferences(context: Context) {
         prefs.edit().putBoolean("mediaPermissionRequested", true).apply()
     }
 
-    fun setMediaFolderBlocked(folder: String, blocked: Boolean) {
-        val next = if (blocked) blockedFolders + folder else blockedFolders - folder
-        check(prefs.edit().putStringSet("blockedMediaFolders", next).commit())
-        blockedFolders = next
+    internal fun changeFolderListMode(kind: MediaKind, mode: FolderListMode) {
+        val current = mediaFolderRules.getValue(kind)
+        if (current.mode == mode) return
+        check(prefs.edit().putString("${kind.key}FolderListMode", mode.key).commit())
+        mediaFolderRules = mediaFolderRules + (kind to current.copy(mode = mode))
     }
 
-    fun releasePreviousSourceFolder(context: Context) {
-        val source = prefs.getString("sourceTree", null) ?: return
-        if (!isTreeStillUsed(source)) {
-            runCatching { context.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(source), treePermissions) }
+    internal fun setListedFolder(kind: MediaKind, mode: FolderListMode, folder: String, included: Boolean) {
+        val current = mediaFolderRules.getValue(kind)
+        val folders = if (mode == FolderListMode.WHITELIST) current.whitelist else current.blacklist
+        val next = if (included) folders + folder else folders - folder
+        if (next == folders) return
+        val key = if (mode == FolderListMode.WHITELIST) "FolderWhitelist" else "FolderBlacklist"
+        check(prefs.edit().putStringSet(kind.key + key, next).commit())
+        mediaFolderRules = mediaFolderRules + (kind to current.withFolders(mode, next))
+    }
+
+    internal fun releaseLegacyStorageAccess() {
+        val keys = listOf("sourceTree", "downloadTree", "imageDownloadTree", "videoDownloadTree", "musicDownloadTree")
+        val oldTrees = keys.mapNotNull { prefs.getString(it, null)?.takeIf(String::isNotBlank) }.toSet()
+        if (oldTrees.isNotEmpty()) {
+            val resolver = context.contentResolver
+            val grants = resolver.persistedUriPermissions.filter { it.uri.toString() in oldTrees }
+            for (grant in grants) {
+                var flags = 0
+                if (grant.isReadPermission) flags = flags or Intent.FLAG_GRANT_READ_URI_PERMISSION
+                if (grant.isWritePermission) flags = flags or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                if (flags != 0) runCatching { resolver.releasePersistableUriPermission(grant.uri, flags) }
+            }
         }
-        prefs.edit().remove("sourceTree").apply()
+        if (keys.any(prefs::contains) || prefs.contains("cacheThreshold")) {
+            prefs.edit().apply { keys.forEach { remove(it) }; remove("cacheThreshold") }.apply()
+        }
     }
 
     fun updateStyle(value: LucentStyle) {
@@ -162,120 +168,9 @@ class AlbumPreferences(context: Context) {
         check(prefs.edit().putString("sortMode", mode.key).putBoolean("sortDescending", reverse).commit())
         sortMode = mode; sortDescending = reverse
     }
-    /** Backward-compatible old shared setting: applies only to pictures and videos. */
-    fun updateDownloadTree(value: String) {
-        check(prefs.edit().putString("downloadTree", value)
-            .remove("imageDownloadTree").remove("videoDownloadTree").commit())
-        downloadTree = value
-        imageDownloadTree = value
-        videoDownloadTree = value
-    }
-    fun treeFor(kind: MediaSaveKind): String = when (kind) {
-        MediaSaveKind.IMAGE -> imageDownloadTree
-        MediaSaveKind.VIDEO -> videoDownloadTree
-        MediaSaveKind.MUSIC -> musicDownloadTree
-    }
-    fun treeFor(item: LocalMedia): String = mediaSaveKind(item)?.let(::treeFor).orEmpty()
-    fun isTreeStillUsed(uri: String): Boolean = uri.isNotBlank() &&
-        MediaSaveKind.entries.any { treeFor(it) == uri }
-    /** A cleared individual folder overrides an old shared folder, it must not fall back. */
-    fun updateMediaDownloadTree(kind: MediaSaveKind, value: String) {
-        val key = when (kind) {
-            MediaSaveKind.IMAGE -> "imageDownloadTree"
-            MediaSaveKind.VIDEO -> "videoDownloadTree"
-            MediaSaveKind.MUSIC -> "musicDownloadTree"
-        }
-        check(prefs.edit().putString(key, value).commit())
-        when (kind) {
-            MediaSaveKind.IMAGE -> imageDownloadTree = value
-            MediaSaveKind.VIDEO -> videoDownloadTree = value
-            MediaSaveKind.MUSIC -> musicDownloadTree = value
-        }
-    }
     fun updatePredictive(value: Boolean) { check(prefs.edit().putBoolean("predictive", value).commit()); predictive = value }
     fun updatePrivacy(value: Boolean) { check(prefs.edit().putBoolean("privacy", value).commit()); privacy = value }
     fun updateRefresh(value: Int) { check(prefs.edit().putInt("refresh", value).commit()); refresh = value }
-    fun exportSettings(): String = JSONObject().put("format", 1).put("mode", style.mode).put("dynamic", style.dynamic)
-        .put("seed", style.seed).put("black", style.black).put("font", style.font.toDouble()).put("weight", style.weight)
-        .put("weightCustom", style.customWeight).put("glass", style.glass).put("translucent", style.translucent).put("motion", style.motion).put("haptics", style.haptics)
-        .put("columns", columns).put("folderColumns", folderColumns).put("showMediaNames", showMediaNames).put("compactMediaNames", compactMediaNames).put("sortMode", sortMode.key).put("sortDescending", sortDescending).put("predictive", predictive).put("privacy", privacy).put("refresh", refresh)
-        .put("librarySorts", JSONObject().apply {
-            for ((tab, sort) in otherSorts) put(tab.page, JSONObject()
-                .put("mode", sort.mode.key).put("descending", sort.descending))
-        })
-        .put("musicMiniPlayer", musicMiniPlayer).put("musicMiniRecovery", musicMiniRecovery.key)
-        .put("musicKeepBackground", musicKeepBackground)
-        .put("musicProgressWavy", musicProgressWavy)
-        .put("musicLyricsFontSize", musicLyricsFontSize).put("musicLyricsWeight", musicLyricsWeight)
-        .put("musicLyricsCenter", musicLyricsCenter).put("musicLyricsBlur", musicLyricsBlur)
-        .put("musicLyricsStagger", musicLyricsStagger)
-        .put("musicLyricKaraoke", musicLyricKaraoke.key).toString(2)
-
-    fun importSettings(text: String) {
-        val json = JSONObject(text)
-        require(json.getInt("format") == 1)
-        val value = style.copy(mode = json.getString("mode"), dynamic = json.getBoolean("dynamic"), seed = json.getInt("seed"),
-            black = json.getBoolean("black"), font = json.getDouble("font").toFloat(), weight = json.getInt("weight"),
-            customWeight = json.getBoolean("weightCustom"), glass = json.getBoolean("glass"), translucent = if (json.has("translucent")) json.getBoolean("translucent") else true,
-            motion = json.getBoolean("motion"), haptics = json.getBoolean("haptics"))
-        val newColumns = json.getInt("columns"); val newFolderColumns = if (json.has("folderColumns")) json.getInt("folderColumns") else 2; val newPredictive = json.getBoolean("predictive")
-        val newPrivacy = json.getBoolean("privacy"); val newRefresh = json.getInt("refresh")
-        val newSort = AlbumSort.from(json.optString("sortMode", "modified"))
-        val newDescending = json.optBoolean("sortDescending", true)
-        val importedSorts = json.optJSONObject("librarySorts")
-        val newOtherSorts = otherSorts.keys.associateWith { tab ->
-            val saved = importedSorts?.optJSONObject(tab.page)
-            val mode = AlbumSort.from(saved?.optString("mode", newSort.key) ?: newSort.key)
-            LibrarySort(mode.takeIf { it in tab.sortModes } ?: AlbumSort.MODIFIED,
-                saved?.optBoolean("descending", newDescending) ?: newDescending)
-        }
-        val newShowNames = json.optBoolean("showMediaNames", false)
-        val newCompactNames = json.optBoolean("compactMediaNames", false)
-        val newMusicMini = json.optBoolean("musicMiniPlayer", true)
-        val newMusicMiniRecovery = MiniPlayerRecovery.from(json.optString("musicMiniRecovery", "manual"))
-        val newMusicBackground = json.optBoolean("musicKeepBackground", true)
-        val newMusicProgressWavy = json.optBoolean("musicProgressWavy", false)
-        val newLyricSize = json.optInt("musicLyricsFontSize", 24).coerceIn(16, 40)
-        val newLyricWeight = json.optInt("musicLyricsWeight", 600).coerceIn(100, 900)
-        val newLyricCenter = json.optBoolean("musicLyricsCenter", true)
-        val newLyricBlur = json.optBoolean("musicLyricsBlur", true)
-        val newLyricStagger = json.optBoolean("musicLyricsStagger", true)
-        val newLyricKaraoke = MusicKaraokeMode.from(json.optString("musicLyricKaraoke", MusicKaraokeMode.ALL.key))
-        require(value.mode in listOf("system", "light", "dark") && value.seed in 0..7 && value.font.isFinite() && value.font in .85f..1.5f &&
-            value.weight in -3..3 && newColumns in 1..5 && newFolderColumns in 1..5 && newRefresh in 0..240)
-        check(prefs.edit().putString("mode", value.mode).putBoolean("dynamic", value.dynamic).putInt("seed", value.seed)
-            .putBoolean("black", value.black).putFloat("font", value.font).putInt("weight", value.weight).putBoolean("weightCustom", value.customWeight)
-            .putBoolean("glass", value.glass).putBoolean("translucent", value.translucent).putBoolean("motion", value.motion).putBoolean("haptics", value.haptics)
-            .putInt("columns", newColumns).putInt("folderColumns", newFolderColumns)
-            .putBoolean("showMediaNames", newShowNames).putBoolean("compactMediaNames", newCompactNames)
-            .putBoolean("musicMiniPlayer", newMusicMini)
-            .putString("musicMiniRecovery", newMusicMiniRecovery.key)
-            .putBoolean("musicKeepBackground", newMusicBackground)
-            .putBoolean("musicProgressWavy", newMusicProgressWavy)
-            .putInt("musicLyricsFontSize", newLyricSize).putInt("musicLyricsWeight", newLyricWeight)
-            .putBoolean("musicLyricsCenter", newLyricCenter).putBoolean("musicLyricsBlur", newLyricBlur)
-            .putBoolean("musicLyricsStagger", newLyricStagger)
-            .putString("musicLyricKaraoke", newLyricKaraoke.key)
-            .putString("sortMode", newSort.key).putBoolean("sortDescending", newDescending)
-            .apply {
-                for ((tab, sort) in newOtherSorts) {
-                    putString("${tab.page}SortMode", sort.mode.key)
-                    putBoolean("${tab.page}SortDescending", sort.descending)
-                }
-            }
-            .putBoolean("predictive", newPredictive).putBoolean("privacy", newPrivacy)
-            .putInt("refresh", newRefresh).remove("cacheThreshold").commit())
-        style = value; columns = newColumns; folderColumns = newFolderColumns
-        showMediaNames = newShowNames; compactMediaNames = newCompactNames
-        musicMiniPlayer = newMusicMini; musicMiniRecovery = newMusicMiniRecovery
-        musicKeepBackground = newMusicBackground
-        musicProgressWavy = newMusicProgressWavy
-        musicLyricsFontSize = newLyricSize; musicLyricsWeight = newLyricWeight
-        musicLyricsCenter = newLyricCenter; musicLyricsBlur = newLyricBlur
-        musicLyricsStagger = newLyricStagger
-        musicLyricKaraoke = newLyricKaraoke
-        sortMode = newSort; sortDescending = newDescending; otherSorts = newOtherSorts; predictive = newPredictive; privacy = newPrivacy; refresh = newRefresh
-    }
     fun setIcon(context: Context, value: Int) {
         require(value in 0..2)
         val names = listOf("LauncherDefault", "LauncherLight", "LauncherDark")

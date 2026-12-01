@@ -26,7 +26,7 @@ class MiniSettingsLayoutContractTest {
 
     @Test fun lyricSectionPutsAllSwitchesBeforeAllChoices() {
         val s = segment(source("MusicSettings.kt"),
-            "LucentSection(\"歌词界面\")", "LucentSection(\"后台通知\")")
+            "LucentSection(\"歌词界面\")", "Text(\"默认使用音频文件内")
         val kinds = Regex("LucentToggle\\(|LucentChoiceRow\\(")
             .findAll(s).map { if (it.value.startsWith("LucentToggle")) "switch" else "choice" }.toList()
         assertEquals(listOf("switch", "switch", "switch", "choice", "choice", "choice"), kinds)

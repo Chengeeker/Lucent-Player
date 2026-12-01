@@ -112,7 +112,7 @@ internal fun galleryReturnVisual(pageReady: Boolean, thumbnailReady: Boolean): G
 fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, GalleryOrigin> = emptyMap(), onClose: () -> Unit, saving: Boolean = false,
     resolveMotion: (suspend (GalleryMedia) -> String?)? = null, originalLoader: GalleryOriginalLoader? = null,
     onPageSettled: (Int) -> Unit = {}, prepareReturn: suspend (Int) -> Unit = {},
-    onSave: (GalleryMedia) -> Unit) {
+    onSave: ((GalleryMedia) -> Unit)? = null) {
     require(media.isNotEmpty())
     val initial = start.coerceIn(media.indices)
     val pager = rememberPagerState(initial) { media.size }
@@ -277,7 +277,6 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
             onDispose { if (changed && original != null) window?.colorMode = original }
         }
         BackHandler { if (playingMotion) playingMotion = false else close() }
-        fun save(target: GalleryMedia) = onSave(target)
         val mediaLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
         val mediaBackdrop = remember(mediaLayer) { ReviewBackdrop(mediaLayer) }
         CompositionLocalProvider(LocalBackdrop provides mediaBackdrop) {
@@ -428,7 +427,10 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                     Modifier.background(Color.Black.copy(alpha = .45f), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 6.dp),
                     color = Color.White, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
-                GalleryGlassButton(Icons.Rounded.Download, if (item.localSource) "另存副本" else "下载", enabled = !saving, busy = saving) { save(item) }
+                if (onSave != null) {
+                    GalleryGlassButton(Icons.Rounded.Download, if (item.localSource) "另存副本" else "下载",
+                        enabled = !saving, busy = saving) { onSave(item) }
+                } else Spacer(Modifier.width(48.dp))
             }
             if (chrome && hasHdr && item.video.isBlank()) HdrBadge(Modifier.align(Alignment.BottomEnd).windowInsetsPadding(bottomInsets)
                 .padding(end = 16.dp, bottom = if (media.size > 1) 110.dp else 24.dp))

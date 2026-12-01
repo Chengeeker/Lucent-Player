@@ -63,6 +63,33 @@ internal data class LibraryLocation(val tab: LibraryTab, val album: String? = nu
     val sortTab: LibraryTab get() = if (album == null) tab else LibraryTab.PHOTOS
 }
 
+internal enum class MediaKind(val key: String, val label: String) {
+    IMAGE("image", "图片"),
+    VIDEO("video", "视频"),
+    AUDIO("audio", "音乐"),
+}
+
+internal enum class FolderListMode(val key: String, val label: String) {
+    BLACKLIST("blacklist", "黑名单"),
+    WHITELIST("whitelist", "白名单"),
+}
+
+internal data class MediaFolderRules(
+    val mode: FolderListMode = FolderListMode.BLACKLIST,
+    val blacklist: Set<String> = emptySet(),
+    val whitelist: Set<String> = emptySet(),
+) {
+    val activeFolders: Set<String> get() = if (mode == FolderListMode.WHITELIST) whitelist else blacklist
+
+    fun shows(folder: String): Boolean {
+        val listed = isFolderListed(folder, activeFolders)
+        return if (mode == FolderListMode.WHITELIST) listed else !listed
+    }
+
+    fun withFolders(mode: FolderListMode, folders: Set<String>): MediaFolderRules =
+        if (mode == FolderListMode.WHITELIST) copy(whitelist = folders) else copy(blacklist = folders)
+}
+
 internal data class IndexedMedia(val item: LocalMedia, val folder: String)
 
 internal data class MediaAlbum(
@@ -114,32 +141,39 @@ internal fun blockedFolderFromPicker(uri: Uri, modern: Boolean = Build.VERSION.S
     }
 }
 
-internal fun isFolderBlocked(folder: String, excluded: Set<String>): Boolean {
+internal fun isFolderListed(folder: String, folders: Set<String>): Boolean {
+    if (folders.isEmpty()) return false
     var parent = folder
     while (true) {
-        if (parent in excluded) return true
+        if (parent in folders) return true
         val childStart = parent.dropLast(1).lastIndexOf('/')
         if (childStart >= 0) parent = parent.substring(0, childStart + 1)
-        else return parent.substringBefore(':') + ":" in excluded
+        else return parent.substringBefore(':') + ":" in folders
     }
 }
 
-internal fun buildMediaLibrary(index: List<IndexedMedia>, excluded: Set<String>): MediaLibrary {
+internal fun buildMediaLibrary(index: List<IndexedMedia>, rules: Map<MediaKind, MediaFolderRules>): MediaLibrary {
     val folders = linkedMapOf<String, MutableList<LocalMedia>>()
     val photos = mutableListOf<LocalMedia>()
     val audio = mutableListOf<IndexedMedia>()
     val lyricFiles = mutableMapOf<Pair<String, String>, MutableList<String>>()
-    val blockedByFolder = HashMap<String, Boolean>()
+    val visibility = MediaKind.entries.associateWith { HashMap<String, Boolean>() }
     for ((item, folder) in index) {
-        if (excluded.isNotEmpty() && blockedByFolder.getOrPut(folder) { isFolderBlocked(folder, excluded) }) continue
+        val kind = when {
+            item.image -> MediaKind.IMAGE
+            item.video -> MediaKind.VIDEO
+            item.audio || item.name.endsWith(".lrc", ignoreCase = true) -> MediaKind.AUDIO
+            else -> continue
+        }
+        val rule = rules[kind]
+        if (rule != null && !visibility.getValue(kind).getOrPut(folder) { rule.shows(folder) }) continue
         when {
-            item.image || item.video -> {
+            kind == MediaKind.IMAGE || kind == MediaKind.VIDEO -> {
                 photos.add(item)
                 folders.getOrPut(folder) { mutableListOf() }.add(item)
             }
             item.audio -> audio.add(IndexedMedia(item, folder))
-            item.name.endsWith(".lrc", ignoreCase = true) ->
-                lyricFiles.getOrPut(folder to item.name.substringBeforeLast('.')) { mutableListOf() }.add(item.url)
+            else -> lyricFiles.getOrPut(folder to item.name.substringBeforeLast('.')) { mutableListOf() }.add(item.url)
         }
     }
     val pages = linkedMapOf<String, List<LocalMedia>>(LibraryTab.PHOTOS.page to photos)

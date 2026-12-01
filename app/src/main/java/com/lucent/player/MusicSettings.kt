@@ -1,8 +1,5 @@
 package com.lucent.player
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -11,29 +8,11 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.chengeeker.lucent.*
 
 @Composable
-internal fun MusicSettingsPage(
-    prefs: AlbumPreferences, onBack: () -> Unit,
-    requestNotificationPermission: () -> Unit,
-) {
-    val context = LocalContext.current
-    var refresh by remember { mutableIntStateOf(0) }
-    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(owner) {
-        val listener = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) refresh++
-        }
-        owner.lifecycle.addObserver(listener)
-        onDispose { owner.lifecycle.removeObserver(listener) }
-    }
-    val canNotify = remember(refresh) {
-        Build.VERSION.SDK_INT < 33 ||
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    }
+internal fun MusicSettingsPage(prefs: AlbumPreferences, onBack: () -> Unit) {
     BackdropHost(overlay = { LucentHeader("音乐播放设置", onBack) }) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .verticalScroll(rememberScrollState())
@@ -42,7 +21,7 @@ internal fun MusicSettingsPage(
         ) {
             LucentSection("播放与交互") {
                 LucentToggle("显示迷你播放器", prefs.musicMiniPlayer, prefs::updateMusicMiniPlayer,
-                    "参考 GreenMusic：封面、歌曲信息、迷你歌词与横滑切歌",
+                    "显示封面、歌曲信息和歌词，可横滑切歌",
                     icon = Icons.Outlined.Smartphone)
                 LucentToggle("允许后台继续播放", prefs.musicKeepBackground, prefs::updateMusicKeepBackground,
                     "使用媒体播放服务；关闭时应用进入后台会暂停",
@@ -68,14 +47,12 @@ internal fun MusicSettingsPage(
                     ),
                     onSelect = prefs::updateMusicProgressWavy,
                 )
-                LucentRow("主题与动画", "沿用 Lucent Player 个性化中的主题色、动效和触感设置",
-                    Icons.Outlined.Palette)
             }
             LucentSection("歌词界面") {
                 LucentToggle("居中显示歌词", prefs.musicLyricsCenter, prefs::updateMusicLyricsCenter,
                     icon = Icons.Outlined.FormatAlignCenter)
                 LucentToggle("非当前行降低对比度", prefs.musicLyricsBlur, prefs::updateMusicLyricsBlur,
-                    "参考 GreenMusic 的模糊层次，减少视觉干扰",
+                    "突出当前播放的歌词",
                     icon = Icons.Outlined.BlurOn)
                 LucentToggle("歌词滚动动画", prefs.musicLyricsStagger, prefs::updateMusicLyricsStagger,
                     "跟随播放进度平滑切换歌词行",
@@ -107,16 +84,6 @@ internal fun MusicSettingsPage(
                     onSelect = prefs::updateMusicLyricKaraoke,
                     supportingText = "优先使用真实逐字时间；估算动画不代表实际演唱时间",
                 )
-            }
-            LucentSection("后台通知") {
-                LucentRow("播放通知权限",
-                    if (canNotify) "已授权或系统无需单独授权" else "未授权，点此请求",
-                    Icons.Outlined.Notifications, onClick = {
-                        refresh++
-                        requestNotificationPermission()
-                    })
-                LucentRow("系统媒体控制", "通知、锁屏、耳机和蓝牙控制由 Android MediaSession 提供",
-                    Icons.Outlined.Headphones)
             }
             Text("默认使用音频文件内的歌曲信息与歌词；系统可访问同目录 LRC 时优先读取，也支持 ID3 / FLAC 内嵌歌词。音频格式支持最终取决于设备解码器。",
                 style = MaterialTheme.typography.bodySmall,

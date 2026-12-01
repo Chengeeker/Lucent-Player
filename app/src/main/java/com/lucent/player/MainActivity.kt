@@ -120,14 +120,6 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         observedMusicTrack = currentTrack
         observedMusicPlaying = musicState.playing
     }
-    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted) message = "未获得通知权限，系统可能不会显示音乐通知；可在系统设置中重新授权。"
-    }
-    fun requestMusicNotification() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
     LaunchedEffect(access.audio) {
         if (access.audio) music.connect() else music.stop(clear = true)
     }
@@ -137,8 +129,6 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     var galleryPrepareReturn by remember {
         mutableStateOf<(suspend (Int) -> Unit)?>(null)
     }
-    var pendingCopy by rememberSaveable { mutableStateOf<String?>(null) }
-    var saving by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
     var rangeOriginal by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -193,10 +183,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             finally { loading = false }
         }
     }
-    LaunchedEffect(index, prefs.blockedFolders) {
+    LaunchedEffect(index, prefs.mediaFolderRules) {
         val currentIndex = index ?: return@LaunchedEffect
-        val excluded = prefs.blockedFolders
-        val view = withContext(Dispatchers.Default) { buildMediaLibrary(currentIndex, excluded) }
+        val rules = prefs.mediaFolderRules
+        val view = withContext(Dispatchers.Default) { buildMediaLibrary(currentIndex, rules) }
         library = view
         if (selectedAlbum?.let { it !in view.pages } == true) selectedAlbum = null
         val currentPage = view.pages[selectedAlbum ?: tab.page].orEmpty()
@@ -214,7 +204,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         }
     }
     LaunchedEffect(context) {
-        withContext(Dispatchers.IO) { context.cacheDir.resolve("gallery-originals").deleteRecursively() }
+        withContext(Dispatchers.IO) {
+            prefs.releaseLegacyStorageAccess()
+            context.cacheDir.resolve("gallery-originals").deleteRecursively()
+        }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshLibrary() }
     fun requestMediaAccess() {
@@ -226,7 +219,6 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     }
     LaunchedEffect(locked) {
         if (!locked) {
-            prefs.releasePreviousSourceFolder(context)
             if (!access.any && !prefs.mediaPermissionRequested) requestMediaAccess()
         }
     }
@@ -294,59 +286,6 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             deleteMedia.launch(IntentSenderRequest.Builder(request.intentSender).build())
         }.onFailure { message = "无法发起删除，请检查媒体权限。" }
     }
-    val saveCopy = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val source = pendingCopy
-        pendingCopy = null
-        val target = result.data?.data
-        if (result.resultCode == Activity.RESULT_OK && target != null && source != null) {
-            saving = true
-            scope.launch {
-                try {
-                    withContext(Dispatchers.IO) { copyLocalMedia(context, Uri.parse(source), target) }
-                    message = "副本已保存"
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { message = "无法另存副本，请检查源文件、保存位置和存储空间。" }
-                finally { saving = false }
-            }
-        }
-    }
-    fun saveCopies(items: List<LocalMedia>) {
-        if (saving || pendingCopy != null || items.isEmpty()) return
-        val single = items.singleOrNull()
-        if (single != null && prefs.treeFor(single).isBlank()) {
-            pendingCopy = single.url
-            runCatching { saveCopy.launch(localMediaSaveIntent(single)) }.onFailure {
-                pendingCopy = null
-                message = "无法打开系统另存窗口。"
-            }
-            return
-        }
-        val kindsMissing = items.mapNotNull { item ->
-            mediaSaveKind(item)?.takeIf { prefs.treeFor(it).isBlank() }
-        }.distinct()
-        if (kindsMissing.isNotEmpty()) {
-            message = "请先在设置 → 存储设置中选择" +
-                kindsMissing.joinToString("、") { it.label } + "保存目录。"
-            return
-        }
-        saving = true
-        scope.launch {
-            var completed = 0
-            val failures = mutableListOf<String>()
-            items.forEach { item ->
-                try {
-                    val targetTree = prefs.treeFor(item)
-                    require(targetTree.isNotBlank()) { "未设置对应媒体目录" }
-                    withContext(Dispatchers.IO) { saveToTree(context, targetTree, item) }
-                    completed++
-                }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { failures += item.name }
-            }
-            saving = false
-            message = if (failures.isEmpty()) "已保存 $completed 个文件。" else "已保存 $completed 个文件，${failures.size} 个失败。请检查目录授权和存储空间后重试。"
-        }
-    }
     val predictive = Build.VERSION.SDK_INT >= 34 && prefs.predictive && LocalLucentStyle.current.motion
     BackHandler(enabled = selecting && gallery == null && routes.size == 1) { selecting = false; selected.clear() }
     val canPageBack = !selecting && gallery == null && routes.size > 1
@@ -380,7 +319,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                         musicState.current != null && prefs.musicMiniPlayer && !miniDismissed && !musicExpanded,
                         music, loading, folderError, selecting, selected,
                         onBack = { selectedAlbum = null }, onFolder = { selectedAlbum = it.folder },
-                        onRefresh = { Coil.imageLoader(context).memoryCache?.clear(); refreshLibrary() }, onSettings = { open("settings") },
+                        onRefresh = ::refreshLibrary, onSettings = { open("settings") },
                         onSelection = { item -> selecting = true; if (item.url in selected) selected.remove(item.url) else selected.add(item.url) },
                         onSelectMode = { selecting = !selecting; selected.clear() },
                         onRangeSelection = { media, start, end, fresh ->
@@ -393,7 +332,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                         onSelectAll = { selected.clear(); selected.addAll(entries.filter { it.image || it.video || it.audio }.map { it.url }) },
                         onAction = { action ->
                             val items = entries.filter { it.url in selected }
-                            if (!saving && items.isNotEmpty()) when (action) { 0 -> saveCopies(items); 1 -> properties = items; 2 -> requestDelete(items) }
+                            if (items.isNotEmpty()) when (action) {
+                                0 -> properties = items
+                                1 -> requestDelete(items)
+                            }
                         },
                          galleryCurrentIndex = galleryCurrentIndex,
                         musicDismissed = miniDismissed && musicState.current != null && prefs.musicMiniPlayer,
@@ -412,7 +354,6 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                             miniRevealFromBottom = miniDismissed
                             miniDismissed = false
                             if (!locked) {
-                                requestMusicNotification()
                                 scope.launch {
                                     try { music.playQueue(tracks, index) }
                                     catch (cancelled: CancellationException) { throw cancelled }
@@ -422,28 +363,18 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                         })
                 }
                 "settings" -> SettingsHome(prefs, access, lock, ::back, ::open)
-                "library" -> LibrarySettingsPage(prefs, access, locked, ::back,
-                    ::requestMediaAccess, ::openPermissionSettings) { message = it }
+                "library" -> LibrarySettingsPage(prefs, access, ::back,
+                    ::requestMediaAccess, ::openPermissionSettings) { kind -> open("folders:${kind.key}") }
                 "about" -> AboutLucentPlayerPage(::back)
-                "musicSettings" -> MusicSettingsPage(prefs, ::back, ::requestMusicNotification)
+                "musicSettings" -> MusicSettingsPage(prefs, ::back)
                 "appearance" -> AppearancePage(prefs, locked, ::back, ::open)
                 "columns" -> ColumnsPage(prefs, false, ::back)
                 "folderColumns" -> ColumnsPage(prefs, true, ::back)
                 "icons" -> IconSettingsPage(prefs, ::back) { message = it }
                 "refresh" -> RefreshSettingsPage(prefs, activity, ::back)
                 "lock" -> AppLockSettingsPage(lock, activity, locked, ::back) { message = it }
-                "storage" -> StorageSettingsPage(prefs, ::back) { message = it }
-                "backup" -> SettingsBackupPage(prefs, locked, ::back) { message = it }
-                "cache" -> CacheSettingsPage(locked, ::back) { finished ->
-                    scope.launch {
-                        val result = runCatching { withContext(Dispatchers.IO) {
-                            Coil.imageLoader(context).memoryCache?.clear()
-                            val oldCache = context.cacheDir.resolve("gallery-originals")
-                            check(!oldCache.exists() || oldCache.deleteRecursively())
-                        } }
-                        message = result.fold({ "图片缓存已清理" }, { "清理失败，请稍后重试" })
-                        finished(result.isSuccess)
-                    }
+                else -> MediaKind.entries.firstOrNull { route.name == "folders:${it.key}" }?.let { kind ->
+                    FolderRulesPage(prefs, kind, locked, ::back) { message = it }
                 }
             }
         }
@@ -493,15 +424,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                         galleryCurrentIndex = null
                         galleryPrepareReturn = null
                     },
-                    saving = saving,
                     resolveMotion = resolveMotion,
                     onPageSettled = { page -> galleryCurrentIndex = page },
                     prepareReturn = { page -> galleryPrepareReturn?.invoke(page) },
-                    onSave = { item ->
-                    val entry = entries.firstOrNull { it.url == (item.video.ifBlank { item.url }).substringBefore('#') }
-                    if (entry != null) saveCopies(listOf(entry))
-                    else message = "此文件已移出媒体库，无法另存。"
-                })
+                )
         }
     }
     message?.takeIf { !locked }?.let { LucentResult("Lucent Player", it) { message = null } }
@@ -715,9 +641,9 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                         ReviewBottomBar(-1, floating = true,
                             glass = LocalLucentStyle.current.glass,
                             translucent = LocalLucentStyle.current.translucent,
-                            names = listOf("另存副本", "属性", "删除"),
-                            inactive = listOf(Icons.Outlined.Download, Icons.Outlined.Info, Icons.Outlined.Delete),
-                            active = listOf(Icons.Outlined.Download, Icons.Outlined.Info, Icons.Outlined.Delete),
+                            names = listOf("属性", "删除"),
+                            inactive = listOf(Icons.Outlined.Info, Icons.Outlined.Delete),
+                            active = listOf(Icons.Outlined.Info, Icons.Outlined.Delete),
                             select = onAction,
                         )
                 }

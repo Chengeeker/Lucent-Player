@@ -1,11 +1,8 @@
 package com.lucent.player
 
 import android.os.Build
-import android.content.Intent
-import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,9 +26,6 @@ import dev.chengeeker.lucent.review.FontWeightSetting
 import dev.chengeeker.lucent.review.NavigationGlassChoice
 import dev.chengeeker.lucent.review.SettingsTile
 import dev.chengeeker.lucent.review.hapticClick
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @Composable
@@ -50,13 +44,8 @@ internal fun SettingsHome(prefs: AlbumPreferences, access: MediaAccess, lock: Ap
         LucentSection("偏好与功能") {
             LucentRow("个性化", icon = Icons.Outlined.Palette, onClick = { open("appearance") })
             LucentRow("音乐播放器", icon = Icons.Outlined.LibraryMusic, onClick = { open("musicSettings") })
-        }
-        LucentSection("存储") {
-            LucentRow("媒体库", if (access.full) "权限与已屏蔽的文件夹" else "管理媒体读取权限和文件夹屏蔽",
+            LucentRow("媒体库", if (access.full) "媒体权限和文件夹规则" else "管理授权和文件夹规则",
                 Icons.Outlined.Collections, onClick = { open("library") })
-            LucentRow("存储设置", icon = Icons.Outlined.Download, onClick = { open("storage") })
-            LucentRow("缓存管理", icon = Icons.Outlined.CleaningServices, onClick = { open("cache") })
-            LucentRow("本地备份与迁移", icon = Icons.Outlined.Save, onClick = { open("backup") })
         }
         LucentSection("隐私与安全") {
             LucentRow("应用锁", if (remember(revision) { lock.enabled }) "已开启" else "未开启", Icons.Outlined.Lock, onClick = { open("lock") })
@@ -70,64 +59,96 @@ internal fun SettingsHome(prefs: AlbumPreferences, access: MediaAccess, lock: Ap
 internal fun LibrarySettingsPage(
     prefs: AlbumPreferences,
     access: MediaAccess,
-    locked: Boolean,
     onBack: () -> Unit,
     authorize: () -> Unit,
     systemSettings: () -> Unit,
-    report: (String) -> Unit,
+    onRules: (MediaKind) -> Unit,
 ) {
-    val blocked = prefs.blockedFolders
+    SettingsScaffold("媒体库", onBack) {
+        LucentSection("系统权限") {
+            val photos = when {
+                access.images && access.videos -> "照片和视频已授权"
+                access.selectedVisual -> "部分照片或视频已授权"
+                access.images -> "仅照片已授权"
+                access.videos -> "仅视频已授权"
+                else -> "照片和视频未授权"
+            }
+            LucentRow("媒体读取权限", photos + if (access.audio) " · 音频已授权" else " · 音频未授权",
+                Icons.Outlined.PermMedia)
+            if (!access.full) LucentRow("更改媒体授权", icon = Icons.Outlined.LockOpen, onClick = authorize)
+            LucentRow("系统权限设置", icon = Icons.Outlined.Settings, onClick = systemSettings)
+        }
+        LucentSection("文件夹规则") {
+            MediaKind.entries.forEach { kind ->
+                val rules = prefs.mediaFolderRules.getValue(kind)
+                val icon = when (kind) {
+                    MediaKind.IMAGE -> Icons.Outlined.Photo
+                    MediaKind.VIDEO -> Icons.Outlined.VideoLibrary
+                    MediaKind.AUDIO -> Icons.Outlined.LibraryMusic
+                }
+                LucentRow(kind.label, "${rules.mode.label} · ${rules.activeFolders.size} 个目录", icon,
+                    onClick = { onRules(kind) })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FolderRulesPage(prefs: AlbumPreferences, kind: MediaKind, locked: Boolean, onBack: () -> Unit,
+    report: (String) -> Unit) {
+    val rules = prefs.mediaFolderRules.getValue(kind)
+    val mode = rules.mode
     var pendingFolder by rememberSaveable { mutableStateOf<String?>(null) }
     val chooseFolder = rememberLauncherForActivityResult(LocalFolderPicker()) { uri ->
         if (uri != null) {
             val folder = blockedFolderFromPicker(uri)
             when {
                 folder == null -> report("请选择内部存储或 SD 卡中的文件夹。")
-                isFolderBlocked(folder, blocked) -> report("此文件夹已被屏蔽。")
+                isFolderListed(folder, rules.activeFolders) -> report("此文件夹已在当前${mode.label}范围内。")
                 else -> pendingFolder = folder
             }
         }
     }
-    fun toggle(folder: String, hide: Boolean) {
-        runCatching { prefs.setMediaFolderBlocked(folder, hide) }
-            .onFailure { report("无法保存文件夹屏蔽设置，请重试。") }
+    fun update(folder: String, included: Boolean) {
+        runCatching { prefs.setListedFolder(kind, mode, folder, included) }
+            .onFailure { report("无法保存文件夹规则，请重试。") }
     }
-    BackdropHost(overlay = { LucentHeader("媒体库", onBack) }) {
+    BackdropHost(overlay = { LucentHeader("${kind.label}文件夹规则", onBack) }) {
         LazyColumn(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 72.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                LucentSection("系统权限") {
-                    val photos = when {
-                        access.images && access.videos -> "照片和视频已授权"
-                        access.selectedVisual -> "部分照片或视频已授权"
-                        access.images -> "仅照片已授权"
-                        access.videos -> "仅视频已授权"
-                        else -> "照片和视频未授权"
+                LucentSection("显示模式") {
+                    FolderListMode.entries.forEach { option ->
+                        val title = when (option) {
+                            FolderListMode.BLACKLIST -> "黑名单 · 隐藏所选目录"
+                            FolderListMode.WHITELIST -> "白名单 · 只显示所选目录"
+                        }
+                        LucentOptionRow(title, selected = mode == option) {
+                            runCatching { prefs.changeFolderListMode(kind, option) }
+                                .onFailure { report("无法切换显示模式，请重试。") }
+                        }
                     }
-                    LucentRow("媒体读取权限", photos + if (access.audio) " · 音频已授权" else " · 音频未授权",
-                        Icons.Outlined.PermMedia)
-                    if (!access.full) LucentRow("更改媒体授权", icon = Icons.Outlined.LockOpen, onClick = authorize)
-                    LucentRow("系统权限设置", icon = Icons.Outlined.Settings, onClick = systemSettings)
                 }
             }
             item {
-                LucentSection("文件夹屏蔽") {
-                    LucentRow("选择要屏蔽的文件夹", "选中后隐藏该文件夹及其子文件夹中的媒体。",
-                        Icons.Outlined.FolderOpen, onClick = {
-                            val start = DocumentsContract.buildDocumentUri(STORAGE_DOCUMENTS_AUTHORITY, "primary:")
-                            runCatching { chooseFolder.launch(start) }
-                                .onFailure { report("无法打开系统文件管理器。") }
-                        })
+                LucentSection(mode.label) {
+                    LucentRow("添加文件夹", "规则同时适用于子文件夹", Icons.Outlined.FolderOpen, onClick = {
+                        val start = DocumentsContract.buildDocumentUri(STORAGE_DOCUMENTS_AUTHORITY, "primary:")
+                        runCatching { chooseFolder.launch(start) }
+                            .onFailure { report("无法打开系统文件管理器。") }
+                    })
+                    if (rules.activeFolders.isEmpty() && mode == FolderListMode.WHITELIST) {
+                        Text("白名单为空，暂不显示任何${kind.label}。",
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
-            if (blocked.isNotEmpty()) {
-                item { Text("已屏蔽", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleSmall) }
-                items(blocked.sorted(), key = { "blocked:$it" }) { folder ->
-                    LucentCard {
-                        LucentRow(mediaFolderTitle(folder), "${mediaStorageTitle(folder)} · 取消屏蔽",
-                            Icons.Outlined.VisibilityOff, onClick = { toggle(folder, false) })
-                    }
+            items(rules.activeFolders.sorted(), key = { it }) { folder ->
+                LucentCard {
+                    LucentRow(mediaFolderTitle(folder), "${mediaStorageTitle(folder)} · 从${mode.label}移除",
+                        Icons.Outlined.Close, onClick = { update(folder, false) })
                 }
             }
         }
@@ -135,11 +156,11 @@ internal fun LibrarySettingsPage(
     pendingFolder?.takeUnless { locked }?.let { folder ->
         AlertDialog(
             onDismissRequest = { pendingFolder = null },
-            title = { Text("屏蔽「${mediaFolderTitle(folder)}」") },
-            text = { Text("保存后，该文件夹及其子文件夹的媒体会从应用中隐藏。") },
-            confirmButton = {
-                TextButton(onClick = hapticClick { toggle(folder, true); pendingFolder = null }) { Text("保存") }
-            },
+            title = { Text("将「${mediaFolderTitle(folder)}」加入${mode.label}") },
+            confirmButton = { TextButton(onClick = hapticClick {
+                update(folder, true)
+                pendingFolder = null
+            }) { Text("保存") } },
             dismissButton = {
                 TextButton(onClick = hapticClick { pendingFolder = null }) { Text("取消") }
             },
@@ -152,102 +173,6 @@ private fun mediaStorageTitle(folder: String): String =
         "external_primary", "external" -> "内部共享存储"
         else -> "存储卷 $volume"
     }
-
-@Composable
-fun StorageSettingsPage(prefs: AlbumPreferences, onBack: () -> Unit, report: (String) -> Unit) {
-    val context = LocalContext.current
-    var choosing by remember { mutableStateOf<MediaSaveKind?>(null) }
-    val resolver = context.contentResolver
-    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-    val choose = rememberLauncherForActivityResult(LocalFolderPicker()) { uri ->
-        val kind = choosing
-        choosing = null
-        if (uri != null && kind != null) runCatching {
-            resolver.takePersistableUriPermission(uri, flags)
-            val before = prefs.treeFor(kind)
-            prefs.updateMediaDownloadTree(kind, uri.toString())
-            // One SAF grant may be shared by several categories. Do not
-            // revoke it until *none* of them still reference that URI.
-            if (before.isNotBlank() && before != uri.toString() &&
-                !prefs.isTreeStillUsed(before)) {
-                runCatching { resolver.releasePersistableUriPermission(Uri.parse(before), flags) }
-            }
-        }.onFailure { report("未获得" + kind.label + "目录的写入权限，请重新选择。") }
-    }
-    SettingsScaffold("存储设置", onBack) {
-        LucentSection("保存位置") {
-            MediaSaveKind.entries.forEach { kind ->
-                val saved = prefs.treeFor(kind)
-                LucentRow(
-                    kind.label + "保存目录",
-                    if (saved.isBlank()) "未选择，单个文件保存时可以手动选择"
-                    else Uri.parse(saved).lastPathSegment ?: "已选择系统授权目录",
-                    Icons.Outlined.FolderOpen,
-                    onClick = { choosing = kind; choose.launch(null) },
-                )
-                if (saved.isNotBlank()) {
-                    LucentRow("清除" + kind.label + "目录", icon = Icons.Outlined.Close,
-                        onClick = {
-                            prefs.updateMediaDownloadTree(kind, "")
-                            if (!prefs.isTreeStillUsed(saved)) {
-                                runCatching { resolver.releasePersistableUriPermission(Uri.parse(saved), flags) }
-                            }
-                        })
-                }
-            }
-        }
-        Text("批量保存需为相应媒体类型设置目录；图片、视频和音乐分别保存。目录授权不会随设置备份迁移。",
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-fun SettingsBackupPage(prefs: AlbumPreferences, locked: Boolean, onBack: () -> Unit, report: (String) -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var pending by remember { mutableStateOf<String?>(null) }
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) {
-            val contents = prefs.exportSettings()
-            scope.launch {
-                val result = runCatching { withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(contents.toByteArray(Charsets.UTF_8)) } ?: error("无法写入文件")
-                } }
-                report(result.fold({ "设置已导出" }, { "导出失败，请重试" }))
-            }
-        }
-    }
-    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            val result = runCatching { withContext(Dispatchers.IO) {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    val out = java.io.ByteArrayOutputStream(); val buffer = ByteArray(4096)
-                    while (true) {
-                        val count = input.read(buffer); if (count < 0) break
-                        require(out.size() + count <= 64 * 1024) { "设置文件过大" }; out.write(buffer, 0, count)
-                    }
-                    out.toString("UTF-8").also { org.json.JSONObject(it) }
-                } ?: error("无法读取文件")
-            } }
-            result.onSuccess { pending = it }.onFailure { report("无法读取设置文件，请检查文件格式。") }
-        }
-    }
-    SettingsScaffold("本地备份与迁移", onBack) {
-        LucentSection("安全设置备份") {
-            LucentRow("导出设置", "保存外观、布局和缓存偏好", Icons.Outlined.Upload, onClick = { export.launch("LucentPlayer-settings.json") })
-            LucentRow("恢复设置", "从本地文件恢复偏好", Icons.Outlined.Download, onClick = { import.launch(arrayOf("application/json", "text/plain")) })
-        }
-        LucentCard { Text("备份包含外观和播放偏好。文件夹屏蔽、系统授权、应用锁和桌面图标记录在当前设备。", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    }
-    pending?.takeIf { !locked }?.let { text ->
-        AlertDialog(onDismissRequest = { pending = null }, title = { Text("恢复设置？") },
-            text = { Text("将覆盖当前的外观、布局和缓存偏好；连接和应用锁保持不变。") },
-            confirmButton = { TextButton(onClick = hapticClick {
-                val result = runCatching { prefs.importSettings(text) }; pending = null
-                report(result.fold({ "设置已恢复" }, { "设置文件无效，原有设置未更改。" }))
-            }) { Text("恢复") } }, dismissButton = { TextButton(onClick = hapticClick { pending = null }) { Text("取消") } })
-    }
-}
 
 @Composable
 fun AppearancePage(prefs: AlbumPreferences, locked: Boolean, onBack: () -> Unit, open: (String) -> Unit) {
@@ -332,27 +257,6 @@ fun RefreshSettingsPage(prefs: AlbumPreferences, activity: MainActivity, onBack:
         }
         Text("系统会根据设备状态决定实际刷新率。", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-}
-
-@Composable
-fun CacheSettingsPage(locked: Boolean, onBack: () -> Unit, onClear: ((Boolean) -> Unit) -> Unit) {
-    val context = LocalContext.current
-    val cache = coil.Coil.imageLoader(context).memoryCache
-    var bytes by remember { mutableIntStateOf(cache?.size ?: 0) }
-    var confirm by remember { mutableStateOf(false) }
-    SettingsScaffold("缓存管理", onBack) {
-        LucentSection("图片与封面") {
-            LucentRow("内存缓存", "${bytes / (1024 * 1024)} MiB", Icons.Outlined.FolderOpen)
-            LucentRow("清理图片缓存", "清理缩略图与封面占用的内存", Icons.Outlined.DeleteSweep, onClick = { confirm = true })
-        }
-    }
-    if (confirm && !locked) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清理图片缓存？") },
-        text = { Text("缩略图与封面会在下次浏览时重新生成。") },
-        confirmButton = { TextButton(onClick = hapticClick {
-            confirm = false
-            onClear { success -> if (success) bytes = cache?.size ?: 0 }
-        }) { Text("清理") } },
-        dismissButton = { TextButton(onClick = hapticClick { confirm = false }) { Text("取消") } })
 }
 
 @Composable
