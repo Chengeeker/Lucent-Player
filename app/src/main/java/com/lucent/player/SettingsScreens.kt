@@ -78,7 +78,8 @@ internal fun LibrarySettingsPage(
 ) {
     SettingsScaffold("媒体库", onBack) {
         LucentCard {
-            val summary = MediaKind.entries.filter { it in prefs.enabledMedia }.joinToString("、") { it.label }
+            val summary = MediaKind.entries.filter { it in prefs.enabledMedia }.joinToString("、") { it.label } +
+                if (LibraryTab.MIXED in prefs.visibleTabs) " · 含混合入口" else ""
             LucentRow("显示内容", summary, Icons.Outlined.PermMedia, onClick = onMediaTypes)
         }
         LucentSection("文件夹规则") {
@@ -127,6 +128,16 @@ internal fun MediaTypesPage(prefs: AlbumPreferences, onBack: () -> Unit, report:
         Text("关闭后，应用不再读取和显示该类型。已设置的文件夹规则会保留。",
             Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall)
+        LucentSection("底栏入口") {
+            val mixedAvailable = prefs.enabledMedia.containsAll(LibraryTab.MIXED.kinds)
+            LucentToggle("显示「混合」入口", mixedAvailable && prefs.showMixedTab,
+                onChange = { show ->
+                    runCatching { prefs.updateShowMixedTab(show) }
+                        .onFailure { report("无法保存混合入口设置，请重试。") }
+                },
+                subtitle = if (mixedAvailable) "在同一页浏览照片和视频" else "同时开启图片和视频后可用",
+                enabled = mixedAvailable)
+        }
     }
 }
 
@@ -234,10 +245,6 @@ fun AppearancePage(prefs: AlbumPreferences, locked: Boolean, onBack: () -> Unit,
         LucentSection("显示效果") {
             LucentToggle("使用液态玻璃效果", style.glass, { prefs.updateStyle(style.copy(glass = it)) }, "应用于图片查看器和悬浮操作栏")
             if (style.glass && !locked) NavigationGlassChoice(style.translucent, hapticsEnabled = style.haptics) { prefs.updateStyle(style.copy(translucent = it)) }
-        }
-        LucentSection("底栏") {
-            LucentToggle("显示混合入口", prefs.showMixedTab, prefs::updateShowMixedTab,
-                "同时开启图片和视频时，在同一页浏览两种内容")
         }
         LucentSection("屏幕显示") { LucentRow("屏幕帧率设置", if (prefs.refresh == 0) "系统默认" else "${prefs.refresh} Hz", Icons.Outlined.Speed, onClick = { open("refresh") }) }
         LucentSection("手势与动效") {
