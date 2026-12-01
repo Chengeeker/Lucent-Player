@@ -77,6 +77,9 @@ class AppBrandAndSettings150Test {
         assertTrue(mediaTypes.contains("prefs.setMediaEnabled"))
         assertTrue(mediaTypes.contains("title = \"底栏布局\""))
         assertTrue(mediaTypes.contains("prefs.updateTabLayout"))
+        assertTrue(mediaTypes.contains("FlowRow("))
+        assertTrue(mediaTypes.contains("softWrap = false"))
+        assertFalse(mediaTypes.contains("当前："))
         assertEquals(1, Regex("prefs\\.updateTabLayout").findAll(settings).count())
     }
 
@@ -85,6 +88,6 @@ class AppBrandAndSettings150Test {
             it.isFile && it.readText().contains("applicationId = \"com.lucent.player\"")
         }
         val build = path.readText()
-        assertTrue(build.contains("versionCode = 16; versionName = \"1.0.3\""))
+        assertTrue(build.contains("versionCode = 17; versionName = \"1.0.4\""))
     }
 }
