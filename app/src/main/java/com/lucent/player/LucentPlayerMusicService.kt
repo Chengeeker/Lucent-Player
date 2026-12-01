@@ -1,0 +1,65 @@
+package com.lucent.player
+
+import android.app.PendingIntent
+import android.content.Intent
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+
+/**
+ * Adapted from GreenMusic's PlaybackService: MediaSessionService provides the
+ * media notification, lock-screen / Bluetooth controls and foreground lifecycle.
+ */
+@UnstableApi
+class LucentPlayerMusicService : MediaSessionService() {
+    private var musicSession: MediaSession? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val player = ExoPlayer.Builder(this).build().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true,
+                )
+                setHandleAudioBecomingNoisy(true)
+                setWakeMode(C.WAKE_MODE_LOCAL)
+            }
+        val activity = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        musicSession = MediaSession.Builder(this, player).setSessionActivity(activity)
+            .setCallback(object : MediaSession.Callback {
+                override fun onAddMediaItems(
+                    mediaSession: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    mediaItems: List<MediaItem>,
+                ) = if (controller.uid == applicationInfo.uid)
+                    super.onAddMediaItems(mediaSession, controller, mediaItems)
+                else Futures.immediateFuture(emptyList())
+            }).build()
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this)
+                .setChannelId("com.lucent.player.music")
+                .setChannelName(R.string.music_playback_channel)
+                .build().apply { setSmallIcon(R.drawable.ic_stat_music) }
+        )
+    }
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
+        musicSession?.takeIf { controllerInfo.uid == applicationInfo.uid || controllerInfo.isTrusted }
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = musicSession?.player
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+    }
+    override fun onDestroy() {
+        musicSession?.let { it.player.release(); it.release() }
+        musicSession = null
+        super.onDestroy()
+    }
+}
