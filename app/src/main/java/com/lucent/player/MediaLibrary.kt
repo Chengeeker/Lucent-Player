@@ -90,16 +90,16 @@ internal data class MediaFolderRules(
         if (mode == FolderListMode.WHITELIST) copy(whitelist = folders) else copy(blacklist = folders)
 }
 
-internal data class IndexedMedia(val item: LocalMedia, val folder: String)
+internal data class IndexedMedia(val item: LocalMedia, val folder: String, val bucketName: String? = null)
 
 internal data class MediaAlbum(
     val folder: String,
     val cover: LocalMedia,
     val newestCapture: Long?,
     val newestModified: Long?,
-) {
-    val name: String get() = mediaFolderTitle(folder)
-}
+    val name: String,
+    val count: Int,
+)
 
 internal data class MediaLibrary(
     val albums: List<MediaAlbum> = emptyList(),
@@ -153,12 +153,13 @@ internal fun isFolderListed(folder: String, folders: Set<String>): Boolean {
 }
 
 internal fun buildMediaLibrary(index: List<IndexedMedia>, rules: Map<MediaKind, MediaFolderRules>): MediaLibrary {
-    val folders = linkedMapOf<String, MutableList<LocalMedia>>()
+    val folders = linkedMapOf<String, MutableList<IndexedMedia>>()
     val photos = mutableListOf<LocalMedia>()
     val audio = mutableListOf<IndexedMedia>()
     val lyricFiles = mutableMapOf<Pair<String, String>, MutableList<String>>()
     val visibility = MediaKind.entries.associateWith { HashMap<String, Boolean>() }
-    for ((item, folder) in index) {
+    for (entry in index) {
+        val (item, folder) = entry
         val kind = when {
             item.image -> MediaKind.IMAGE
             item.video -> MediaKind.VIDEO
@@ -170,9 +171,9 @@ internal fun buildMediaLibrary(index: List<IndexedMedia>, rules: Map<MediaKind, 
         when {
             kind == MediaKind.IMAGE || kind == MediaKind.VIDEO -> {
                 photos.add(item)
-                folders.getOrPut(folder) { mutableListOf() }.add(item)
+                folders.getOrPut(folder) { mutableListOf() }.add(entry)
             }
-            item.audio -> audio.add(IndexedMedia(item, folder))
+            item.audio -> audio.add(entry)
             else -> lyricFiles.getOrPut(folder to item.name.substringBeforeLast('.')) { mutableListOf() }.add(item.url)
         }
     }
@@ -181,7 +182,8 @@ internal fun buildMediaLibrary(index: List<IndexedMedia>, rules: Map<MediaKind, 
         val lyric = lyricFiles[folder to item.name.substringBeforeLast('.')]?.singleOrNull()
         if (lyric == null) item else item.copy(lyricsUrl = lyric)
     }
-    val albums = folders.map { (folder, items) ->
+    val albums = folders.map { (folder, entries) ->
+        val items = entries.map { it.item }
         pages[folder] = items
         var cover = items.first()
         var coverTime = Long.MIN_VALUE
@@ -199,7 +201,10 @@ internal fun buildMediaLibrary(index: List<IndexedMedia>, rules: Map<MediaKind, 
                 coverTime = time
             }
         }
-        MediaAlbum(folder, cover, newestCapture, newestModified)
+        val leaf = mediaFolderTitle(folder)
+        val bucket = entries.firstNotNullOfOrNull { it.bucketName }
+        val name = if (bucket == null || (' ' in leaf && ' ' !in bucket)) leaf else bucket
+        MediaAlbum(folder, cover, newestCapture, newestModified, name, items.size)
     }
     return MediaLibrary(albums, pages)
 }
@@ -238,6 +243,7 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List
                 if (modern) { add(MediaColumns.RELATIVE_PATH); add(MediaColumns.VOLUME_NAME) }
                 else add(MediaColumns.DATA)
                 if (visual) add(MediaStore.Images.ImageColumns.DATE_TAKEN)
+                if (visual && modern) add(MediaColumns.BUCKET_DISPLAY_NAME)
                 if (Build.VERSION.SDK_INT >= 30) add(MediaColumns.GENERATION_MODIFIED)
                 if (audio) addAll(listOf(MediaStore.Audio.AudioColumns.TITLE, MediaStore.Audio.AudioColumns.ARTIST, MediaStore.Audio.AudioColumns.ALBUM))
             }.toTypedArray()
@@ -245,6 +251,7 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List
             val args = if (sidecars) arrayOf("%.lrc") else null
             resolver.query(collection, projection, selection, args, null)?.use { cursor ->
                 val dateIndex = cursor.getColumnIndex(MediaStore.Images.ImageColumns.DATE_TAKEN)
+                val bucketIndex = cursor.getColumnIndex(MediaColumns.BUCKET_DISPLAY_NAME)
                 val generationIndex = cursor.getColumnIndex(MediaColumns.GENERATION_MODIFIED)
                 val titleIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.TITLE)
                 val artistIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.ARTIST)
@@ -266,6 +273,8 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List
                     val volume = if (modern) cursor.getString(6) ?: MediaStore.VOLUME_EXTERNAL else "external"
                     val folder = if (modern) mediaFolderKey(volume, path)
                     else mediaFolderKey(volume, path.removePrefix(legacyRoot).substringBeforeLast('/', ""))
+                    val bucket = if (bucketIndex < 0 || path.isBlank()) null else
+                        cursor.getString(bucketIndex)?.takeIf { it.isNotBlank() && '/' !in it }
                     val base = if (modern) volumeCollections.getOrPut(volume) {
                         collection.buildUpon().path(
                             collection.pathSegments.drop(1).joinToString("/", prefix = "/$volume/")
@@ -273,7 +282,7 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List
                     } else collection
                     add(IndexedMedia(LocalMedia(ContentUris.withAppendedId(base, id).toString(), name, false,
                         "$generation|${modified ?: ""}|${size ?: ""}", mimeType = mime, takenAt = taken,
-                        musicTitle = audioText(titleIndex), musicArtist = audioText(artistIndex), musicAlbum = audioText(albumIndex)), folder))
+                        musicTitle = audioText(titleIndex), musicArtist = audioText(artistIndex), musicAlbum = audioText(albumIndex)), folder, bucket))
                 }
             } ?: if (!sidecars) throw IOException("媒体库暂时无法读取") else Unit
         }

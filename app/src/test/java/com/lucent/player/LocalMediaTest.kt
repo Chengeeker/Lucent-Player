@@ -62,15 +62,20 @@ class LocalMediaTest {
                 selectionArgs: Array<out String>?, sortOrder: String?): MatrixCursor {
                 assertEquals(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, uri)
                 return MatrixCursor(requireNotNull(projection).map { it }.toTypedArray()).apply {
-                    addRow(arrayOf<Any?>(7, "相片.jpg", "image/jpeg", 123L, 456L, "DCIM/Camera/", "external_primary", 199L, 12L))
-                    addRow(arrayOf<Any?>(8, "截图.png", "image/png", 100L, 200L, "Pictures/Screenshots/", "sd-card", 200L, 15L))
+                    addRow(arrayOf<Any?>(7, "相片.jpg", "image/jpeg", 123L, 456L, "DCIM/Weekend0Photos/", "external_primary", 199L, "Weekend Photos", 12L))
+                    addRow(arrayOf<Any?>(8, "截图.png", "image/png", 100L, 200L, "Pictures/Batch 01/", "sd-card", 200L, "Batch001", 15L))
+                    addRow(arrayOf<Any?>(9, "test.png", "image/png", 100L, 200L, "Pictures/Batch0002/", "sd-card", 180L, "Batch0002", 14L))
+                    addRow(arrayOf<Any?>(10, "more.png", "image/png", 100L, 200L, "Pictures/Batch%20/", "sd-card", 170L, null, 13L))
                 }
             }
         }
         ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
         val files = readMediaIndex(RuntimeEnvironment.getApplication(), MediaAccess(images = true))
-        assertEquals(listOf("external_primary:DCIM/Camera/", "sd-card:Pictures/Screenshots/"), files.map { it.folder })
-        assertEquals("content://media/sd-card/images/media/8", files.last().item.url)
+        assertEquals(listOf("external_primary:DCIM/Weekend0Photos/", "sd-card:Pictures/Batch 01/",
+            "sd-card:Pictures/Batch0002/", "sd-card:Pictures/Batch%20/"), files.map { it.folder })
+        assertEquals("content://media/sd-card/images/media/8", files[1].item.url)
+        assertEquals(listOf("Weekend Photos", "Batch 01", "Batch0002", "Batch%20"),
+            buildMediaLibrary(files, emptyMap()).albums.map { it.name })
         assertEquals("12|123000|456", files.first().item.version)
         assertEquals(199L, files.first().item.takenAt)
     }
@@ -102,6 +107,7 @@ class LocalMediaTest {
         val camera = library.albums.first { it.folder == photosFolder }
         assertEquals("Camera", camera.name)
         assertEquals(new, camera.cover)
+        assertEquals(3, camera.count)
         val newestFirst = orderedAlbums(library.albums, LibrarySort(AlbumSort.MODIFIED, true))
         assertEquals(moreVideo, newestFirst.first().cover)
         assertEquals(camera, orderedAlbums(library.albums, LibrarySort(AlbumSort.NAME, false)).first())
