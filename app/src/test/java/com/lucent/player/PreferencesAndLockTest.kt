@@ -32,7 +32,7 @@ class PreferencesAndLockTest {
     @Test fun visibleTabsAndStartupFollowMediaTypesWithoutLosingSavedPreferences() {
         val prefs = AlbumPreferences(app)
         assertEquals(listOf(LibraryTab.PHOTOS, LibraryTab.VIDEOS, LibraryTab.ALBUMS, LibraryTab.MUSIC), prefs.visibleTabs)
-        prefs.updateShowMixedTab(true)
+        prefs.updateTabLayout(LibraryTabLayout.ALL)
         assertEquals(LibraryTab.MIXED, prefs.visibleTabs.first())
         prefs.updateDefaultTab(LibraryTab.MIXED)
         prefs.setListedFolder(MediaKind.IMAGE, FolderListMode.BLACKLIST, "external_primary:DCIM/cache/", true)
@@ -50,6 +50,33 @@ class PreferencesAndLockTest {
         restored.setMediaEnabled(MediaKind.IMAGE, true)
         restored.setMediaEnabled(MediaKind.VIDEO, true)
         assertEquals(LibraryTab.MIXED, restored.effectiveDefaultTab)
+    }
+
+    @Test fun combinedLayoutKeepsASingleVisualEntryWhenEitherKindIsDisabled() {
+        val full = MediaKind.all
+        val combined = LibraryTabLayout.COMBINED
+        assertEquals(listOf(LibraryTab.MIXED, LibraryTab.ALBUMS, LibraryTab.MUSIC), libraryTabs(full, combined))
+        assertEquals(listOf(LibraryTab.PHOTOS, LibraryTab.ALBUMS, LibraryTab.MUSIC),
+            libraryTabs(full - MediaKind.VIDEO, combined))
+        assertEquals(listOf(LibraryTab.VIDEOS, LibraryTab.ALBUMS, LibraryTab.MUSIC),
+            libraryTabs(full - MediaKind.IMAGE, combined))
+        assertEquals(listOf(LibraryTab.PHOTOS, LibraryTab.ALBUMS), libraryTabs(setOf(MediaKind.IMAGE), combined))
+        assertEquals(listOf(LibraryTab.MUSIC), libraryTabs(setOf(MediaKind.AUDIO), combined))
+    }
+
+    @Test fun legacyMixedPreferenceMigratesAndLayoutCanBeSavedWithOnlyPhotos() {
+        app.getSharedPreferences("appearance", Context.MODE_PRIVATE).edit().putBoolean("showMixedTab", true).commit()
+        val previous = AlbumPreferences(app)
+        assertEquals(LibraryTabLayout.ALL, previous.tabLayout)
+        assertEquals(listOf(LibraryTab.MIXED, LibraryTab.PHOTOS, LibraryTab.VIDEOS, LibraryTab.ALBUMS, LibraryTab.MUSIC),
+            previous.visibleTabs)
+        previous.setMediaEnabled(MediaKind.VIDEO, false)
+        previous.updateTabLayout(LibraryTabLayout.COMBINED)
+        val restored = AlbumPreferences(app)
+        assertEquals(LibraryTabLayout.COMBINED, restored.tabLayout)
+        assertEquals(listOf(LibraryTab.PHOTOS, LibraryTab.ALBUMS, LibraryTab.MUSIC), restored.visibleTabs)
+        restored.setMediaEnabled(MediaKind.VIDEO, true)
+        assertEquals(listOf(LibraryTab.MIXED, LibraryTab.ALBUMS, LibraryTab.MUSIC), restored.visibleTabs)
     }
 
     @Test fun appearanceAndGridPersistAndRespectBounds() {

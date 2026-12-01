@@ -71,13 +71,13 @@ class AppBrandAndSettings150Test {
         assertTrue(primitive.contains("Spacer(Modifier.height(8.dp))"))
     }
 
-    @Test fun mixedTabIsConfiguredAlongsideMediaTypes() {
+    @Test fun tabLayoutIsConfiguredAlongsideMediaTypes() {
         val settings = appFile("src/main/java/com/lucent/player/SettingsScreens.kt").readText()
         val mediaTypes = settings.substringAfter("fun MediaTypesPage(").substringBefore("fun FolderRulesPage(")
         assertTrue(mediaTypes.contains("prefs.setMediaEnabled"))
-        assertTrue(mediaTypes.contains("prefs.updateShowMixedTab"))
-        assertTrue(mediaTypes.contains("enabled = mixedAvailable"))
-        assertEquals(1, Regex("prefs\\.updateShowMixedTab").findAll(settings).count())
+        assertTrue(mediaTypes.contains("title = \"底栏布局\""))
+        assertTrue(mediaTypes.contains("prefs.updateTabLayout"))
+        assertEquals(1, Regex("prefs\\.updateTabLayout").findAll(settings).count())
     }
 
     @Test fun releaseVersionMatchesCurrentSource() {
@@ -85,6 +85,6 @@ class AppBrandAndSettings150Test {
             it.isFile && it.readText().contains("applicationId = \"com.lucent.player\"")
         }
         val build = path.readText()
-        assertTrue(build.contains("versionCode = 15; versionName = \"1.0.2\""))
+        assertTrue(build.contains("versionCode = 16; versionName = \"1.0.3\""))
     }
 }
