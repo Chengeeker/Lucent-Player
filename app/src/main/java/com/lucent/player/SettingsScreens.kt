@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -113,6 +114,7 @@ internal fun LibrarySettingsPage(
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun MediaTypesPage(prefs: AlbumPreferences, onBack: () -> Unit, report: (String) -> Unit) {
     SettingsScaffold("显示内容", onBack) {
         LucentSection("媒体类型") {
@@ -129,26 +131,33 @@ internal fun MediaTypesPage(prefs: AlbumPreferences, onBack: () -> Unit, report:
             Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall)
         LucentSection("底栏入口") {
-            val options = LibraryTabLayout.entries.map { layout ->
-                val tabs = libraryTabs(prefs.enabledMedia, layout)
-                val preview = if (tabs.size == 1) "直接进入${tabs.single().label}" else tabs.joinToString(" · ") { it.label }
-                val description = when (layout) {
-                    LibraryTabLayout.COMBINED -> "照片和视频共用一个入口"
-                    LibraryTabLayout.SEPARATE -> "照片和视频各有一个入口"
-                    LibraryTabLayout.ALL -> "保留混合、照片和视频入口"
-                }
-                LucentChoice(layout, layout.label, "$description\n当前：$preview")
-            }
             LucentChoiceRow(
                 title = "底栏布局",
                 value = prefs.tabLayout,
                 icon = Icons.Outlined.ViewWeek,
-                options = options,
+                options = LibraryTabLayout.entries.map { LucentChoice(it, it.label) },
                 onSelect = { layout ->
                     runCatching { prefs.updateTabLayout(layout) }
                         .onFailure { report("无法保存底栏布局，请重试。") }
                 },
-                supportingText = prefs.visibleTabs.joinToString("、") { it.label },
+                optionContent = { layout ->
+                    val tabs = libraryTabs(prefs.enabledMedia, layout)
+                    if (tabs.size == 1) {
+                        Text("直接进入${tabs.single().label}", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        tabs.forEach { tab ->
+                            Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                                Text(tab.label, Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelMedium, softWrap = false, maxLines = 1,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                },
             )
         }
     }
