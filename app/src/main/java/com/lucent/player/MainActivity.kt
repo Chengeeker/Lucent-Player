@@ -101,6 +101,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 @OptIn(ExperimentalAnimationApi::class, coil.annotation.ExperimentalCoilApi::class, androidx.media3.common.util.UnstableApi::class)
 @Composable
@@ -518,6 +520,20 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
     var albumOpening by remember { mutableStateOf(false) }
     var capturePageFor by remember { mutableStateOf<String?>(null) }
     val pageLayers = remember { mutableMapOf<String, GraphicsLayer>() }
+    val albumPageSortCache = remember { LinkedHashMap<String, AlbumPageSortCache>() }
+    val albumSortSemaphore = remember { Semaphore(2) }
+    suspend fun sortedAlbumPage(folder: String, sort: LibrarySort): List<LocalMedia> {
+        val media = library.pages[folder].orEmpty()
+        albumPageSortCache[folder]?.takeIf { it.matches(media, sort) }?.let { return it.ordered }
+        return albumSortSemaphore.withPermit {
+            albumPageSortCache[folder]?.takeIf { it.matches(media, sort) }?.let { return@withPermit it.ordered }
+            withContext(Dispatchers.Default) { orderedMedia(media, sort.mode, sort.descending) }.also { ordered ->
+                if (folder !in albumPageSortCache && albumPageSortCache.size >= 16)
+                    albumPageSortCache.remove(albumPageSortCache.keys.first())
+                albumPageSortCache[folder] = AlbumPageSortCache(media, sort, ordered)
+            }
+        }
+    }
     suspend fun capturePage(page: String): Bitmap? {
         val layer = pageLayers[page] ?: return null
         capturePageFor = page
@@ -535,7 +551,8 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
     Box(Modifier.fillMaxSize().onGloballyPositioned { flightCanvasOrigin = it.positionOnScreen() }) {
     AnimatedContent(targetState = location, transitionSpec = {
         if (!motion) EnterTransition.None togetherWith ExitTransition.None
-        else if (targetState.album != null && albumFlight?.folder == targetState.album)
+        else if (targetState.album != null && albumFlight?.folder == targetState.album ||
+            albumFlight?.closing == true && initialState.album == albumFlight?.folder && targetState.album == null)
             EnterTransition.None togetherWith ExitTransition.None
         else if (targetState.tab != initialState.tab) fadeIn(tween(180)) togetherWith fadeOut(tween(150))
         else if (targetState.album != null)
@@ -562,7 +579,8 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
             }
             var mediaItems by remember(list, visualPage) { mutableStateOf(emptyList<LocalMedia>()) }
             LaunchedEffect(list, sort, visualPage) {
-                if (visualPage) mediaItems = withContext(Dispatchers.Default) { orderedMedia(list, sort.mode, sort.descending) }
+                if (visualPage) mediaItems = path.album?.let { sortedAlbumPage(it, sort) }
+                    ?: withContext(Dispatchers.Default) { orderedMedia(list, sort.mode, sort.descending) }
             }
             val photos = remember(mediaItems) { GalleryItems(mediaItems) }
             val openingAlbum = albumFlight?.takeIf { it.folder == path.album }
@@ -583,9 +601,10 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
             LaunchedEffect(openingAlbum?.folder, path) {
                 val flight = openingAlbum ?: return@LaunchedEffect
                 if (path.album != flight.folder) return@LaunchedEffect
+                var opened = false
                 try {
                     var frames = 0
-                    while ((mediaItems.isEmpty() || gridState.layoutInfo.visibleItemsInfo.isEmpty()) && frames++ < 36)
+                    while ((mediaItems.isEmpty() || gridState.layoutInfo.visibleItemsInfo.isEmpty()) && frames++ < 8)
                         withFrameNanos { }
                     if (mediaItems.isEmpty() || gridState.layoutInfo.visibleItemsInfo.isEmpty()) return@LaunchedEffect
                     val targetPage = capturePage(path.page) ?: return@LaunchedEffect
@@ -599,9 +618,35 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                     animate(0f, 1f, animationSpec = tween(if (motion) 320 else 0, easing = FastOutSlowInEasing)) { value, _ ->
                         flightProgress = value
                     }
+                    opened = true
                 } finally {
                     val active = albumFlight
-                    if (active?.folder == flight.folder && active.source === flight.source) {
+                    if (active?.folder == flight.folder && active.source === flight.source && !active.closing) {
+                        active.source.covered = false
+                        flightProgress = 1f
+                        withContext(NonCancellable) { withFrameNanos { } }
+                        if (opened) {
+                            albumFlight = active.copy(targetPage = null)
+                            active.targetPage?.recycle()
+                        } else {
+                            albumFlight = null
+                            active.sourcePage.recycle()
+                            active.targetPage?.recycle()
+                        }
+                    }
+                }
+            }
+            val closingAlbum = albumFlight?.takeIf { it.closing && albumIndex }
+            LaunchedEffect(closingAlbum?.folder, path) {
+                val flight = closingAlbum ?: return@LaunchedEffect
+                if (path.album != null) return@LaunchedEffect
+                try {
+                    animate(1f, 0f, animationSpec = tween(if (motion) 320 else 0, easing = FastOutSlowInEasing)) { value, _ ->
+                        flightProgress = value
+                    }
+                } finally {
+                    val active = albumFlight
+                    if (active?.closing == true && active.source === flight.source) {
                         active.source.covered = false
                         albumFlight = null
                         flightProgress = 1f
@@ -609,6 +654,17 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                         active.sourcePage.recycle()
                         active.targetPage?.recycle()
                     }
+                }
+            }
+            LaunchedEffect(location, albumFlight?.folder, albumFlight?.closing) {
+                val flight = albumFlight ?: return@LaunchedEffect
+                if (!flight.closing && location.album != flight.folder) {
+                    flight.source.covered = false
+                    albumFlight = null
+                    flightProgress = 1f
+                    withContext(NonCancellable) { withFrameNanos { } }
+                    flight.sourcePage.recycle()
+                    flight.targetPage?.recycle()
                 }
             }
             suspend fun revealGalleryImage(index: Int, ensureAnchor: Boolean = false) {
@@ -631,6 +687,36 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                     revealGalleryImage(index)
             }
             val scope = rememberCoroutineScope()
+            fun closeAlbum() {
+                val flight = albumFlight
+                if (!motion || path.album == null || flightProgress < 1f || flight?.folder != path.album || flight.closing) {
+                    onBack()
+                    return
+                }
+                scope.launch {
+                    val detailPage = capturePage(path.page)
+                    val active = albumFlight
+                    if (detailPage != null && active?.folder == path.album && active.source === flight.source && !active.closing) {
+                        active.targetPage?.takeIf { it !== detailPage }?.recycle()
+                        albumFlight = active.copy(targetPage = detailPage, closing = true)
+                        flightProgress = 1f
+                    } else {
+                        detailPage?.recycle()
+                        if (active?.folder == path.album && active.source === flight.source) {
+                            active.source.covered = false
+                            albumFlight = null
+                            flightProgress = 1f
+                            withContext(NonCancellable) { withFrameNanos { } }
+                            active.sourcePage.recycle()
+                            active.targetPage?.recycle()
+                        }
+                    }
+                    onBack()
+                }
+            }
+            BackHandler(enabled = path == location && path.album != null && !selecting && !albumOpening) {
+                closeAlbum()
+            }
             var moreOpen by remember { mutableStateOf(false) }
             var columnsOpen by remember { mutableStateOf(false) }
             var sortOpen by remember { mutableStateOf(false) }
@@ -649,7 +735,7 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
             }) {
             BackdropHost(overlay = {
                 LucentHeader(if (selecting) "已选择 ${selected.size} 项" else title,
-                    onBack = if (path.album != null) onBack else null,
+                    onBack = if (path.album != null) ::closeAlbum else null,
                     onTitleDoubleTap = { titleTick(); scope.launch { gridState.animateScrollToItem(0) } },
                     actions = {
                         if (selecting) {
@@ -787,6 +873,11 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                         bottom = 96.dp + selectionBarClearance(miniVisible) +
                             WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
                     items(folderItems, key = { it.folder }) { album ->
+                        val albumMedia = library.pages[album.folder].orEmpty()
+                        val albumMediaSort = prefs.librarySort(LibraryTab.PHOTOS)
+                        LaunchedEffect(album.folder, albumMedia, albumMediaSort) {
+                            sortedAlbumPage(album.folder, albumMediaSort)
+                        }
                         val origin = remember(album.folder) { GalleryOrigin(16.dp) }
                         FolderCard(album, folderColumns, origin,
                             path == location && !albumOpening && albumFlight == null) {
@@ -942,7 +1033,7 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
         }
     }
     val flight = albumFlight
-    if (flight != null && flightProgress < 1f) {
+    if (flight != null && (flight.closing || flightProgress < 1f)) {
         val sourcePage = remember(flight.sourcePage) { flight.sourcePage.asImageBitmap() }
         val targetPage = remember(flight.targetPage) { flight.targetPage?.asImageBitmap() }
         Canvas(Modifier.fillMaxSize().clipToBounds()) {
@@ -967,7 +1058,16 @@ private data class AlbumPageFlight(
     val sourcePage: Bitmap,
     val startBounds: Rect,
     val targetPage: Bitmap? = null,
+    val closing: Boolean = false,
 )
+
+internal data class AlbumPageSortCache(
+    val source: List<LocalMedia>,
+    val sort: LibrarySort,
+    val ordered: List<LocalMedia>,
+) {
+    fun matches(media: List<LocalMedia>, currentSort: LibrarySort) = source === media && sort == currentSort
+}
 
 internal fun albumPageFlightRect(start: Rect, canvas: Size, progress: Float): Rect {
     val t = progress.coerceIn(0f, 1f)
