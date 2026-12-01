@@ -1,8 +1,13 @@
 # Lucent Player 开发入口
 
-当前本地版本为 1.0.0（versionCode 13），包名 `com.lucent.player`，正式 APK 仅包含 `arm64-v8a`。
+项目使用 JDK 21 和 Android SDK 37.2。用 Android Studio 配置本机 SDK，或在 `local.properties` 中设置 `sdk.dir`。正式 APK 仅包含 `arm64-v8a`。
 
-- 在项目根目录用 PowerShell 执行 `& .\.local\build-release.ps1 -Offline`，可使用已缓存的 Gradle 依赖。脚本运行应用与内嵌图库模块的主机单测、Compose 依赖对齐检查及正式包构建。
-- 本机脚本引用工程目录外的原始 BKS，转换用的临时 PKCS12 文件在构建结束后清理。正式包的 Gradle 输出在 `app/build/outputs/apk/release/`。
-- 界面设置交互见 [docs/SETTINGS_SELECTION_SPEC.md](docs/SETTINGS_SELECTION_SPEC.md)。本机开发及验收记录在 `D:/App/开发文档/Lucent Player/`。
-- 桌面与关于页使用 `app/src/main/res/drawable-nodpi/lucent_player_icon.png`。关于页的 MIT 许可资源与根目录 `LICENSE` 保持一致。
+在项目根目录使用 PowerShell 运行主机测试和 Compose 依赖检查。
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :lucent-ui:testDebugUnitTest :app:verifyComposeAlignment
+```
+
+签名配置见 [app/build.gradle.kts](app/build.gradle.kts)。正式构建使用 `LUCENT_PLAYER_KEYSTORE` 和 `LUCENT_PLAYER_KEY_PASSWORD`，输出位于 `app/build/outputs/apk/release/`。自用构建可在本地配置自己的签名。
+
+界面设置交互见 [设置交互规范](docs/SETTINGS_SELECTION_SPEC.md)。关于页的 MIT 许可资源与根目录 [LICENSE](LICENSE) 一致。
