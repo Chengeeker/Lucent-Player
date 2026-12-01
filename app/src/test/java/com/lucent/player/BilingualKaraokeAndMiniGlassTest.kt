@@ -259,8 +259,4 @@ class BilingualKaraokeAndMiniGlassTest {
         assertTrue(queue.contains("Modifier.fillMaxWidth().weight(1f)"))
         assertTrue(queue.contains("onClose"))
     }
-
-    @Test fun aboutSourceLinkIsTheRealWebAlbumRepository() {
-        assertEquals("https://github.com/Chengeeker/WebAlbum", WEBALBUM_SOURCE_URL)
-    }
 }

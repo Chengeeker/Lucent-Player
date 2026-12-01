@@ -8,21 +8,32 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.chengeeker.lucent.*
-
-internal const val WEBALBUM_SOURCE_URL = "https://github.com/Chengeeker/WebAlbum"
 
 @Composable
 internal fun AboutLucentPlayerPage(onBack: () -> Unit) {
     val context = LocalContext.current
+    var licenseOpen by remember { mutableStateOf(false) }
+    if (licenseOpen) {
+        val license = remember(context) {
+            context.resources.openRawResource(R.raw.lucent_player_license).bufferedReader().use { it.readText() }
+        }
+        AlertDialog(
+            onDismissRequest = { licenseOpen = false },
+            title = { Text("开源许可") },
+            text = {
+                Text(license, Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()))
+            },
+            confirmButton = { TextButton(onClick = { licenseOpen = false }) { Text("关闭") } },
+        )
+    }
     BackdropHost(overlay = { LucentHeader("关于 Lucent Player", onBack) }) {
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
@@ -43,39 +54,13 @@ internal fun AboutLucentPlayerPage(onBack: () -> Unit) {
                 )
                 Text("Lucent Player", style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold)
-                Text("版本 " + BuildConfig.VERSION_NAME + " · Build " + BuildConfig.VERSION_CODE,
+                Text(BuildConfig.VERSION_NAME,
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    "在所选文件夹中浏览照片、观看视频和播放音乐，" +
-                        "支持音乐队列、嵌入式封面与歌词，并遵循 Material 3 设计。",
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
             }
-            LucentSection("开源项目") {
-                LucentRow(
-                    title = "上游项目 WebAlbum",
-                    subtitle = WEBALBUM_SOURCE_URL,
-                    icon = Icons.Outlined.Code,
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(WEBALBUM_SOURCE_URL))
-                            )
-                        }
-                    },
-                )
+            LucentCard {
                 LucentRow("开源许可", "MIT License", Icons.Outlined.Description,
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("$WEBALBUM_SOURCE_URL/blob/main/LICENSE"))
-                            )
-                        }
-                    })
+                    onClick = { licenseOpen = true })
             }
             LucentSection("界面与技术") {
                 LucentRow(
