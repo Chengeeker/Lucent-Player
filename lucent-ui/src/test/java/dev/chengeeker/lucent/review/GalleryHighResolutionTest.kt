@@ -15,6 +15,12 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class GalleryHighResolutionTest {
+    @Test fun originalAlreadyDecodedWaitsForTheThumbnailHandoff() {
+        assertEquals(0f, galleryOriginalTargetAlpha(ready = true, handedOff = false), 0f)
+        assertEquals(0f, galleryOriginalTargetAlpha(ready = false, handedOff = true), 0f)
+        assertEquals(1f, galleryOriginalTargetAlpha(ready = true, handedOff = true), 0f)
+    }
+
     @Test fun localSourcesUseTheSourceUriAndDoNotOfferOriginalLoading() {
         val context = RuntimeEnvironment.getApplication()
         val uri = "content://media/external_primary/images/media/5"

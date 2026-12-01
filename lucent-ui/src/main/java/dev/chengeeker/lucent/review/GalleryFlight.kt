@@ -69,10 +69,10 @@ internal fun galleryDoubleTapFocus(viewport: Size, image: Size?, scale: Float, p
     return if (drawn.contains(tap)) tap - center - Offset(0f, dragY) else Offset.Zero
 }
 @Composable
-internal fun GalleryFlightImage(flight: GalleryFlight, screenOrigin: Offset, position: Float) {
+internal fun GalleryFlightImage(flight: GalleryFlight, screenOrigin: Offset, position: () -> Float) {
     val bitmap = remember(flight.plane.bitmap) { flight.plane.bitmap.asImageBitmap() }
     Canvas(Modifier.fillMaxSize()) {
-        val fraction = FastOutSlowInEasing.transform(position)
+        val fraction = FastOutSlowInEasing.transform(position())
         val source = flight.anchor.bounds.translate(-screenOrigin)
         val visible = flight.anchor.visible.translate(-screenOrigin)
         val destination = flight.plane.rect.translate(-screenOrigin)
