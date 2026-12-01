@@ -29,6 +29,29 @@ class PreferencesAndLockTest {
         assertEquals(LibraryTab.ALBUMS, AlbumPreferences(app).defaultTab)
     }
 
+    @Test fun visibleTabsAndStartupFollowMediaTypesWithoutLosingSavedPreferences() {
+        val prefs = AlbumPreferences(app)
+        assertEquals(listOf(LibraryTab.PHOTOS, LibraryTab.VIDEOS, LibraryTab.ALBUMS, LibraryTab.MUSIC), prefs.visibleTabs)
+        prefs.updateShowMixedTab(true)
+        assertEquals(LibraryTab.MIXED, prefs.visibleTabs.first())
+        prefs.updateDefaultTab(LibraryTab.MIXED)
+        prefs.setListedFolder(MediaKind.IMAGE, FolderListMode.BLACKLIST, "external_primary:DCIM/cache/", true)
+        prefs.setMediaEnabled(MediaKind.IMAGE, false)
+        assertEquals(listOf(LibraryTab.VIDEOS, LibraryTab.ALBUMS, LibraryTab.MUSIC), prefs.visibleTabs)
+        assertEquals(LibraryTab.VIDEOS, prefs.effectiveDefaultTab)
+        prefs.setMediaEnabled(MediaKind.VIDEO, false)
+        prefs.setMediaEnabled(MediaKind.AUDIO, false)
+        val restored = AlbumPreferences(app)
+        assertEquals(setOf(MediaKind.AUDIO), restored.enabledMedia)
+        assertEquals(listOf(LibraryTab.MUSIC), restored.visibleTabs)
+        assertEquals(LibraryTab.MUSIC, restored.effectiveDefaultTab)
+        assertEquals(LibraryTab.MIXED, restored.defaultTab)
+        assertEquals(setOf("external_primary:DCIM/cache/"), restored.mediaFolderRules.getValue(MediaKind.IMAGE).blacklist)
+        restored.setMediaEnabled(MediaKind.IMAGE, true)
+        restored.setMediaEnabled(MediaKind.VIDEO, true)
+        assertEquals(LibraryTab.MIXED, restored.effectiveDefaultTab)
+    }
+
     @Test fun appearanceAndGridPersistAndRespectBounds() {
         val prefs = AlbumPreferences(app)
         prefs.updateColumns(5)
@@ -125,12 +148,17 @@ class PreferencesAndLockTest {
 
     @Test fun libraryTabsPersistTheirOwnSort() {
         val prefs = AlbumPreferences(app)
+        prefs.updateLibrarySort(LibraryTab.MIXED, AlbumSort.NAME)
         prefs.updateLibrarySort(LibraryTab.PHOTOS, AlbumSort.CAPTURE)
+        prefs.updateLibrarySort(LibraryTab.VIDEOS, AlbumSort.CAPTURE)
+        prefs.updateLibrarySort(LibraryTab.VIDEOS, AlbumSort.CAPTURE)
         prefs.updateLibrarySort(LibraryTab.ALBUMS, AlbumSort.NAME)
         prefs.updateLibrarySort(LibraryTab.ALBUMS, AlbumSort.NAME)
         prefs.updateLibrarySort(LibraryTab.MUSIC, AlbumSort.MODIFIED)
         val restored = AlbumPreferences(app)
+        assertEquals(LibrarySort(AlbumSort.NAME, true), restored.librarySort(LibraryTab.MIXED))
         assertEquals(LibrarySort(AlbumSort.CAPTURE, true), restored.librarySort(LibraryTab.PHOTOS))
+        assertEquals(LibrarySort(AlbumSort.CAPTURE, false), restored.librarySort(LibraryTab.VIDEOS))
         assertEquals(LibrarySort(AlbumSort.NAME, false), restored.librarySort(LibraryTab.ALBUMS))
         assertEquals(LibrarySort(AlbumSort.MODIFIED, false), restored.librarySort(LibraryTab.MUSIC))
     }

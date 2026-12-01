@@ -25,7 +25,10 @@ fun ReviewBottomBar(selected: Int, floating: Boolean, glass: Boolean, translucen
     if (!floating) {
         NavigationBar(Modifier.height(68.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()), windowInsets = WindowInsets.navigationBars) { names.forEachIndexed { i, name -> NavigationBarItem(selected == i, hapticClick { select(i) }, icon = { Icon(icons[i], null) }, label = { Text(name) }) } }
     } else BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = if (WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() > 0.dp) 6.dp else 14.dp), contentAlignment = Alignment.Center) {
-        val width = minOf(440.dp, maxWidth - 40.dp) * (2f / 3f) * (names.size / 3f).coerceAtMost(1f)
+        val width = if (names.size > 3) {
+            val margin = (maxWidth - 48.dp * names.size).coerceIn(0.dp, 24.dp)
+            minOf(440.dp, maxWidth - margin, 72.dp * names.size)
+        } else minOf(440.dp, maxWidth - 40.dp) * (2f / 3f) * (names.size / 3f).coerceAtMost(1f)
         if (glass) {
             GlassNavigation(selected, translucent, width, inactive, active, names, select)
             return@BoxWithConstraints

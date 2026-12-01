@@ -22,8 +22,16 @@ internal data class MediaAccess(
     val audio: Boolean = false,
     val selectedVisual: Boolean = false,
 ) {
-    val any: Boolean get() = images || videos || audio || selectedVisual
     val full: Boolean get() = images && videos && audio
+
+    fun hasFullAccess(kind: MediaKind): Boolean = when (kind) {
+        MediaKind.IMAGE -> images
+        MediaKind.VIDEO -> videos
+        MediaKind.AUDIO -> audio
+    }
+
+    fun canRead(kind: MediaKind): Boolean =
+        hasFullAccess(kind) || (selectedVisual && kind != MediaKind.AUDIO)
 }
 
 internal fun readMediaAccess(context: Context): MediaAccess {
@@ -40,33 +48,50 @@ internal fun readMediaAccess(context: Context): MediaAccess {
     )
 }
 
-internal fun mediaReadPermissions(): Array<String> = when {
-    Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO,
-        Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-    Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO,
-        Manifest.permission.READ_MEDIA_AUDIO)
-    else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-}
+internal fun mediaReadPermissions(kinds: Set<MediaKind> = MediaKind.all): Array<String> =
+    buildList {
+        if (Build.VERSION.SDK_INT < 33) {
+            if (kinds.isNotEmpty()) add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        } else {
+            if (MediaKind.IMAGE in kinds) add(Manifest.permission.READ_MEDIA_IMAGES)
+            if (MediaKind.VIDEO in kinds) add(Manifest.permission.READ_MEDIA_VIDEO)
+            if (MediaKind.AUDIO in kinds) add(Manifest.permission.READ_MEDIA_AUDIO)
+            if (Build.VERSION.SDK_INT >= 34 && kinds.any { it != MediaKind.AUDIO })
+                add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        }
+    }.toTypedArray()
 
-internal enum class LibraryTab(val page: String, val label: String) {
-    PHOTOS("photos", "照片"),
-    ALBUMS("albums", "图集"),
-    MUSIC("music", "音乐");
+internal enum class LibraryTab(val page: String, val label: String, val kinds: Set<MediaKind>) {
+    MIXED("mixed", "混合", setOf(MediaKind.IMAGE, MediaKind.VIDEO)),
+    PHOTOS("photos", "照片", setOf(MediaKind.IMAGE)),
+    VIDEOS("videos", "视频", setOf(MediaKind.VIDEO)),
+    ALBUMS("albums", "图集", setOf(MediaKind.IMAGE, MediaKind.VIDEO)),
+    MUSIC("music", "音乐", setOf(MediaKind.AUDIO));
 
     val sortModes: List<AlbumSort> get() = if (this == MUSIC)
         listOf(AlbumSort.MODIFIED, AlbumSort.NAME) else AlbumSort.entries
 }
 
+internal fun libraryTabs(enabled: Set<MediaKind>, showMixed: Boolean): List<LibraryTab> =
+    LibraryTab.entries.filter { tab ->
+        if (tab == LibraryTab.MIXED) showMixed && enabled.containsAll(tab.kinds)
+        else tab.kinds.any { it in enabled }
+    }
+
 internal data class LibraryLocation(val tab: LibraryTab, val album: String? = null) {
     val page: String get() = album ?: tab.page
     val title: String get() = album?.let(::mediaFolderTitle) ?: tab.label
-    val sortTab: LibraryTab get() = if (album == null) tab else LibraryTab.PHOTOS
+    val sortTab: LibraryTab get() = if (album == null) tab else LibraryTab.MIXED
 }
 
 internal enum class MediaKind(val key: String, val label: String) {
     IMAGE("image", "图片"),
     VIDEO("video", "视频"),
-    AUDIO("audio", "音乐"),
+    AUDIO("audio", "音乐");
+
+    companion object {
+        val all = entries.toSet()
+    }
 }
 
 internal enum class FolderListMode(val key: String, val label: String) {
@@ -155,9 +180,13 @@ internal fun isFolderListed(folder: String, folders: Set<String>): Boolean {
     }
 }
 
-internal fun buildMediaLibrary(index: List<IndexedMedia>, rules: Map<MediaKind, MediaFolderRules>): MediaLibrary {
+internal fun buildMediaLibrary(
+    index: List<IndexedMedia>, rules: Map<MediaKind, MediaFolderRules>, enabled: Set<MediaKind> = MediaKind.all,
+): MediaLibrary {
     val folders = linkedMapOf<String, MutableList<IndexedMedia>>()
     val photos = mutableListOf<LocalMedia>()
+    val videos = mutableListOf<LocalMedia>()
+    val mixed = if (enabled.containsAll(LibraryTab.MIXED.kinds)) mutableListOf<LocalMedia>() else null
     val audio = mutableListOf<IndexedMedia>()
     val lyricFiles = mutableMapOf<Pair<String, String>, MutableList<String>>()
     val visibility = MediaKind.entries.associateWith { HashMap<String, Boolean>() }
@@ -169,18 +198,24 @@ internal fun buildMediaLibrary(index: List<IndexedMedia>, rules: Map<MediaKind, 
             item.audio || item.name.endsWith(".lrc", ignoreCase = true) -> MediaKind.AUDIO
             else -> continue
         }
+        if (kind !in enabled) continue
         val rule = rules[kind]
         if (rule != null && !visibility.getValue(kind).getOrPut(folder) { rule.shows(folder) }) continue
         when {
             kind == MediaKind.IMAGE || kind == MediaKind.VIDEO -> {
-                photos.add(item)
+                (if (kind == MediaKind.IMAGE) photos else videos).add(item)
+                mixed?.add(item)
                 folders.getOrPut(folder) { mutableListOf() }.add(entry)
             }
             item.audio -> audio.add(entry)
             else -> lyricFiles.getOrPut(folder to item.name.substringBeforeLast('.')) { mutableListOf() }.add(item.url)
         }
     }
-    val pages = linkedMapOf<String, List<LocalMedia>>(LibraryTab.PHOTOS.page to photos)
+    val pages = linkedMapOf<String, List<LocalMedia>>(
+        LibraryTab.PHOTOS.page to photos,
+        LibraryTab.VIDEOS.page to videos,
+        LibraryTab.MIXED.page to (mixed ?: photos.ifEmpty { videos }),
+    )
     pages[LibraryTab.MUSIC.page] = audio.map { (item, folder) ->
         val lyric = lyricFiles[folder to item.name.substringBeforeLast('.')]?.singleOrNull()
         if (lyric == null) item else item.copy(lyricsUrl = lyric)
@@ -223,20 +258,21 @@ internal fun isMediaItem(uri: Uri, kind: String? = null): Boolean {
         parts[3].toLongOrNull()?.let { it > 0 } == true
 }
 
-internal fun observedMediaCollections(access: MediaAccess): List<Uri> = buildList {
-    if (access.images || access.selectedVisual) add(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-    if (access.videos || access.selectedVisual) add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-    if (access.audio) add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+internal fun observedMediaCollections(access: MediaAccess, enabled: Set<MediaKind> = MediaKind.all): List<Uri> = buildList {
+    if (MediaKind.IMAGE in enabled && access.canRead(MediaKind.IMAGE)) add(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+    if (MediaKind.VIDEO in enabled && access.canRead(MediaKind.VIDEO)) add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+    if (MediaKind.AUDIO in enabled && access.canRead(MediaKind.AUDIO)) add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
 }
 
-internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List<IndexedMedia> =
+internal suspend fun readMediaIndex(context: Context, access: MediaAccess, enabled: Set<MediaKind> = MediaKind.all): List<IndexedMedia> =
     withContext(Dispatchers.IO) {
         val modern = Build.VERSION.SDK_INT >= 29
         val resolver = context.contentResolver
-        val collections = observedMediaCollections(access)
+        val collections = observedMediaCollections(access, enabled)
         val legacyRoot = if (modern) "" else Environment.getExternalStorageDirectory().path.trimEnd('/') + "/"
 
         suspend fun MutableList<IndexedMedia>.read(collection: Uri, sidecars: Boolean = false) {
+            coroutineContext.ensureActive()
             val category = collection.pathSegments.getOrNull(1)
             val visual = category == "images" || category == "video"
             val audio = category == "audio"
@@ -302,7 +338,7 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List
                 }
             }
             // Scoped storage may omit non-media entries. The audio library still works with embedded lyrics.
-            if (access.audio) try { read(MediaStore.Files.getContentUri("external"), sidecars = true) }
+            if (access.audio && MediaKind.AUDIO in enabled) try { read(MediaStore.Files.getContentUri("external"), sidecars = true) }
             catch (_: SecurityException) { }
             catch (_: IllegalArgumentException) { }
         }

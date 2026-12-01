@@ -47,8 +47,19 @@ class LocalMediaTest {
     fun preAndroid13UsesOneReadPermission() {
         val permission = Manifest.permission.READ_EXTERNAL_STORAGE
         assertArrayEquals(arrayOf(permission), mediaReadPermissions())
+        assertArrayEquals(arrayOf(permission), mediaReadPermissions(setOf(MediaKind.VIDEO)))
         val intent = LocalFolderPicker().createIntent(RuntimeEnvironment.getApplication(), null)
         assertTrue(intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
+    }
+
+    @Test fun permissionsAndObserversFollowEnabledTypesWithPartialPhotoAccess() {
+        val videos = setOf(MediaKind.VIDEO)
+        val access = MediaAccess(audio = true, selectedVisual = true)
+        assertArrayEquals(arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED),
+            mediaReadPermissions(videos))
+        assertEquals(listOf(MediaStore.Video.Media.EXTERNAL_CONTENT_URI), observedMediaCollections(access, videos))
+        assertArrayEquals(arrayOf(Manifest.permission.READ_MEDIA_AUDIO), mediaReadPermissions(setOf(MediaKind.AUDIO)))
+        assertEquals(listOf(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI), observedMediaCollections(access, setOf(MediaKind.AUDIO)))
     }
 
     @Test fun queryUsesSystemIndexWithConcreteVolumeAndDates() = runBlocking {
@@ -70,7 +81,8 @@ class LocalMediaTest {
             }
         }
         ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
-        val files = readMediaIndex(RuntimeEnvironment.getApplication(), MediaAccess(images = true))
+        val files = readMediaIndex(RuntimeEnvironment.getApplication(), MediaAccess(images = true, videos = true, audio = true),
+            setOf(MediaKind.IMAGE))
         assertEquals(listOf("external_primary:DCIM/Weekend0Photos/", "sd-card:Pictures/Batch 01/",
             "sd-card:Pictures/Batch0002/", "sd-card:Pictures/Batch%20/"), files.map { it.folder })
         assertEquals("content://media/sd-card/images/media/8", files[1].item.url)
@@ -102,7 +114,9 @@ class LocalMediaTest {
         val moreVideo = LocalMedia("4", "record.mp4", false, "|400|40", takenAt = 400)
         val library = buildMediaLibrary(listOf(IndexedMedia(old, photosFolder), IndexedMedia(new, photosFolder),
             IndexedMedia(video, photosFolder), IndexedMedia(moreVideo, videosFolder)), emptyMap())
-        assertEquals(listOf(old, new, video, moreVideo), library.pages[LibraryTab.PHOTOS.page])
+        assertEquals(listOf(old, new, video, moreVideo), library.pages[LibraryTab.MIXED.page])
+        assertEquals(listOf(old, new), library.pages[LibraryTab.PHOTOS.page])
+        assertEquals(listOf(video, moreVideo), library.pages[LibraryTab.VIDEOS.page])
         assertEquals(listOf(old, new, video), library.pages[photosFolder])
         val camera = library.albums.first { it.folder == photosFolder }
         assertEquals("Camera", camera.name)
@@ -131,12 +145,17 @@ class LocalMediaTest {
         )
         val library = buildMediaLibrary(items, rules)
         assertEquals("video", library.albums.single().cover.url)
-        assertEquals(listOf("video"), library.pages.getValue(LibraryTab.PHOTOS.page).map { it.url })
+        assertTrue(library.pages.getValue(LibraryTab.PHOTOS.page).isEmpty())
+        assertEquals(listOf("video"), library.pages.getValue(LibraryTab.VIDEOS.page).map { it.url })
         val song = library.pages.getValue(LibraryTab.MUSIC.page).single()
         assertEquals("song", song.url)
         assertEquals("lyric", song.lyricsUrl)
         assertTrue(buildMediaLibrary(items, mapOf(MediaKind.AUDIO to MediaFolderRules(FolderListMode.WHITELIST)))
             .pages.getValue(LibraryTab.MUSIC.page).isEmpty())
+        val videosOnly = buildMediaLibrary(items, rules, setOf(MediaKind.VIDEO))
+        assertEquals("video", videosOnly.albums.single().cover.url)
+        assertEquals(listOf("video"), videosOnly.pages.getValue(inside).map { it.url })
+        assertTrue(videosOnly.pages.getValue(LibraryTab.MUSIC.page).isEmpty())
     }
 
     @Test fun blockingAParentHidesItsPhotosAndAudioOnlyOnThatVolume() {

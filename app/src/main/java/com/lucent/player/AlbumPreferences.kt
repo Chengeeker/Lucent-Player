@@ -64,11 +64,11 @@ class AlbumPreferences(private val context: Context) {
     })
 
     internal fun librarySort(tab: LibraryTab): LibrarySort =
-        if (tab == LibraryTab.PHOTOS) LibrarySort(sortMode, sortDescending) else otherSorts.getValue(tab)
+        if (tab == LibraryTab.MIXED) LibrarySort(sortMode, sortDescending) else otherSorts.getValue(tab)
 
     internal fun updateLibrarySort(tab: LibraryTab, mode: AlbumSort) {
         require(mode in tab.sortModes)
-        if (tab == LibraryTab.PHOTOS) {
+        if (tab == LibraryTab.MIXED) {
             updateSort(mode)
         } else {
             val next = librarySort(tab).change(mode)
@@ -84,6 +84,31 @@ class AlbumPreferences(private val context: Context) {
         private set
     var refresh by mutableIntStateOf(prefs.getInt("refresh", 0))
         private set
+    internal var enabledMedia by mutableStateOf(
+        MediaKind.all.filterTo(mutableSetOf<MediaKind>()) {
+            it.key in prefs.getStringSet("enabledMedia", null).orEmpty()
+        }.ifEmpty { MediaKind.all },
+    )
+        private set
+    internal var showMixedTab by mutableStateOf(prefs.getBoolean("showMixedTab", false))
+        private set
+
+    internal val visibleTabs: List<LibraryTab> get() = libraryTabs(enabledMedia, showMixedTab)
+    internal val effectiveDefaultTab: LibraryTab get() =
+        visibleTabs.let { tabs -> defaultTab.takeIf { it in tabs } ?: tabs.first() }
+
+    internal fun setMediaEnabled(kind: MediaKind, enabled: Boolean) {
+        val next = if (enabled) enabledMedia + kind else enabledMedia - kind
+        if (next.isEmpty() || next == enabledMedia) return
+        check(prefs.edit().putStringSet("enabledMedia", next.mapTo(mutableSetOf()) { it.key }).commit())
+        enabledMedia = next
+    }
+
+    internal fun updateShowMixedTab(show: Boolean) {
+        check(prefs.edit().putBoolean("showMixedTab", show).commit())
+        showMixedTab = show
+    }
+
     internal var mediaFolderRules by mutableStateOf(MediaKind.entries.associateWith { kind ->
         val modeKey = prefs.getString("${kind.key}FolderListMode", null)
         MediaFolderRules(
