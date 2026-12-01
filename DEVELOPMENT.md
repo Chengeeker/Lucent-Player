@@ -1,6 +1,6 @@
 # Lucent Player 开发入口
 
-当前本地版本为 1.0.0（versionCode 11），包名 `com.lucent.player`，正式 APK 仅包含 `arm64-v8a`。
+当前本地版本为 1.0.0（versionCode 12），包名 `com.lucent.player`，正式 APK 仅包含 `arm64-v8a`。
 
 - 在项目根目录用 PowerShell 执行 `& .\.local\build-release.ps1 -Offline`，可使用已缓存的 Gradle 依赖。脚本运行应用与内嵌图库模块的主机单测、Compose 依赖对齐检查及正式包构建。
 - 本机脚本引用工程目录外的原始 BKS，转换用的临时 PKCS12 文件在构建结束后清理。正式包的 Gradle 输出在 `app/build/outputs/apk/release/`。
