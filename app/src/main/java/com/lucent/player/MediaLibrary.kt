@@ -72,11 +72,23 @@ internal enum class LibraryTab(val page: String, val label: String, val kinds: S
         listOf(AlbumSort.MODIFIED, AlbumSort.NAME) else AlbumSort.entries
 }
 
-internal fun libraryTabs(enabled: Set<MediaKind>, showMixed: Boolean): List<LibraryTab> =
-    LibraryTab.entries.filter { tab ->
-        if (tab == LibraryTab.MIXED) showMixed && enabled.containsAll(tab.kinds)
-        else tab.kinds.any { it in enabled }
+internal enum class LibraryTabLayout(val key: String, val label: String) {
+    COMBINED("combined", "合并显示"),
+    SEPARATE("separate", "分开显示"),
+    ALL("all", "全部入口"),
+}
+
+internal fun libraryTabs(enabled: Set<MediaKind>, layout: LibraryTabLayout): List<LibraryTab> {
+    val bothVisualTypes = enabled.containsAll(LibraryTab.MIXED.kinds)
+    val combineVisualTabs = bothVisualTypes && layout == LibraryTabLayout.COMBINED
+    return LibraryTab.entries.filter { tab ->
+        when (tab) {
+            LibraryTab.MIXED -> bothVisualTypes && layout != LibraryTabLayout.SEPARATE
+            LibraryTab.PHOTOS, LibraryTab.VIDEOS -> !combineVisualTabs && tab.kinds.any { it in enabled }
+            LibraryTab.ALBUMS, LibraryTab.MUSIC -> tab.kinds.any { it in enabled }
+        }
     }
+}
 
 internal data class LibraryLocation(val tab: LibraryTab, val album: String? = null) {
     val page: String get() = album ?: tab.page

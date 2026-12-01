@@ -114,7 +114,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     var index by remember { mutableStateOf<List<IndexedMedia>?>(null) }
     var library by remember { mutableStateOf(MediaLibrary()) }
     val enabledMedia = prefs.enabledMedia
-    val tabs = remember(enabledMedia, prefs.showMixedTab) { libraryTabs(enabledMedia, prefs.showMixedTab) }
+    val tabs = remember(enabledMedia, prefs.tabLayout) { prefs.visibleTabs }
     val readableMedia = remember(access, enabledMedia) { enabledMedia.filterTo(mutableSetOf<MediaKind>(), access::canRead) }
     val canPlayMusic = MediaKind.AUDIO in readableMedia
     var requestedTab by rememberSaveable { mutableStateOf(prefs.effectiveDefaultTab) }

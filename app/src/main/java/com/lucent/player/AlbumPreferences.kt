@@ -90,10 +90,13 @@ class AlbumPreferences(private val context: Context) {
         }.ifEmpty { MediaKind.all },
     )
         private set
-    internal var showMixedTab by mutableStateOf(prefs.getBoolean("showMixedTab", false))
+    internal var tabLayout by mutableStateOf(
+        LibraryTabLayout.entries.firstOrNull { it.key == prefs.getString("tabLayout", null) }
+            ?: if (prefs.getBoolean("showMixedTab", false)) LibraryTabLayout.ALL else LibraryTabLayout.SEPARATE,
+    )
         private set
 
-    internal val visibleTabs: List<LibraryTab> get() = libraryTabs(enabledMedia, showMixedTab)
+    internal val visibleTabs: List<LibraryTab> get() = libraryTabs(enabledMedia, tabLayout)
     internal val effectiveDefaultTab: LibraryTab get() =
         visibleTabs.let { tabs -> defaultTab.takeIf { it in tabs } ?: tabs.first() }
 
@@ -104,9 +107,10 @@ class AlbumPreferences(private val context: Context) {
         enabledMedia = next
     }
 
-    internal fun updateShowMixedTab(show: Boolean) {
-        check(prefs.edit().putBoolean("showMixedTab", show).commit())
-        showMixedTab = show
+    internal fun updateTabLayout(layout: LibraryTabLayout) {
+        if (tabLayout == layout) return
+        check(prefs.edit().putString("tabLayout", layout.key).commit())
+        tabLayout = layout
     }
 
     internal var mediaFolderRules by mutableStateOf(MediaKind.entries.associateWith { kind ->

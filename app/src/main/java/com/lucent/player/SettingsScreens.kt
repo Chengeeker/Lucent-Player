@@ -78,8 +78,8 @@ internal fun LibrarySettingsPage(
 ) {
     SettingsScaffold("媒体库", onBack) {
         LucentCard {
-            val summary = MediaKind.entries.filter { it in prefs.enabledMedia }.joinToString("、") { it.label } +
-                if (LibraryTab.MIXED in prefs.visibleTabs) " · 含混合入口" else ""
+            val types = MediaKind.entries.filter { it in prefs.enabledMedia }.joinToString("、") { it.label }
+            val summary = "$types · ${prefs.tabLayout.label}"
             LucentRow("显示内容", summary, Icons.Outlined.PermMedia, onClick = onMediaTypes)
         }
         LucentSection("文件夹规则") {
@@ -129,14 +129,27 @@ internal fun MediaTypesPage(prefs: AlbumPreferences, onBack: () -> Unit, report:
             Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall)
         LucentSection("底栏入口") {
-            val mixedAvailable = prefs.enabledMedia.containsAll(LibraryTab.MIXED.kinds)
-            LucentToggle("显示「混合」入口", mixedAvailable && prefs.showMixedTab,
-                onChange = { show ->
-                    runCatching { prefs.updateShowMixedTab(show) }
-                        .onFailure { report("无法保存混合入口设置，请重试。") }
+            val options = LibraryTabLayout.entries.map { layout ->
+                val tabs = libraryTabs(prefs.enabledMedia, layout)
+                val preview = if (tabs.size == 1) "直接进入${tabs.single().label}" else tabs.joinToString(" · ") { it.label }
+                val description = when (layout) {
+                    LibraryTabLayout.COMBINED -> "照片和视频共用一个入口"
+                    LibraryTabLayout.SEPARATE -> "照片和视频各有一个入口"
+                    LibraryTabLayout.ALL -> "保留混合、照片和视频入口"
+                }
+                LucentChoice(layout, layout.label, "$description\n当前：$preview")
+            }
+            LucentChoiceRow(
+                title = "底栏布局",
+                value = prefs.tabLayout,
+                icon = Icons.Outlined.ViewWeek,
+                options = options,
+                onSelect = { layout ->
+                    runCatching { prefs.updateTabLayout(layout) }
+                        .onFailure { report("无法保存底栏布局，请重试。") }
                 },
-                subtitle = if (mixedAvailable) "在同一页浏览照片和视频" else "同时开启图片和视频后可用",
-                enabled = mixedAvailable)
+                supportingText = prefs.visibleTabs.joinToString("、") { it.label },
+            )
         }
     }
 }
