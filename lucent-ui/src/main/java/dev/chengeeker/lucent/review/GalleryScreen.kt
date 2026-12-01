@@ -47,6 +47,7 @@ import androidx.compose.material3.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,7 +121,10 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
     val origin = remember { sources[initial] }
     val openingAnchor = remember { origin?.anchor() }
     val openingImage = remember { origin?.bitmap?.takeUnless(Bitmap::isRecycled) }
-    val motion = remember { GalleryOpeningMotion(scope, if (openingAnchor != null && openingImage != null) 0f else 1f) }
+    val animateOpening = openingAnchor != null && (openingImage != null || media[initial].video.isBlank())
+    val motion = remember { GalleryOpeningMotion(scope, if (animateOpening) 0f else 1f) }
+    val atStart by remember(motion) { derivedStateOf { motion.position == 0f } }
+    val fullyOpen by remember(motion) { derivedStateOf { motion.position == 1f } }
     var flight by remember { mutableStateOf<GalleryFlight?>(null) }
     var returnGeneration by remember { mutableIntStateOf(0) }
     var preparingReturn by remember { mutableStateOf(false) }
@@ -141,15 +145,15 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
     var viewport by remember { mutableStateOf(Rect.Zero) }
     val pagePlanes = remember { mutableMapOf<Int, () -> GalleryPlane?>() }
     val closing = motion.returning
-    val preparingFlight = openingAnchor != null && openingImage != null && motion.position == 0f && !closing
-    val morphing = preparingFlight || (flight != null && (motion.position < 1f || closing))
+    val preparingFlight = openingAnchor != null && openingImage != null && atStart && !closing
+    val morphing = preparingFlight || (flight != null && (!fullyOpen || closing))
     DisposableEffect(flight?.source) {
         val source = flight?.source
         source?.covered = true
         onDispose { source?.covered = false }
     }
-    LaunchedEffect(motion.position == 1f, closing) {
-        if (motion.position == 1f && !closing) {
+    LaunchedEffect(fullyOpen, closing) {
+        if (fullyOpen && !closing) {
             withFrameNanos {}
             if (!motion.returning && motion.position == 1f) flight = null
         }
@@ -263,7 +267,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
         }
         val hasHdr = item.hdr || GalleryHdrRegistry.observeHdr(item.hdrKey)
         var hdrActive by remember(window) { mutableStateOf(false) }
-        LaunchedEffect(hasHdr, motion.position == 1f, closing) {
+        LaunchedEffect(hasHdr, fullyOpen, closing) {
             if (!hasHdr) hdrActive = false
             else if (motion.position == 1f && !closing) hdrActive = true
         }
@@ -284,9 +288,11 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
             val position = coordinates.positionOnScreen()
             if (!position.isSpecified) return@onGloballyPositioned
             viewport = Rect(position, Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()))
-            if (motion.position == 0f && !motion.returning && flight == null && origin != null && openingAnchor != null && openingImage != null) {
-                val destination = galleryImagePlane(viewport, Size(openingImage.width.toFloat(), openingImage.height.toFloat()), crop = false)
-                flight = GalleryFlight(origin, openingAnchor, GalleryPlane(openingImage, destination, viewport))
+            if (animateOpening && motion.position == 0f && !motion.returning && flight == null) {
+                if (origin != null && openingAnchor != null && openingImage != null) {
+                    val destination = galleryImagePlane(viewport, Size(openingImage.width.toFloat(), openingImage.height.toFloat()), crop = false)
+                    flight = GalleryFlight(origin, openingAnchor, GalleryPlane(openingImage, destination, viewport))
+                }
                 motion.open()
             }
         }.galleryOverlayInput(
@@ -302,9 +308,15 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                 }
             },
         ).graphicsLayer { alpha = if (closing && !morphing) motion.position else 1f }
-            .background(Color.Black.copy(alpha = motion.position * (1f - dragFraction).coerceIn(0f, 1f)))) {
+            .drawBehind { drawRect(Color.Black, alpha = motion.position * (1f - dragFraction).coerceIn(0f, 1f)) }) {
             HorizontalPager(pager, userScrollEnabled = !zoomed && !videoFullscreen && !closing && !preparingReturn && !morphing,
-                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (morphing) 0f else 1f }.recordBackdrop(mediaBackdrop), beyondViewportPageCount = 0) { page ->
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    alpha = when {
+                        morphing -> 0f
+                        animateOpening && openingImage == null && !closing -> motion.position
+                        else -> 1f
+                    }
+                }.recordBackdrop(mediaBackdrop), beyondViewportPageCount = 0) { page ->
                 val picture = media[page]
                 if (picture.video.isNotBlank()) {
                     if (page == pager.settledPage && !pager.isScrollInProgress && !closing) key(picture.video) {
@@ -399,8 +411,8 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                     }
                 }
             }
-            flight?.let { GalleryFlightImage(it, viewport.topLeft, motion.position) }
-            val chrome = showControls && !videoFullscreen && !morphing && !closing && dragFraction == 0f
+            if (morphing) flight?.let { GalleryFlightImage(it, viewport.topLeft) { motion.position } }
+            val chrome = showControls && !videoFullscreen && fullyOpen && !closing && dragFraction == 0f
             val desiredVideoThumbnail = settledItem.video.isNotBlank()
             var videoThumbnail by remember { mutableStateOf(desiredVideoThumbnail) }
             LaunchedEffect(desiredVideoThumbnail, thumbnailScrolling) {
@@ -610,6 +622,9 @@ internal val GalleryMedia.hdrKey: String get() = if (sourceVersion.isEmpty()) ur
 
 internal val GalleryMedia.showOriginalControl: Boolean get() = video.isEmpty() && !localSource
 
+internal fun galleryOriginalTargetAlpha(ready: Boolean, handedOff: Boolean): Float =
+    if (ready && handedOff) 1f else 0f
+
 internal fun GalleryMedia.imageRequest(context: android.content.Context, source: String = url): ImageRequest =
     ImageRequest.Builder(context).data(source).allowHardware(false).apply {
         if (localSource && sourceVersion.isNotEmpty()) setParameter("sourceVersion", sourceVersion, sourceVersion)
@@ -637,22 +652,30 @@ internal fun GalleryMedia.imageRequest(context: android.content.Context, source:
     val context = LocalContext.current
     val motionEnabled = dev.chengeeker.lucent.LocalLucentStyle.current.motion
     val request = remember(context, media.url, media.sourceVersion, attempt) { media.imageRequest(context) }
-    var ready by remember(media.url, media.sourceVersion, attempt) { mutableStateOf(false) }
+    var decoded by remember(request) { mutableStateOf<Bitmap?>(null) }
     var failure by remember(media.url, media.sourceVersion, attempt) { mutableStateOf<Throwable?>(null) }
-    val fullAlpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (ready) 1f else 0f,
+    var handedOff by remember(media.url, media.sourceVersion) { mutableStateOf(showImage) }
+    SideEffect { if (showImage && !handedOff) handedOff = true }
+    val fullAlpha = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = galleryOriginalTargetAlpha(decoded != null, handedOff),
         animationSpec = tween(if (motionEnabled) 180 else 0, easing = galleryCurve),
         label = "progressive-image-quality",
     )
-    // Reuse the grid bitmap during the opening transition and source decode.
+    val originalVisible by remember(fullAlpha) { derivedStateOf { fullAlpha.value >= 1f } }
+    val reportBitmap by rememberUpdatedState(onBitmap)
+    LaunchedEffect(decoded, originalVisible) {
+        if (originalVisible) decoded?.let(reportBitmap)
+    }
+    // The thumbnail stays opaque until the original has visibly replaced it.
     val preview = previewBitmap?.takeUnless(Bitmap::isRecycled)
+    val showingPreview = preview != null && !originalVisible
     Box(modifier, contentAlignment = Alignment.Center) {
-        if (preview != null && fullAlpha < 1f) {
+        if (preview != null && showingPreview) {
             androidx.compose.foundation.Image(
                 bitmap = preview.asImageBitmap(),
                 contentDescription = media.description,
                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                    alpha = if (showImage) 1f - fullAlpha else 0f
+                    alpha = if (showImage) 1f else 0f
                 },
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
             )
@@ -661,17 +684,23 @@ internal fun GalleryMedia.imageRequest(context: android.content.Context, source:
             coil.compose.SubcomposeAsyncImage(
                 request, media.description,
                 Modifier.fillMaxSize().graphicsLayer {
-                    alpha = if (showImage) fullAlpha else 0f
+                    alpha = if (showImage) fullAlpha.value else 0f
+                }.drawBehind {
+                    // Blend away any margins left by a differently cropped system thumbnail.
+                    if (preview != null && showingPreview) {
+                        val plane = galleryImagePlane(Rect(Offset.Zero, size),
+                            Size(preview.width.toFloat(), preview.height.toFloat()), crop = false)
+                        drawRect(Color.Black, topLeft = plane.topLeft, size = plane.size)
+                    }
                 },
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                 onSuccess = { state ->
                     failure = null
                     val bitmap = state.result.drawable.galleryBitmap()
                     if (bitmapHasHdrGainmap(bitmap)) GalleryHdrRegistry.recordHdr(media.hdrKey)
-                    onBitmap(bitmap)
-                    ready = true
+                    decoded = bitmap
                 },
-                onError = { state -> failure = state.result.throwable },
+                onError = { state -> decoded = null; failure = state.result.throwable },
                 success = { state ->
                     val bitmap = (state.result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
                     if (bitmap == null) SubcomposeAsyncImageContent()
@@ -687,7 +716,7 @@ internal fun GalleryMedia.imageRequest(context: android.content.Context, source:
             )
         }
         // The spinner is a fallback only when there was no grid bitmap to show.
-        if (showImage && !ready && preview == null && failure == null) {
+        if (showImage && decoded == null && preview == null && failure == null) {
             CircularProgressIndicator(Modifier.size(24.dp), color = Color.White)
         }
         if (showImage && failure != null) {
