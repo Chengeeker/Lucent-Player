@@ -12,6 +12,7 @@ import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 internal fun hasMotionVideo(file: File, start: Long, size: Long): Boolean {
@@ -29,17 +30,18 @@ class MotionPhotoDetector(private val context: Context) {
     private val known = LruCache<String, Boolean>(256)
 
     suspend fun find(media: GalleryMedia): String? {
-        val key = media.url
+        val uri = media.url
+        val key = uri + "|" + media.sourceVersion
         val ext = media.description.substringAfterLast('.', "").lowercase()
-        if (!key.startsWith("content://") || ext !in setOf("jpg", "jpeg", "heic", "heif", "avif")) return null
-        known.get(key)?.let { return key.takeIf { _ -> it } }
+        if (!uri.startsWith("content://") || ext !in setOf("jpg", "jpeg", "heic", "heif", "avif")) return null
+        known.get(key)?.let { return uri.takeIf { _ -> it } }
         val result = withContext(Dispatchers.IO) {
             try {
-                val retriever = MetadataRetriever.Builder(context, MediaItem.fromUri(key)).build()
+                val retriever = MetadataRetriever.Builder(context, MediaItem.fromUri(uri)).build()
                 val future = retriever.retrieveTrackGroups()
                 try {
-                    val groups = future.get(6, TimeUnit.SECONDS)
-                    context.contentResolver.openAssetFileDescriptor(Uri.parse(key), "r")?.use { file ->
+                    val groups = runInterruptible { future.get(6, TimeUnit.SECONDS) }
+                    context.contentResolver.openAssetFileDescriptor(Uri.parse(uri), "r")?.use { file ->
                         val length = file.length
                         (0 until groups.length).any { index ->
                             val metadata = groups[index].getFormat(0).metadata
@@ -61,6 +63,6 @@ class MotionPhotoDetector(private val context: Context) {
             catch (_: Exception) { null }
         }
         if (result != null) known.put(key, result)
-        return key.takeIf { result == true }
+        return uri.takeIf { result == true }
     }
 }

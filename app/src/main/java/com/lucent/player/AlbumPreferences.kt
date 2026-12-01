@@ -86,8 +86,6 @@ class AlbumPreferences(context: Context) {
         private set
     var icon by mutableIntStateOf(prefs.getInt("icon", 0).coerceIn(0, 2))
         private set
-    var cacheThreshold by mutableIntStateOf(prefs.getInt("cacheThreshold", 0).takeIf { it in listOf(0, 16, 64, 256, 512, 1024) } ?: 0)
-        private set
     var blockedFolders by mutableStateOf(prefs.getStringSet("blockedMediaFolders", emptySet()).orEmpty().toSet())
         private set
 
@@ -176,12 +174,10 @@ class AlbumPreferences(context: Context) {
     fun updatePredictive(value: Boolean) { check(prefs.edit().putBoolean("predictive", value).commit()); predictive = value }
     fun updatePrivacy(value: Boolean) { check(prefs.edit().putBoolean("privacy", value).commit()); privacy = value }
     fun updateRefresh(value: Int) { check(prefs.edit().putInt("refresh", value).commit()); refresh = value }
-    fun updateCacheThreshold(value: Int) { require(value in listOf(0, 16, 64, 256, 512, 1024)); check(prefs.edit().putInt("cacheThreshold", value).commit()); cacheThreshold = value }
     fun exportSettings(): String = JSONObject().put("format", 1).put("mode", style.mode).put("dynamic", style.dynamic)
         .put("seed", style.seed).put("black", style.black).put("font", style.font.toDouble()).put("weight", style.weight)
         .put("weightCustom", style.customWeight).put("glass", style.glass).put("translucent", style.translucent).put("motion", style.motion).put("haptics", style.haptics)
         .put("columns", columns).put("folderColumns", folderColumns).put("showMediaNames", showMediaNames).put("compactMediaNames", compactMediaNames).put("sortMode", sortMode.key).put("sortDescending", sortDescending).put("predictive", predictive).put("privacy", privacy).put("refresh", refresh)
-        .put("cacheThreshold", cacheThreshold)
         .put("musicMiniPlayer", musicMiniPlayer).put("musicMiniRecovery", musicMiniRecovery.key)
         .put("musicKeepBackground", musicKeepBackground)
         .put("musicProgressWavy", musicProgressWavy)
@@ -198,7 +194,7 @@ class AlbumPreferences(context: Context) {
             customWeight = json.getBoolean("weightCustom"), glass = json.getBoolean("glass"), translucent = if (json.has("translucent")) json.getBoolean("translucent") else true,
             motion = json.getBoolean("motion"), haptics = json.getBoolean("haptics"))
         val newColumns = json.getInt("columns"); val newFolderColumns = if (json.has("folderColumns")) json.getInt("folderColumns") else 2; val newPredictive = json.getBoolean("predictive")
-        val newPrivacy = json.getBoolean("privacy"); val newRefresh = json.getInt("refresh"); val newThreshold = json.getInt("cacheThreshold")
+        val newPrivacy = json.getBoolean("privacy"); val newRefresh = json.getInt("refresh")
         val newSort = AlbumSort.from(json.optString("sortMode", "modified"))
         val newDescending = json.optBoolean("sortDescending", true)
         val newShowNames = json.optBoolean("showMediaNames", false)
@@ -214,7 +210,7 @@ class AlbumPreferences(context: Context) {
         val newLyricStagger = json.optBoolean("musicLyricsStagger", true)
         val newLyricKaraoke = MusicKaraokeMode.from(json.optString("musicLyricKaraoke", MusicKaraokeMode.ALL.key))
         require(value.mode in listOf("system", "light", "dark") && value.seed in 0..7 && value.font.isFinite() && value.font in .85f..1.5f &&
-            value.weight in -3..3 && newColumns in 1..5 && newFolderColumns in 1..5 && newRefresh in 0..240 && newThreshold in listOf(0, 16, 64, 256, 512, 1024))
+            value.weight in -3..3 && newColumns in 1..5 && newFolderColumns in 1..5 && newRefresh in 0..240)
         check(prefs.edit().putString("mode", value.mode).putBoolean("dynamic", value.dynamic).putInt("seed", value.seed)
             .putBoolean("black", value.black).putFloat("font", value.font).putInt("weight", value.weight).putBoolean("weightCustom", value.customWeight)
             .putBoolean("glass", value.glass).putBoolean("translucent", value.translucent).putBoolean("motion", value.motion).putBoolean("haptics", value.haptics)
@@ -230,7 +226,7 @@ class AlbumPreferences(context: Context) {
             .putString("musicLyricKaraoke", newLyricKaraoke.key)
             .putString("sortMode", newSort.key).putBoolean("sortDescending", newDescending)
             .putBoolean("predictive", newPredictive).putBoolean("privacy", newPrivacy)
-            .putInt("refresh", newRefresh).putInt("cacheThreshold", newThreshold).commit())
+            .putInt("refresh", newRefresh).remove("cacheThreshold").commit())
         style = value; columns = newColumns; folderColumns = newFolderColumns
         showMediaNames = newShowNames; compactMediaNames = newCompactNames
         musicMiniPlayer = newMusicMini; musicMiniRecovery = newMusicMiniRecovery
@@ -240,7 +236,7 @@ class AlbumPreferences(context: Context) {
         musicLyricsCenter = newLyricCenter; musicLyricsBlur = newLyricBlur
         musicLyricsStagger = newLyricStagger
         musicLyricKaraoke = newLyricKaraoke
-        sortMode = newSort; sortDescending = newDescending; predictive = newPredictive; privacy = newPrivacy; refresh = newRefresh; cacheThreshold = newThreshold
+        sortMode = newSort; sortDescending = newDescending; predictive = newPredictive; privacy = newPrivacy; refresh = newRefresh
     }
     fun setIcon(context: Context, value: Int) {
         require(value in 0..2)

@@ -24,7 +24,8 @@ import java.io.IOException
 private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif")
 private val videoExtensions = setOf("mp4", "m4v", "mov", "3gp", "3gpp", "webm", "mkv", "ts", "m2ts", "avi", "mpg", "mpeg")
 
-data class LocalMedia(val url: String, val name: String, val directory: Boolean, val version: String, val mimeType: String = "application/octet-stream", val takenAt: Long? = null, val lyricsUrl: String? = null) {
+data class LocalMedia(val url: String, val name: String, val directory: Boolean, val version: String, val mimeType: String = "application/octet-stream", val takenAt: Long? = null, val lyricsUrl: String? = null,
+    val musicTitle: String = "", val musicArtist: String = "", val musicAlbum: String = "") {
     private val extension = name.substringAfterLast('.', "").lowercase()
     val image = !directory && (mimeType.startsWith("image/") || extension in imageExtensions)
     val video = !directory && !image && (mimeType.startsWith("video/") || extension in videoExtensions)
@@ -43,7 +44,7 @@ class AlbumApplication : Application(), ImageLoaderFactory {
     val music by lazy { LucentPlayerMusicPlayback(this) }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .networkObserverEnabled(false)
+        .diskCache { null }
         .components {
             add(LocalVideoThumbnailFactory())
             add(GifDecoder.Factory())

@@ -136,18 +136,29 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List
         val legacyRoot = if (modern) "" else Environment.getExternalStorageDirectory().path.trimEnd('/') + "/"
 
         suspend fun MutableList<IndexedMedia>.read(collection: Uri, sidecars: Boolean = false) {
-            val visual = collection.pathSegments.getOrNull(1) in setOf("images", "video")
+            val category = collection.pathSegments.getOrNull(1)
+            val visual = category == "images" || category == "video"
+            val audio = category == "audio"
             val projection = buildList {
                 addAll(listOf(MediaColumns._ID, MediaColumns.DISPLAY_NAME, MediaColumns.MIME_TYPE,
                     MediaColumns.DATE_MODIFIED, MediaColumns.SIZE))
                 if (modern) { add(MediaColumns.RELATIVE_PATH); add(MediaColumns.VOLUME_NAME) }
                 else add(MediaColumns.DATA)
                 if (visual) add(MediaStore.Images.ImageColumns.DATE_TAKEN)
+                if (Build.VERSION.SDK_INT >= 30) add(MediaColumns.GENERATION_MODIFIED)
+                if (audio) addAll(listOf(MediaStore.Audio.AudioColumns.TITLE, MediaStore.Audio.AudioColumns.ARTIST, MediaStore.Audio.AudioColumns.ALBUM))
             }.toTypedArray()
             val selection = if (sidecars) "${MediaColumns.DISPLAY_NAME} LIKE ?" else null
             val args = if (sidecars) arrayOf("%.lrc") else null
             resolver.query(collection, projection, selection, args, null)?.use { cursor ->
                 val dateIndex = cursor.getColumnIndex(MediaStore.Images.ImageColumns.DATE_TAKEN)
+                val generationIndex = cursor.getColumnIndex(MediaColumns.GENERATION_MODIFIED)
+                val titleIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.TITLE)
+                val artistIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.ARTIST)
+                val albumIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.ALBUM)
+                fun audioText(column: Int): String =
+                    if (column == -1) "" else cursor.getString(column)
+                        ?.trim()?.takeUnless { it == MediaStore.UNKNOWN_STRING }.orEmpty()
                 val volumeCollections = HashMap<String, Uri>()
                 while (cursor.moveToNext()) {
                     coroutineContext.ensureActive()
@@ -157,6 +168,7 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List
                     val modified = cursor.getLong(3).takeIf { it > 0 }?.times(1000)
                     val size = if (cursor.isNull(4)) null else cursor.getLong(4).takeIf { it >= 0 }
                     val taken = if (dateIndex < 0) null else cursor.getLong(dateIndex).takeIf { it > 0 }
+                    val generation = if (generationIndex < 0 || cursor.isNull(generationIndex)) "" else cursor.getLong(generationIndex).toString()
                     val path = cursor.getString(5).orEmpty()
                     val volume = if (modern) cursor.getString(6) ?: MediaStore.VOLUME_EXTERNAL else "external"
                     val folder = if (modern) mediaFolderKey(volume, path)
@@ -167,7 +179,8 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List
                         ).build()
                     } else collection
                     add(IndexedMedia(LocalMedia(ContentUris.withAppendedId(base, id).toString(), name, false,
-                        "|${modified ?: ""}|${size ?: ""}", mimeType = mime, takenAt = taken), folder))
+                        "$generation|${modified ?: ""}|${size ?: ""}", mimeType = mime, takenAt = taken,
+                        musicTitle = audioText(titleIndex), musicArtist = audioText(artistIndex), musicAlbum = audioText(albumIndex)), folder))
                 }
             } ?: if (!sidecars) throw IOException("媒体库暂时无法读取") else Unit
         }

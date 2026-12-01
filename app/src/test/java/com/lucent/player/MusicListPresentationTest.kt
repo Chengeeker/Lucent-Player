@@ -41,6 +41,17 @@ class MusicListPresentationTest {
         assertEquals("陈慧娴", final.artist)
     }
 
+    @Test fun indexedTagsAreReadyAndEmbeddedTagsCanEnrichThem() {
+        val entry = LocalMedia("content://media/external_primary/audio/media/2", "upload.m4a", false, "2",
+            musicTitle = "索引标题", musicArtist = "索引歌手", musicAlbum = "索引专辑")
+        val item = folderAudioQueue(listOf(entry), AlbumSort.NAME, false).single()
+        val visible = musicListTrack(item, null)
+        assertEquals("索引标题", visible.title)
+        assertEquals("索引歌手", visible.artist)
+        assertEquals("索引专辑", visible.album)
+        assertEquals("标签标题", musicListTrack(item, EmbeddedMusicTags(title = "标签标题")).title)
+    }
+
     @Test fun filenamesWithoutExtensionsOrSeparatorsRemainReadable() {
         assertEquals(MusicListLabels("歌曲", "未知歌手"), fallbackMusicLabels("歌曲"))
         assertEquals(MusicListLabels("未知歌曲", "未知歌手"), fallbackMusicLabels(""))

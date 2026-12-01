@@ -54,11 +54,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
             .setAlbumTitle(track.album).setExtras(Bundle().apply {
                 putString("filename", track.filename)
                 putString("lyricsUrl", track.lyricsUrl)
-            }).apply {
-                track.artwork?.takeIf { it.size in 64..786432 }?.let { art ->
-                    setArtworkData(art, 3) // front cover, matches GreenMusic's tag writing
-                }
-            }.build()).build()
+            }).build()).build()
 
     private fun cachedTags(track: MusicTrack): EmbeddedMusicTags? = metadata.value[track.scopeId]
 

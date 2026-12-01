@@ -9,11 +9,26 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class GalleryHighResolutionTest {
+    @Test fun localSourcesUseTheSourceUriAndDoNotOfferOriginalLoading() {
+        val context = RuntimeEnvironment.getApplication()
+        val uri = "content://media/external_primary/images/media/5"
+        val media = GalleryMedia(url = uri, preview = "file:///thumb.jpg", sourceVersion = "1")
+        val edited = media.copy(sourceVersion = "2")
+        assertEquals(uri, media.imageRequest(context).data)
+        assertNotEquals(media.imageRequest(context).parameters, edited.imageRequest(context).parameters)
+        assertNotEquals(media.hdrKey, edited.hdrKey)
+        assertFalse(media.showOriginalControl)
+        assertFalse(GalleryMedia(url = "file:///photo.jpg").showOriginalControl)
+        assertTrue(GalleryMedia(url = "https://example.test/photo.jpg").showOriginalControl)
+        assertFalse(galleryLoadError(java.io.FileNotFoundException(), localSource = true).contains("网络"))
+    }
+
     @Test fun zoomMapsToSmallerOriginalPixelWindow() {
         val wide = Size(1080f, 2400f)
         val normal = requireNotNull(galleryRegionPlan(8000, 6000, wide, 1f, Offset.Zero))

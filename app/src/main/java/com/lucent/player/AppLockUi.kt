@@ -42,7 +42,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class LockSession : ViewModel() { var initialized = false; var locked by mutableStateOf(false); var cacheChecked by mutableStateOf(false) }
+class LockSession : ViewModel() { var initialized = false; var locked by mutableStateOf(false) }
 
 class MainActivity : FragmentActivity() {
     lateinit var lock: AppLock

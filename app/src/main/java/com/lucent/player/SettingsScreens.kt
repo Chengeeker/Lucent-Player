@@ -314,36 +314,24 @@ fun RefreshSettingsPage(prefs: AlbumPreferences, activity: MainActivity, onBack:
     }
 }
 
-@OptIn(coil.annotation.ExperimentalCoilApi::class)
 @Composable
-fun CacheSettingsPage(prefs: AlbumPreferences, locked: Boolean, onBack: () -> Unit, onClear: ((Boolean) -> Unit) -> Unit) {
+fun CacheSettingsPage(locked: Boolean, onBack: () -> Unit, onClear: ((Boolean) -> Unit) -> Unit) {
     val context = LocalContext.current
-    var bytes by remember { mutableLongStateOf(0) }
+    val cache = coil.Coil.imageLoader(context).memoryCache
+    var bytes by remember { mutableIntStateOf(cache?.size ?: 0) }
     var confirm by remember { mutableStateOf(false) }
-    var threshold by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { bytes = withContext(Dispatchers.IO) {
-        val coilBytes = coil.Coil.imageLoader(context).diskCache?.size ?: 0L
-        val originals = context.cacheDir.resolve("gallery-originals").listFiles()
-            ?.sumOf { if (it.isFile) it.length() else 0L } ?: 0L
-        coilBytes + originals
-    } }
     SettingsScaffold("缓存管理", onBack) {
-        LucentSection("图片缓存") {
-            LucentRow("当前占用", "${bytes / 1024 / 1024} MiB，含原图缓存", Icons.Outlined.FolderOpen)
-            LucentRow("清理图片缓存", "不删除服务器文件和已下载的图片", Icons.Outlined.DeleteSweep, onClick = { confirm = true })
-            LucentRow("启动时自动清理阈值", if (prefs.cacheThreshold == 0) "关闭" else "${prefs.cacheThreshold} MiB", onClick = { threshold = true })
+        LucentSection("图片与封面") {
+            LucentRow("内存缓存", "${bytes / (1024 * 1024)} MiB", Icons.Outlined.FolderOpen)
+            LucentRow("清理图片缓存", "清理缩略图与封面占用的内存", Icons.Outlined.DeleteSweep, onClick = { confirm = true })
         }
     }
-    if (threshold && !locked) AlertDialog(onDismissRequest = { threshold = false }, title = { Text("启动时自动清理阈值") }, text = {
-        Column { listOf(0, 16, 64, 256, 512, 1024).forEach { value ->
-            LucentOptionRow(if (value == 0) "关闭" else "$value MiB",
-                selected = prefs.cacheThreshold == value,
-            ) { prefs.updateCacheThreshold(value); threshold = false }
-        } }
-    }, confirmButton = { TextButton(onClick = hapticClick { threshold = false }) { Text("取消") } })
     if (confirm && !locked) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清理图片缓存？") },
-        text = { Text("仅清理应用临时文件。") },
-        confirmButton = { TextButton(onClick = hapticClick { confirm = false; onClear { success -> if (success) bytes = 0 } }) { Text("清理") } },
+        text = { Text("缩略图与封面会在下次浏览时重新生成。") },
+        confirmButton = { TextButton(onClick = hapticClick {
+            confirm = false
+            onClear { success -> if (success) bytes = cache?.size ?: 0 }
+        }) { Text("清理") } },
         dismissButton = { TextButton(onClick = hapticClick { confirm = false }) { Text("取消") } })
 }
 
@@ -371,7 +359,7 @@ fun AppLockSettingsPage(lock: AppLock, activity: MainActivity, locked: Boolean, 
                 }
             }, "使用设备支持的指纹或面容")
         }
-        LucentCard { Text("启用生物识别后，也可以使用设备锁屏验证。应用锁保护访问界面，不加密缓存和已下载的图片。", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        LucentCard { Text("启用生物识别后，也可以使用设备锁屏验证。应用锁仅保护应用内的访问界面。", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
     if (setup && !locked) PinSetupDialog(lock, { setup = false }, { setup = false; report("PIN 码已保存") })
     if (pending != null && !locked) AuthenticationDialog(lock, activity, onDismiss = { pending = null }, onVerified = {

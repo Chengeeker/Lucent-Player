@@ -31,7 +31,6 @@ class PreferencesAndLockTest {
         prefs.updateFolderColumns(1)
         prefs.updateStyle(prefs.style.copy(mode = "dark", font = 1.2f, seed = 2, glass = true, translucent = false, haptics = false))
         prefs.updatePredictive(true)
-        prefs.updateCacheThreshold(1024)
         val reloaded = AlbumPreferences(app)
         assertEquals(5, reloaded.columns)
         assertEquals(1, reloaded.folderColumns)
@@ -42,7 +41,6 @@ class PreferencesAndLockTest {
         assertFalse(reloaded.style.translucent)
         assertFalse(reloaded.style.haptics)
         assertTrue(reloaded.predictive)
-        assertEquals(1024, reloaded.cacheThreshold)
         reloaded.updateColumns(99)
         assertEquals(5, reloaded.columns)
     }

@@ -7,6 +7,7 @@ import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect as AndroidRect
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
@@ -148,6 +149,26 @@ internal fun galleryRotateTile(bitmap: Bitmap, orientation: Int): Bitmap {
 
 private data class GalleryDecodedTile(val bitmap: Bitmap, val plan: GalleryRegionPlan)
 
+private fun galleryExifOrientation(read: () -> ExifInterface): Int = runCatching {
+    read().getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+}.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+private fun BitmapRegionDecoder.decodeGalleryTile(
+    orientation: Int, viewport: Size, zoom: Float, pan: Offset,
+): GalleryDecodedTile? = try {
+    val sideways = orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270
+    val plan = galleryRegionPlan(if (sideways) height else width, if (sideways) width else height,
+        viewport, zoom, pan)
+    if (plan == null) null else {
+        val rawRegion = galleryUnrotateRegion(plan.rect, width, height, orientation)
+        val bitmap = decodeRegion(rawRegion, BitmapFactory.Options().apply {
+            inSampleSize = plan.sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }) ?: throw IOException("高清区域解码失败")
+        GalleryDecodedTile(galleryRotateTile(bitmap, orientation), plan)
+    }
+} finally { recycle() }
+
 @OptIn(ExperimentalCoilApi::class)
 private suspend fun originalFromCoil(context: Context, media: GalleryMedia, progress: (Long, Long?) -> Unit): File =
     withContext(Dispatchers.IO) {
@@ -214,11 +235,13 @@ fun GalleryHighResolutionLayer(
     active: Boolean = true,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(media.url, zoom, active, preserveHdr) {
-        if (active && zoom >= 1.6f && !preserveHdr) state.request()
+    val localUri = remember(media.url) { if (media.localSource) Uri.parse(media.url) else null }
+    val canDecode = active && !preserveHdr && !media.gif && zoom >= 1.6f
+    LaunchedEffect(localUri, canDecode) {
+        if (localUri == null && canDecode) state.request()
     }
     LaunchedEffect(media.url, state.requested, state.generation, originalLoader) {
-        if (!state.requested || state.file != null) return@LaunchedEffect
+        if (localUri != null || !state.requested || state.file != null) return@LaunchedEffect
         state.phase = GalleryHiResPhase.LOADING
         state.error = null
         try {
@@ -241,47 +264,38 @@ fun GalleryHighResolutionLayer(
     }
 
     val file = state.file
-    var tile by remember(media.url) { mutableStateOf<GalleryDecodedTile?>(null) }
-    var lastError by remember(media.url) { mutableStateOf(false) }
-    LaunchedEffect(file, viewport, zoom, pan, preserveHdr, active) {
-        if (file == null || !active || preserveHdr || lastError) return@LaunchedEffect
-        delay(100) // Debounce gesture frames and double-tap zoom animations.
+    var tile by remember(media.url, media.sourceVersion) { mutableStateOf<GalleryDecodedTile?>(null) }
+    var lastError by remember(media.url, media.sourceVersion) { mutableStateOf(false) }
+    LaunchedEffect(file, localUri, media.sourceVersion, viewport, zoom, pan, canDecode) {
+        if (!canDecode || (localUri == null && file == null) || lastError) return@LaunchedEffect
+        delay(100)
         try {
             val next = withContext(Dispatchers.IO) {
                 @Suppress("DEPRECATION")
-                val decoder = BitmapRegionDecoder.newInstance(file.absolutePath, false)
-                try {
-                    val orientation = runCatching {
-                        ExifInterface(file.absolutePath).getAttributeInt(
-                            ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL,
-                        )
-                    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-                    val sideways = orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270
-                    val orientedWidth = if (sideways) decoder.height else decoder.width
-                    val orientedHeight = if (sideways) decoder.width else decoder.height
-                    val plan = galleryRegionPlan(orientedWidth, orientedHeight, viewport, zoom, pan)
-                        ?: return@withContext null
-                    val rawRegion = galleryUnrotateRegion(plan.rect, decoder.width, decoder.height, orientation)
-                    @Suppress("DEPRECATION")
-                    val bitmap = decoder.decodeRegion(rawRegion, BitmapFactory.Options().apply {
-                        inSampleSize = plan.sampleSize
-                        inPreferredConfig = Bitmap.Config.ARGB_8888
-                    }) ?: throw IOException("高清区域解码失败")
-                    GalleryDecodedTile(galleryRotateTile(bitmap, orientation), plan)
-                } finally { decoder.recycle() }
+                if (localUri != null) {
+                    val descriptor = context.contentResolver.openFileDescriptor(localUri, "r")
+                        ?: throw IOException("无法打开本地图片")
+                    descriptor.use {
+                        val orientation = galleryExifOrientation { ExifInterface(it.fileDescriptor) }
+                        BitmapRegionDecoder.newInstance(it.fileDescriptor, false)
+                            .decodeGalleryTile(orientation, viewport, zoom, pan)
+                    }
+                } else {
+                    val path = requireNotNull(file).absolutePath
+                    BitmapRegionDecoder.newInstance(path, false)
+                        .decodeGalleryTile(galleryExifOrientation { ExifInterface(path) }, viewport, zoom, pan)
+                }
             }
-            coroutineContext.ensureActive()
             tile = next
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            // Keep the already displayed preview intact on unsupported formats.
             state.tileIssue = error.message ?: "暂不支持对该格式进行高清区域解码"
             lastError = true
         }
     }
 
-    val current = tile?.takeIf { !it.bitmap.isRecycled && !preserveHdr && active }
+    val current = tile?.takeIf { !it.bitmap.isRecycled && canDecode }
     if (current != null) {
         DisposableEffect(current.bitmap) { onDispose { current.bitmap.recycle() } }
         Canvas(modifier.fillMaxSize()) {

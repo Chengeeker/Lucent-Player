@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.widget.ImageView
 import coil.compose.SubcomposeAsyncImageContent
+import coil.request.ImageRequest
 import androidx.core.graphics.drawable.toBitmap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -260,7 +261,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                 if (showControls) bars.show(status) else bars.hide(status)
             }
         }
-        val hasHdr = item.hdr || GalleryHdrRegistry.observeHdr(item.url)
+        val hasHdr = item.hdr || GalleryHdrRegistry.observeHdr(item.hdrKey)
         var hdrActive by remember(window) { mutableStateOf(false) }
         LaunchedEffect(hasHdr, motion.position == 1f, closing) {
             if (!hasHdr) hdrActive = false
@@ -311,7 +312,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                         LucentVideo(listOf(VideoSource("自动", picture.video)), Modifier.fillMaxSize(), autoplay = true, title = picture.description,
                             onControlsHeight = { videoControlsHeight = it }, onControlsVisibilityChanged = { showControls = it },
                             onFullscreenChanged = { videoFullscreen = it },
-                            onHdrMetadataChanged = { detected -> if (detected) GalleryHdrRegistry.recordHdr(picture.url) })
+                            onHdrMetadataChanged = { detected -> if (detected) GalleryHdrRegistry.recordHdr(picture.hdrKey) })
                     } else Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                         GalleryMediaImage(picture, "视频封面", Modifier.fillMaxSize())
                         Icon(Icons.Rounded.PlayCircle, "播放视频", Modifier.size(56.dp), tint = Color.White)
@@ -328,7 +329,8 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                     var displayedBitmap by remember(page) { mutableStateOf(firstBitmap) }
                     var fullImageReady by remember(page, picture.url) { mutableStateOf(false) }
                     var zoomAnimation by remember(page) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-                    GalleryAdjacentPrefetch(media, page, fullImageReady && page == pager.settledPage && !pager.isScrollInProgress && !closing)
+                    if (!picture.localSource)
+                        GalleryAdjacentPrefetch(media, page, fullImageReady && page == pager.settledPage && !pager.isScrollInProgress && !closing)
                     DisposableEffect(page) {
                         pagePlanes[page] = {
                             displayedBitmap?.takeUnless(Bitmap::isRecycled)?.let { bitmap ->
@@ -387,7 +389,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                                     onBitmap = { displayedBitmap = it; fullImageReady = true }, showImage = !morphing)
                                 GalleryHighResolutionLayer(picture, highRes, scale, pan, Size(width, height),
                                     originalLoader = originalLoader,
-                                    preserveHdr = picture.hdr || GalleryHdrRegistry.observeHdr(picture.url),
+                                    preserveHdr = picture.hdr || GalleryHdrRegistry.observeHdr(picture.hdrKey),
                                     active = page == pager.currentPage && !morphing && !closing)
                                 if (page == pager.currentPage && liveUrl != null && !closing && !morphing)
                                     LivePhotoLayer(liveUrl!!, playingMotion, onError = { playingMotion = false; motionError = true },
@@ -426,14 +428,14 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                     Modifier.background(Color.Black.copy(alpha = .45f), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 6.dp),
                     color = Color.White, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
-                GalleryGlassButton(Icons.Rounded.Download, "下载", enabled = !saving, busy = saving) { save(item) }
+                GalleryGlassButton(Icons.Rounded.Download, if (item.localSource) "另存副本" else "下载", enabled = !saving, busy = saving) { save(item) }
             }
             if (chrome && hasHdr && item.video.isBlank()) HdrBadge(Modifier.align(Alignment.BottomEnd).windowInsetsPadding(bottomInsets)
                 .padding(end = 16.dp, bottom = if (media.size > 1) 110.dp else 24.dp))
             if (motionError && chrome) Text("动态照片播放失败", Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = .7f), RoundedCornerShape(12.dp)).padding(12.dp), color = Color.White)
             // The original-file action follows the same glass preference as the top buttons.
             // Center it just above the 64dp filmstrip (or above the bottom inset when alone).
-            if (chrome && item.video.isBlank()) {
+            if (chrome && item.showOriginalControl) {
                 val highResState = currentOriginalState?.takeIf { it.url == item.url }
                 val stripVisible = media.size > 1 && !(landscape && videoThumbnail)
                 val stripBottom = if (videoThumbnail && videoControlsHeight > 0)
@@ -584,7 +586,7 @@ internal fun GalleryThumbnails(media: List<GalleryMedia>, pager: androidx.compos
                                 .padding(horizontal = 3.dp, vertical = 1.dp),
                             color = Color.White, fontSize = 8.sp)
                         if (!selected) Box(Modifier.matchParentSize().background(Color.White.copy(alpha = .5f)))
-                        if (item.hdr || GalleryHdrRegistry.observeHdr(item.url)) HdrBadge(
+                        if (item.hdr || GalleryHdrRegistry.observeHdr(item.hdrKey)) HdrBadge(
                             Modifier.align(if (item.video.isNotBlank()) Alignment.TopEnd else Alignment.BottomEnd).padding(3.dp),
                             description = if (item.video.isNotBlank()) "第 ${index + 1} 个 HDR 视频" else "第 ${index + 1} 张 HDR 图片", compact = true)
                     }
@@ -597,13 +599,27 @@ internal fun GalleryThumbnails(media: List<GalleryMedia>, pager: androidx.compos
 
 data class GalleryMedia(val url: String, val preview: String = "", val width: Int = 0, val height: Int = 0,
     val long: Boolean = false, val gif: Boolean = false, val hdr: Boolean = false, val description: String = "图片",
-    val video: String = "", val duration: String = "")
+    val video: String = "", val duration: String = "", val sourceVersion: String = "")
+
+internal val GalleryMedia.localSource: Boolean
+    get() = url.startsWith("content://", ignoreCase = true) || url.startsWith("file://", ignoreCase = true)
+
+internal val GalleryMedia.hdrKey: String get() = if (sourceVersion.isEmpty()) url else "$url|$sourceVersion"
+
+internal val GalleryMedia.showOriginalControl: Boolean get() = video.isEmpty() && !localSource
+
+internal fun GalleryMedia.imageRequest(context: android.content.Context, source: String = url): ImageRequest =
+    ImageRequest.Builder(context).data(source).allowHardware(false).apply {
+        if (localSource && sourceVersion.isNotEmpty()) setParameter("sourceVersion", sourceVersion, sourceVersion)
+    }.build()
 
 @Composable private fun GalleryMediaImage(
     media: GalleryMedia, description: String, modifier: Modifier,
     onBitmap: ((Bitmap) -> Unit)? = null,
 ) {
-    coil.compose.AsyncImage(media.url, description, modifier,
+    val context = LocalContext.current
+    val request = remember(context, media.url, media.sourceVersion) { media.imageRequest(context) }
+    coil.compose.AsyncImage(request, description, modifier,
         contentScale = androidx.compose.ui.layout.ContentScale.Crop,
         onSuccess = { state -> onBitmap?.invoke(state.result.drawable.galleryBitmap()) })
 }
@@ -615,20 +631,18 @@ data class GalleryMedia(val url: String, val preview: String = "", val width: In
     onBitmap: (Bitmap) -> Unit,
     showImage: Boolean,
 ) {
-    var attempt by remember(media.url) { mutableIntStateOf(0) }
+    var attempt by remember(media.url, media.sourceVersion) { mutableIntStateOf(0) }
     val context = LocalContext.current
     val motionEnabled = dev.chengeeker.lucent.LocalLucentStyle.current.motion
-    val request = remember(context, media.url, attempt) {
-        coil.request.ImageRequest.Builder(context).data(media.url).allowHardware(false).build()
-    }
-    var ready by remember(media.url, attempt) { mutableStateOf(false) }
-    var failure by remember(media.url, attempt) { mutableStateOf<Throwable?>(null) }
+    val request = remember(context, media.url, media.sourceVersion, attempt) { media.imageRequest(context) }
+    var ready by remember(media.url, media.sourceVersion, attempt) { mutableStateOf(false) }
+    var failure by remember(media.url, media.sourceVersion, attempt) { mutableStateOf<Throwable?>(null) }
     val fullAlpha by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (ready) 1f else 0f,
         animationSpec = tween(if (motionEnabled) 180 else 0, easing = galleryCurve),
         label = "progressive-image-quality",
     )
-    // Reuse the already-decoded grid bitmap. No second low-resolution GET is made.
+    // Reuse the grid bitmap during the opening transition and source decode.
     val preview = previewBitmap?.takeUnless(Bitmap::isRecycled)
     Box(modifier, contentAlignment = Alignment.Center) {
         if (preview != null && fullAlpha < 1f) {
@@ -641,7 +655,7 @@ data class GalleryMedia(val url: String, val preview: String = "", val width: In
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
             )
         }
-        key(media.url, attempt) {
+        key(media.url, media.sourceVersion, attempt) {
             coil.compose.SubcomposeAsyncImage(
                 request, media.description,
                 Modifier.fillMaxSize().graphicsLayer {
@@ -651,7 +665,7 @@ data class GalleryMedia(val url: String, val preview: String = "", val width: In
                 onSuccess = { state ->
                     failure = null
                     val bitmap = state.result.drawable.galleryBitmap()
-                    if (bitmapHasHdrGainmap(bitmap)) GalleryHdrRegistry.recordHdr(media.url)
+                    if (bitmapHasHdrGainmap(bitmap)) GalleryHdrRegistry.recordHdr(media.hdrKey)
                     onBitmap(bitmap)
                     ready = true
                 },
@@ -680,25 +694,32 @@ data class GalleryMedia(val url: String, val preview: String = "", val width: In
                     onClick = hapticClick { attempt++ },
                     modifier = Modifier.background(Color.Black.copy(alpha = .7f), RoundedCornerShape(12.dp)),
                 ) {
-                    Text(galleryLoadError(failure!!) + "\n点击重试", color = Color.White,
+                    Text(galleryLoadError(failure!!, media.localSource) + "\n点击重试", color = Color.White,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
         }
     }
 }
-internal fun galleryLoadError(error: Throwable): String = when (error) {
-    is coil.network.HttpException -> when (val code = error.response.code) {
-        401, 403 -> "服务器拒绝访问（HTTP $code），请检查账号权限"
-        404 -> "图片不存在或已移动（HTTP 404）"
-        in 300..399 -> "图片地址跳转未成功（HTTP $code）"
-        else -> "服务器返回错误（HTTP $code）"
+internal fun galleryLoadError(error: Throwable, localSource: Boolean = false): String = when {
+    localSource -> when (error) {
+        is SecurityException -> "无法访问此图片，请检查媒体权限"
+        is java.io.FileNotFoundException -> "图片已移动、删除或所在存储设备不可用"
+        else -> "无法读取此图片，请检查文件或图片格式"
     }
-    is javax.net.ssl.SSLException -> "安全连接失败，请检查服务器证书"
-    is java.net.UnknownHostException -> "无法找到服务器，请检查网络和地址"
-    is java.net.SocketTimeoutException -> "连接超时，请检查网络后重试"
-    is java.io.IOException -> "图片传输失败，请检查网络后重试"
-    else -> "图片无法解码或加载，请检查格式及文件"
+    else -> when (error) {
+        is coil.network.HttpException -> when (val code = error.response.code) {
+            401, 403 -> "服务器拒绝访问（HTTP $code），请检查账号权限"
+            404 -> "图片不存在或已移动（HTTP 404）"
+            in 300..399 -> "图片地址跳转未成功（HTTP $code）"
+            else -> "服务器返回错误（HTTP $code）"
+        }
+        is javax.net.ssl.SSLException -> "安全连接失败，请检查服务器证书"
+        is java.net.UnknownHostException -> "无法找到服务器，请检查网络和地址"
+        is java.net.SocketTimeoutException -> "连接超时，请检查网络后重试"
+        is java.io.IOException -> "图片传输失败，请检查网络后重试"
+        else -> "图片无法解码或加载，请检查格式及文件"
+    }
 }
 
 @Composable

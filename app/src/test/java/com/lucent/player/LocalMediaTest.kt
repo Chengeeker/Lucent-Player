@@ -61,8 +61,8 @@ class LocalMediaTest {
                 selectionArgs: Array<out String>?, sortOrder: String?): MatrixCursor {
                 assertEquals(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, uri)
                 return MatrixCursor(requireNotNull(projection).map { it }.toTypedArray()).apply {
-                    addRow(arrayOf<Any?>(7, "相片.jpg", "image/jpeg", 123L, 456L, "DCIM/Camera/", "external_primary", 199L))
-                    addRow(arrayOf<Any?>(8, "截图.png", "image/png", 100L, 200L, "Pictures/Screenshots/", "sd-card", 200L))
+                    addRow(arrayOf<Any?>(7, "相片.jpg", "image/jpeg", 123L, 456L, "DCIM/Camera/", "external_primary", 199L, 12L))
+                    addRow(arrayOf<Any?>(8, "截图.png", "image/png", 100L, 200L, "Pictures/Screenshots/", "sd-card", 200L, 15L))
                 }
             }
         }
@@ -70,8 +70,17 @@ class LocalMediaTest {
         val files = readMediaIndex(RuntimeEnvironment.getApplication(), MediaAccess(images = true))
         assertEquals(listOf("external_primary:DCIM/Camera/", "sd-card:Pictures/Screenshots/"), files.map { it.folder })
         assertEquals("content://media/sd-card/images/media/8", files.last().item.url)
-        assertEquals("|123000|456", files.first().item.version)
+        assertEquals("12|123000|456", files.first().item.version)
         assertEquals(199L, files.first().item.takenAt)
+    }
+
+    @Test fun copyPickerUsesTheActualMediaTypeAndAName() {
+        val file = LocalMedia("content://media/external_primary/audio/media/4", "歌曲.m4a", false, "", mimeType = "audio/mp4")
+        val intent = localMediaSaveIntent(file)
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
+        assertEquals("audio/mp4", intent.type)
+        assertEquals("歌曲.m4a", intent.getStringExtra(Intent.EXTRA_TITLE))
+        assertTrue(intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
     }
 
     @Test fun blockingAParentHidesItsPhotosAndAudioOnlyOnThatVolume() {

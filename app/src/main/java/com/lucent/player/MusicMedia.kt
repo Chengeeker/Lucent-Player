@@ -15,8 +15,8 @@ data class MusicTrack(
     val url: String,
     val version: String,
     val filename: String,
-    val title: String = filename.substringBeforeLast('.', filename),
-    val artist: String = "",
+    val title: String = fallbackMusicLabels(filename).title,
+    val artist: String = fallbackMusicLabels(filename).artist,
     val album: String = "",
     val artwork: ByteArray? = null,
     val lyricsUrl: String? = null,
@@ -24,11 +24,6 @@ data class MusicTrack(
     val scopeId: String get() = "$url|$version"
 }
 
-/**
- * Only displayed AFTER the lightweight tag probe has completed. If the file
- * contains no supported embedded tags, prefer a plausible "artist - title"
- * filename to an unrelated codec label.
- */
 internal data class MusicListLabels(val title: String, val artist: String)
 
 internal fun fallbackMusicLabels(filename: String): MusicListLabels {
@@ -45,8 +40,8 @@ internal fun fallbackMusicLabels(filename: String): MusicListLabels {
 internal fun musicListTrack(track: MusicTrack, tags: EmbeddedMusicTags?): MusicTrack {
     val fromFilename = fallbackMusicLabels(track.filename)
     return track.copy(
-        title = tags?.title?.takeIf { it.isNotBlank() } ?: fromFilename.title,
-        artist = tags?.artist?.takeIf { it.isNotBlank() } ?: fromFilename.artist,
+        title = tags?.title?.takeIf { it.isNotBlank() } ?: track.title.ifBlank { fromFilename.title },
+        artist = tags?.artist?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { fromFilename.artist },
         album = tags?.album?.takeIf { it.isNotBlank() } ?: track.album,
         artwork = tags?.cover ?: track.artwork,
     )
@@ -54,4 +49,9 @@ internal fun musicListTrack(track: MusicTrack, tags: EmbeddedMusicTags?): MusicT
 
 internal fun folderAudioQueue(items: List<LocalMedia>, mode: AlbumSort, descending: Boolean): List<MusicTrack> =
     orderedMedia(items.filter { it.audio }, mode, descending)
-        .map { MusicTrack(it.url, it.version, it.name, lyricsUrl = it.lyricsUrl) }
+        .map {
+            val fallback = fallbackMusicLabels(it.name)
+            MusicTrack(it.url, it.version, it.name,
+                title = it.musicTitle.ifBlank { fallback.title }, artist = it.musicArtist.ifBlank { fallback.artist },
+                album = it.musicAlbum, lyricsUrl = it.lyricsUrl)
+        }

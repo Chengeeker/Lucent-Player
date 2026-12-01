@@ -118,7 +118,7 @@ internal fun MusicSettingsPage(
                 LucentRow("系统媒体控制", "通知、锁屏、耳机和蓝牙控制由 Android MediaSession 提供",
                     Icons.Outlined.Headphones)
             }
-            Text("默认使用音频文件内的歌曲信息与歌词；优先读取同目录 LRC，若不存在则读取 ID3 / FLAC 内嵌歌词。音频格式支持最终取决于设备解码器。",
+            Text("默认使用音频文件内的歌曲信息与歌词；系统可访问同目录 LRC 时优先读取，也支持 ID3 / FLAC 内嵌歌词。音频格式支持最终取决于设备解码器。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import dev.chengeeker.lucent.review.*
 
 /** Keep this source mounted underneath the gallery until its return flight completes. */
@@ -30,13 +29,10 @@ import dev.chengeeker.lucent.review.*
 fun GalleryThumbnail(media: GalleryMedia, source: GalleryOrigin, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val context = LocalContext.current
     val thumbnailUrl = media.preview.ifBlank { media.url }
-    // Let AsyncImage's constraints select a thumbnail-sized decode. Coil keeps the
-    // original source bytes in its disk cache for the fullscreen viewer to reuse.
-    val request = remember(context, thumbnailUrl) {
-        ImageRequest.Builder(context).data(thumbnailUrl).allowHardware(false).build()
-    }
-    var loading by remember(thumbnailUrl) { mutableStateOf(true) }
-    var failed by remember(thumbnailUrl) { mutableStateOf(false) }
+    // Constraints select a thumbnail-sized decode of the source.
+    val request = remember(context, thumbnailUrl, media.sourceVersion) { media.imageRequest(context, thumbnailUrl) }
+    var loading by remember(request) { mutableStateOf(true) }
+    var failed by remember(request) { mutableStateOf(false) }
     Box(modifier.onGloballyPositioned { source.coordinates = it }
         .clip(RoundedCornerShape(source.radius))
         // Hide only the drawing; the source must still consume taps during a fast return/reopen.
@@ -44,13 +40,13 @@ fun GalleryThumbnail(media: GalleryMedia, source: GalleryOrigin, modifier: Modif
         .then(if (onLongClick == null) Modifier.lucentClick(onClick = onClick) else Modifier.combinedClickable(hapticFeedbackEnabled = false, onClick = hapticClick(onClick), onLongClick = hapticClick(onLongClick)))) {
         if (media.url.isNotBlank()) AsyncImage(request, media.description, Modifier.fillMaxSize(),
             contentScale = if (source.crop) ContentScale.Crop else ContentScale.Fit,
-            onLoading = { loading = true; failed = false },
+            onLoading = { loading = true; failed = false; source.bitmap = null },
             onError = { loading = false; failed = true },
             onSuccess = {
                 loading = false; failed = false
                 val bitmap = it.result.drawable.galleryBitmap()
                 source.bitmap = bitmap
-                if (media.video.isBlank() && bitmapHasHdrGainmap(bitmap)) GalleryHdrRegistry.recordHdr(media.url)
+                if (media.video.isBlank() && bitmapHasHdrGainmap(bitmap)) GalleryHdrRegistry.recordHdr(media.hdrKey)
             })
         if (loading && media.url.isNotBlank()) CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp)
         if (failed && media.video.isBlank()) Icon(Icons.Outlined.BrokenImage, "图片加载失败，点击打开后重试", Modifier.align(Alignment.Center).size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -61,7 +57,7 @@ fun GalleryThumbnail(media: GalleryMedia, source: GalleryOrigin, modifier: Modif
                     .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .72f), RoundedCornerShape(4.dp))
                     .padding(horizontal = 5.dp, vertical = 2.dp), color = androidx.compose.ui.graphics.Color.White, fontSize = 10.sp)
         }
-        val isHdr = media.hdr || GalleryHdrRegistry.observeHdr(media.url)
+        val isHdr = media.hdr || GalleryHdrRegistry.observeHdr(media.hdrKey)
         if (isHdr) HdrBadge(
             Modifier.align(if (media.video.isNotBlank()) Alignment.TopEnd else Alignment.BottomEnd).padding(6.dp),
             description = if (media.video.isNotBlank()) "HDR 视频" else "HDR 图片",
