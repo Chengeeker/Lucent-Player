@@ -1,10 +1,31 @@
 # Lucent Player
 
-Lucent Player 是从 WebAlbum 衍生的 Android 本地媒体播放器。授权后，底栏「照片」显示全部图片和视频，「图集」按文件夹浏览，「音乐」显示所有曲目。三个入口各自保留排序设置。图集以最新照片为封面，在「设置 → 媒体库」可为图片、视频和音乐独立选择黑名单或白名单，通过系统文件管理器添加目录。规则也适用于子目录。
+**WebAlbum 的 Android 本地版，用于浏览和播放设备上的照片、视频和音乐。**
 
-- LucentUI 图库支持图片缩放和视频播放。多选支持查看属性和删除。
-- 音乐支持播放队列、后台播放、嵌入封面和歌词，以及系统可访问的同目录、同名 .lrc 歌词。
+[简体中文](README.md) · [English](README.en.md) · [下载最新版](https://github.com/Chengeeker/Lucent-Player/releases/latest) · [WebAlbum（WebDAV 版）](https://github.com/Chengeeker/WebAlbum)
 
-应用包名为 `com.lucent.player`，最低支持 Android 8.0。正式 APK 对应 `arm64-v8a`。
+## 功能特性
 
-开发与构建见 [DEVELOPMENT.md](DEVELOPMENT.md)。项目继承 [MIT 许可证](LICENSE)，来源及第三方声明见 [NOTICE.md](NOTICE.md)。
+- **照片与视频**：授权后自动读取 Android 媒体库里的图片、视频和音乐。照片页集中展示图片和视频，打开图片后直接从本地原文件解码。支持缩放、视频播放，以及兼容格式的 HDR 和实况照片。
+- **图集**：按设备文件夹分组，以最新照片作为封面。可分别设置照片、图集和音乐的排序，也可以选择默认打开的位置。
+- **媒体库规则**：可为图片、视频和音乐分别设置文件夹白名单或黑名单。通过 Android 文件管理器选择目录，规则包含其子目录。
+- **音乐**：本地播放队列、后台播放、迷你播放器、内嵌专辑图与歌词，以及媒体库可访问的同目录同名 `.lrc`。
+- **界面与隐私**：基于 Material Design 3 和 [LucentUI](https://github.com/Chengeeker/LucentUI)，支持主题、浮动底栏、应用锁和截图保护。
+
+设备上的媒体由 Lucent Player 读取。需要连接 WebDAV 服务器时，使用 [WebAlbum](https://github.com/Chengeeker/WebAlbum)。
+
+## 下载与安装
+
+从 [GitHub Releases](https://github.com/Chengeeker/Lucent-Player/releases) 下载正式 APK。安装并打开应用后，按系统提示授权媒体访问。需要排除录音、缓存等目录时，进入「设置 → 媒体库」设置文件夹规则。
+
+| 项目 | 要求 |
+| --- | --- |
+| Android | 8.0（API 26）或以上 |
+| APK 架构 | `arm64-v8a` |
+| 应用包名 | `com.lucent.player` |
+
+## 开发与许可
+
+项目使用 Kotlin、Jetpack Compose、Media3 和 Coil。构建方式见 [DEVELOPMENT.md](DEVELOPMENT.md)。
+
+项目采用 [MIT 许可证](LICENSE)，来源及第三方声明见 [NOTICE.md](NOTICE.md)。
