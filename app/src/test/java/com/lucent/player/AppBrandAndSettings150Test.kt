@@ -34,6 +34,16 @@ class AppBrandAndSettings150Test {
         assertFalse(settings.contains("R.drawable.ic_album"))
     }
 
+    @Test fun aboutShowsOnlyTheVersionNameAndKeepsItsLicenseAndUiCredits() {
+        val about = appFile("src/main/java/com/lucent/player/AboutLucentPlayerPage.kt").readText()
+        assertTrue(about.contains("Text(BuildConfig.VERSION_NAME,"))
+        assertFalse(about.contains("VERSION_CODE"))
+        assertFalse(about.contains("WebAlbum", ignoreCase = true))
+        assertTrue(about.contains("R.raw.lucent_player_license"))
+        assertTrue(appFile("src/main/res/raw/lucent_player_license.txt").readText().startsWith("MIT License"))
+        assertTrue(about.contains("LucentSection(\"界面与技术\")"))
+    }
+
     @Test fun compactSettingsMergesMusicAndPersonalizationAndOmitsNoise() {
         val settings = appFile("src/main/java/com/lucent/player/SettingsScreens.kt").readText()
         val home = settings.substringAfter("fun SettingsHome(")
@@ -66,6 +76,6 @@ class AppBrandAndSettings150Test {
             it.isFile && it.readText().contains("applicationId = \"com.lucent.player\"")
         }
         val build = path.readText()
-        assertTrue(build.contains("versionCode = 10; versionName = \"1.0.0\""))
+        assertTrue(build.contains("versionCode = 11; versionName = \"1.0.0\""))
     }
 }
