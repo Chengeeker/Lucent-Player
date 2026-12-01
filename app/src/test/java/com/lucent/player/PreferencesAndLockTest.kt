@@ -179,15 +179,15 @@ class PreferencesAndLockTest {
 
     @Test fun settingsBackupValidatesBeforeRestoringAndPreservesPrivateData() {
         val prefs = AlbumPreferences(app)
-        val source = "content://test.documents/tree/media"
-        prefs.updateSourceTree(source)
+        val blocked = mediaFolderKey("external_primary", "Music/录音")
+        prefs.setMediaFolderBlocked(blocked, true)
         prefs.updateDownloadTree("content://local/tree/private")
         prefs.updateColumns(5)
         prefs.updateFolderColumns(4)
         prefs.updateStyle(prefs.style.copy(mode = "dark", glass = true, translucent = false))
         val lock = AppLock(app); lock.setBiometric(true)
         val backup = prefs.exportSettings()
-        assertFalse(backup.contains(source))
+        assertFalse(backup.contains(blocked))
         assertFalse(backup.contains("content://local"))
         prefs.updateColumns(2); prefs.updateStyle(prefs.style.copy(mode = "light", glass = false))
         prefs.importSettings(backup)
@@ -197,7 +197,9 @@ class PreferencesAndLockTest {
         assertEquals("dark", prefs.style.mode)
         assertTrue(prefs.style.glass)
         assertFalse(prefs.style.translucent)
-        assertEquals(source, prefs.sourceTree)
+        assertEquals(setOf(blocked), AlbumPreferences(app).blockedFolders)
+        prefs.setMediaFolderBlocked(blocked, false)
+        assertTrue(AlbumPreferences(app).blockedFolders.isEmpty())
         assertTrue(lock.biometricEnabled)
         val invalid = org.json.JSONObject(backup).put("columns", 9).toString()
         try { prefs.importSettings(invalid); fail("Invalid settings must fail") } catch (_: IllegalArgumentException) { }

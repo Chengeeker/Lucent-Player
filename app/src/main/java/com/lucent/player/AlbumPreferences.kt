@@ -88,12 +88,27 @@ class AlbumPreferences(context: Context) {
         private set
     var cacheThreshold by mutableIntStateOf(prefs.getInt("cacheThreshold", 0).takeIf { it in listOf(0, 16, 64, 256, 512, 1024) } ?: 0)
         private set
-    var sourceTree by mutableStateOf(prefs.getString("sourceTree", "").orEmpty())
+    var blockedFolders by mutableStateOf(prefs.getStringSet("blockedMediaFolders", emptySet()).orEmpty().toSet())
         private set
 
-    fun updateSourceTree(value: String) {
-        check(prefs.edit().putString("sourceTree", value).commit())
-        sourceTree = value
+    val mediaPermissionRequested: Boolean get() = prefs.getBoolean("mediaPermissionRequested", false)
+
+    fun markMediaPermissionRequested() {
+        prefs.edit().putBoolean("mediaPermissionRequested", true).apply()
+    }
+
+    fun setMediaFolderBlocked(folder: String, blocked: Boolean) {
+        val next = if (blocked) blockedFolders + folder else blockedFolders - folder
+        check(prefs.edit().putStringSet("blockedMediaFolders", next).commit())
+        blockedFolders = next
+    }
+
+    fun releasePreviousSourceFolder(context: Context) {
+        val source = prefs.getString("sourceTree", null) ?: return
+        if (!isTreeStillUsed(source)) {
+            runCatching { context.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(source), treePermissions) }
+        }
+        prefs.edit().remove("sourceTree").apply()
     }
 
     fun updateStyle(value: LucentStyle) {
@@ -143,7 +158,7 @@ class AlbumPreferences(context: Context) {
     }
     fun treeFor(item: LocalMedia): String = mediaSaveKind(item)?.let(::treeFor).orEmpty()
     fun isTreeStillUsed(uri: String): Boolean = uri.isNotBlank() &&
-        (sourceTree == uri || MediaSaveKind.entries.any { treeFor(it) == uri })
+        MediaSaveKind.entries.any { treeFor(it) == uri }
     /** A cleared individual folder overrides an old shared folder, it must not fall back. */
     fun updateMediaDownloadTree(kind: MediaSaveKind, value: String) {
         val key = when (kind) {

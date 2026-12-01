@@ -1,0 +1,186 @@
+package com.lucent.player
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.MediaStore.MediaColumns
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import kotlin.coroutines.coroutineContext
+
+internal data class MediaAccess(
+    val images: Boolean = false,
+    val videos: Boolean = false,
+    val audio: Boolean = false,
+    val selectedVisual: Boolean = false,
+) {
+    val any: Boolean get() = images || videos || audio || selectedVisual
+    val full: Boolean get() = images && videos && audio
+}
+
+internal fun readMediaAccess(context: Context): MediaAccess {
+    fun granted(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    if (Build.VERSION.SDK_INT < 33) {
+        val granted = granted(Manifest.permission.READ_EXTERNAL_STORAGE)
+        return MediaAccess(granted, granted, granted)
+    }
+    return MediaAccess(
+        granted(Manifest.permission.READ_MEDIA_IMAGES),
+        granted(Manifest.permission.READ_MEDIA_VIDEO),
+        granted(Manifest.permission.READ_MEDIA_AUDIO),
+        Build.VERSION.SDK_INT >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED),
+    )
+}
+
+internal fun mediaReadPermissions(): Array<String> = when {
+    Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO,
+        Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+    Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO,
+        Manifest.permission.READ_MEDIA_AUDIO)
+    else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+}
+
+internal const val MUSIC_PAGE = "music"
+
+internal data class IndexedMedia(val item: LocalMedia, val folder: String)
+
+internal data class MediaLibrary(
+    val folders: List<String> = emptyList(),
+    val pages: Map<String, List<LocalMedia>> = emptyMap(),
+)
+
+internal fun mediaFolderKey(volume: String, path: String): String = "$volume:" + path.trim('/').let {
+    if (it.isEmpty()) "" else "$it/"
+}
+
+internal fun mediaFolderTitle(folder: String): String = folder.substringAfter(':').trimEnd('/').ifEmpty { "存储根目录" }
+
+internal fun isFolderBlocked(folder: String, excluded: Set<String>): Boolean {
+    var parent = folder
+    while (true) {
+        if (parent in excluded) return true
+        val childStart = parent.dropLast(1).lastIndexOf('/')
+        if (childStart >= 0) parent = parent.substring(0, childStart + 1)
+        else return parent.substringBefore(':') + ":" in excluded
+    }
+}
+
+internal fun buildMediaLibrary(index: List<IndexedMedia>, excluded: Set<String>): MediaLibrary {
+    val allFolders = linkedSetOf<String>()
+    val albums = linkedMapOf<String, MutableList<LocalMedia>>()
+    val audio = mutableListOf<IndexedMedia>()
+    val lyricFiles = mutableMapOf<Pair<String, String>, MutableList<String>>()
+    val blockedByFolder = HashMap<String, Boolean>()
+    for ((item, folder) in index) {
+        if (item.image || item.video || item.audio) {
+            var ancestor = folder
+            while (allFolders.add(ancestor)) {
+                val separator = ancestor.dropLast(1).lastIndexOf('/')
+                if (separator < 0) break
+                ancestor = ancestor.substring(0, separator + 1)
+            }
+        }
+        if (excluded.isNotEmpty() && blockedByFolder.getOrPut(folder) { isFolderBlocked(folder, excluded) }) continue
+        when {
+            item.image || item.video -> albums.getOrPut(folder) { mutableListOf() }.add(item)
+            item.audio -> audio.add(IndexedMedia(item, folder))
+            item.name.endsWith(".lrc", ignoreCase = true) ->
+                lyricFiles.getOrPut(folder to item.name.substringBeforeLast('.')) { mutableListOf() }.add(item.url)
+        }
+    }
+    val home = mutableListOf<LocalMedia>()
+    val pages = linkedMapOf<String, List<LocalMedia>>("" to home)
+    if (audio.isNotEmpty()) {
+        home.add(LocalMedia(MUSIC_PAGE, "音乐", true, ""))
+        pages[MUSIC_PAGE] = audio.map { (item, folder) ->
+            val lyric = lyricFiles[folder to item.name.substringBeforeLast('.')]?.singleOrNull()
+            if (lyric == null) item else item.copy(lyricsUrl = lyric)
+        }
+    }
+    for ((folder, items) in albums.entries.sortedBy { mediaFolderTitle(it.key).lowercase() }) {
+        home.add(LocalMedia(folder, mediaFolderTitle(folder), true, ""))
+        pages[folder] = items
+    }
+    return MediaLibrary(allFolders.sortedWith(compareBy({ mediaFolderTitle(it).lowercase() }, { it })), pages)
+}
+
+internal fun isMediaItem(uri: Uri, kind: String? = null): Boolean {
+    if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY ||
+        uri.query != null || uri.fragment != null) return false
+    val parts = uri.pathSegments
+    if (parts.size == 3 && parts[1] == "file")
+        return kind == "file" && parts[2].toLongOrNull()?.let { it > 0 } == true
+    return parts.size == 4 && parts[1] in setOf("images", "video", "audio") &&
+        (kind == null || kind == parts[1]) && parts[2] == "media" &&
+        parts[3].toLongOrNull()?.let { it > 0 } == true
+}
+
+internal fun observedMediaCollections(access: MediaAccess): List<Uri> = buildList {
+    if (access.images || access.selectedVisual) add(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+    if (access.videos || access.selectedVisual) add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+    if (access.audio) add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+}
+
+internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List<IndexedMedia> =
+    withContext(Dispatchers.IO) {
+        val modern = Build.VERSION.SDK_INT >= 29
+        val resolver = context.contentResolver
+        val collections = observedMediaCollections(access)
+        val legacyRoot = if (modern) "" else Environment.getExternalStorageDirectory().path.trimEnd('/') + "/"
+
+        suspend fun MutableList<IndexedMedia>.read(collection: Uri, sidecars: Boolean = false) {
+            val visual = collection.pathSegments.getOrNull(1) in setOf("images", "video")
+            val projection = buildList {
+                addAll(listOf(MediaColumns._ID, MediaColumns.DISPLAY_NAME, MediaColumns.MIME_TYPE,
+                    MediaColumns.DATE_MODIFIED, MediaColumns.SIZE))
+                if (modern) { add(MediaColumns.RELATIVE_PATH); add(MediaColumns.VOLUME_NAME) }
+                else add(MediaColumns.DATA)
+                if (visual) add(MediaStore.Images.ImageColumns.DATE_TAKEN)
+            }.toTypedArray()
+            val selection = if (sidecars) "${MediaColumns.DISPLAY_NAME} LIKE ?" else null
+            val args = if (sidecars) arrayOf("%.lrc") else null
+            resolver.query(collection, projection, selection, args, null)?.use { cursor ->
+                val dateIndex = cursor.getColumnIndex(MediaStore.Images.ImageColumns.DATE_TAKEN)
+                val volumeCollections = HashMap<String, Uri>()
+                while (cursor.moveToNext()) {
+                    coroutineContext.ensureActive()
+                    val id = cursor.getLong(0).takeIf { it > 0 } ?: continue
+                    val name = cursor.getString(1)?.takeIf(String::isNotBlank) ?: continue
+                    val mime = cursor.getString(2).orEmpty()
+                    val modified = cursor.getLong(3).takeIf { it > 0 }?.times(1000)
+                    val size = if (cursor.isNull(4)) null else cursor.getLong(4).takeIf { it >= 0 }
+                    val taken = if (dateIndex < 0) null else cursor.getLong(dateIndex).takeIf { it > 0 }
+                    val path = cursor.getString(5).orEmpty()
+                    val volume = if (modern) cursor.getString(6) ?: MediaStore.VOLUME_EXTERNAL else "external"
+                    val folder = if (modern) mediaFolderKey(volume, path)
+                    else mediaFolderKey(volume, path.removePrefix(legacyRoot).substringBeforeLast('/', ""))
+                    val base = if (modern) volumeCollections.getOrPut(volume) {
+                        collection.buildUpon().path(
+                            collection.pathSegments.drop(1).joinToString("/", prefix = "/$volume/")
+                        ).build()
+                    } else collection
+                    add(IndexedMedia(LocalMedia(ContentUris.withAppendedId(base, id).toString(), name, false,
+                        "|${modified ?: ""}|${size ?: ""}", mimeType = mime, takenAt = taken), folder))
+                }
+            } ?: if (!sidecars) throw IOException("媒体库暂时无法读取") else Unit
+        }
+        buildList {
+            for (collection in collections) {
+                try { read(collection) }
+                catch (denied: SecurityException) {
+                    if (readMediaAccess(context) == access && !access.selectedVisual) throw denied
+                }
+            }
+            // Scoped storage may omit non-media entries. The audio library still works with embedded lyrics.
+            if (access.audio) try { read(MediaStore.Files.getContentUri("external"), sidecars = true) }
+            catch (_: SecurityException) { }
+            catch (_: IllegalArgumentException) { }
+        }
+    }

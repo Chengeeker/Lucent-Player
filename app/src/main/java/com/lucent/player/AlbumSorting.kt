@@ -35,8 +35,8 @@ internal fun orderedMedia(
     val nameOrder = compareBy<LocalMedia> { it.name.lowercase(Locale.ROOT) }.thenBy { it.url }
     if (mode == AlbumSort.NAME) return media.sortedWith(if (descending) nameOrder.reversed() else nameOrder)
     return media.sortedWith { a, b ->
-        val aTime = if (mode == AlbumSort.CAPTURE) captureTimes[a.url] ?: modifiedTimestamp(a) else modifiedTimestamp(a)
-        val bTime = if (mode == AlbumSort.CAPTURE) captureTimes[b.url] ?: modifiedTimestamp(b) else modifiedTimestamp(b)
+        val aTime = if (mode == AlbumSort.CAPTURE) captureTimes[a.url] ?: a.takenAt ?: modifiedTimestamp(a) else modifiedTimestamp(a)
+        val bTime = if (mode == AlbumSort.CAPTURE) captureTimes[b.url] ?: b.takenAt ?: modifiedTimestamp(b) else modifiedTimestamp(b)
         when {
             aTime == null && bTime == null -> nameOrder.compare(a, b)
             aTime == null -> 1

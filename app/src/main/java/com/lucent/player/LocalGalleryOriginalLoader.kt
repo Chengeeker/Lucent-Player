@@ -15,11 +15,11 @@ private const val MAX_ORIGINAL_BYTES = 1024L * 1024 * 1024
 private const val RESERVED_SPACE_BYTES = 32L * 1024 * 1024
 
 /** Complete local source bytes for region decoding, not a preview bitmap. */
-internal class LocalGalleryOriginalLoader(private val context: Context, private val tree: Uri) {
+internal class LocalGalleryOriginalLoader(private val context: Context) {
     suspend fun obtain(media: GalleryMedia, version: String, progress: (Long, Long?) -> Unit): File =
         withContext(Dispatchers.IO) {
             val uri = Uri.parse(media.url)
-            require(treeContains(tree, uri)) { "原图不属于已授权的文件夹" }
+            require(isMediaItem(uri, "images") && (readMediaAccess(context).let { it.images || it.selectedVisual })) { "无法访问此图片" }
             val hash = MessageDigest.getInstance("SHA-256").digest(
                 (media.url + "|" + version).toByteArray()
             ).joinToString("") { "%02x".format(it) }

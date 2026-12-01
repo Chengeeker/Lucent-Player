@@ -230,15 +230,13 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
 
     suspend fun playQueue(tracks: List<MusicTrack>, start: Int) {
         if (start !in tracks.indices) return
-        val selected = app.getSharedPreferences("appearance", 0)
-        val root = selected.getString("sourceTree", null) ?: return
-        val tree = Uri.parse(root)
+        if (!readMediaAccess(app).audio) return
         require(tracks.all { track ->
-            treeContains(tree, Uri.parse(track.url)) &&
-                (track.lyricsUrl == null || treeContains(tree, Uri.parse(track.lyricsUrl)))
+            isMediaItem(Uri.parse(track.url), "audio") &&
+                (track.lyricsUrl == null || isMediaItem(Uri.parse(track.lyricsUrl), "file"))
         })
         val p = ready()
-        if (selected.getString("sourceTree", null) != root) return
+        if (!readMediaAccess(app).audio) return
         lastMetadataKey = null
         mutable.value = MusicPlaybackState(songs = tracks, index = start, loading = true)
         val prepared = tracks.map { enriched(it) }

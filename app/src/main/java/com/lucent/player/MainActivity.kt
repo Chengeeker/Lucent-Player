@@ -1,8 +1,18 @@
 package com.lucent.player
 
 import android.Manifest
+import android.app.Activity
+import android.app.RecoverableSecurityException
+import android.content.Intent
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.provider.Settings
+import androidx.activity.result.IntentSenderRequest
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import android.net.Uri
-import android.provider.DocumentsContract
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -61,11 +71,8 @@ import dev.chengeeker.lucent.review.ReviewHapticKind
 import dev.chengeeker.lucent.review.reviewHaptic
 import dev.chengeeker.lucent.review.hapticClick
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -79,10 +86,12 @@ internal data class MusicListArtwork(
 fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, activity: MainActivity, session: LockSession) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val tree = prefs.sourceTree.takeIf { it.isNotBlank() }?.let(Uri::parse)
+    var access by remember { mutableStateOf(readMediaAccess(context)) }
+    var revision by remember { mutableIntStateOf(0) }
+    var index by remember { mutableStateOf<List<IndexedMedia>?>(null) }
+    var library by remember { mutableStateOf(MediaLibrary()) }
     var folders by remember { mutableStateOf(listOf<LocalMedia>()) }
-    var entries by remember { mutableStateOf(listOf<LocalMedia>()) }
-    val snapshots = remember { mutableStateMapOf<String, List<LocalMedia>>() }
+    val entries = library.pages[folders.lastOrNull()?.url.orEmpty()].orEmpty()
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val music = remember(app) { app.music }
@@ -116,7 +125,9 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
-    LaunchedEffect(tree) { if (tree != null) music.connect() }
+    LaunchedEffect(access.audio) {
+        if (access.audio) music.connect() else music.stop(clear = true)
+    }
     var gallery by remember { mutableStateOf<Pair<List<GalleryMedia>, Int>?>(null) }
     var origins by remember { mutableStateOf<Map<Int, GalleryOrigin>>(emptyMap()) }
     var galleryCurrentIndex by remember { mutableStateOf<Int?>(null) }
@@ -128,47 +139,21 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     var selecting by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
     var rangeOriginal by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var captureTimes by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var properties by remember { mutableStateOf<List<LocalMedia>?>(null) }
-    var confirmDelete by remember { mutableStateOf(false) }
     val routes = remember { mutableStateListOf(ReviewRoute(0, "root")) }
     var nextKey by remember { mutableLongStateOf(1) }
-    val folderCache = remember(tree) { FolderCache() }
-    var folderJob by remember { mutableStateOf<Job?>(null) }
     var folderError by remember { mutableStateOf<String?>(null) }
     val locked = session.locked
-    var loadedTree by remember { mutableStateOf<Uri?>(null) }
     val motionDetector = remember(context) { MotionPhotoDetector(context) }
     val resolveMotion: suspend (GalleryMedia) -> String? = remember(motionDetector) { { motionDetector.find(it) } }
-    val originalLoader: GalleryOriginalLoader? = remember(context, tree, entries) {
-        tree?.let { source ->
-            val store = LocalGalleryOriginalLoader(context, source)
-            val load: GalleryOriginalLoader = { item, report ->
-                store.obtain(item, entries.firstOrNull { it.url == item.url }?.version.orEmpty(), report)
-            }
-            load
+    val originalLoader: GalleryOriginalLoader = remember(context, entries) {
+        val store = LocalGalleryOriginalLoader(context)
+        val load: GalleryOriginalLoader = { item, report ->
+            store.obtain(item, entries.firstOrNull { it.url == item.url }?.version.orEmpty(), report)
         }
+        load
     }
     LaunchedEffect(folders) { selecting = false; selected.clear() }
-    LaunchedEffect(entries, prefs.sortMode) {
-        captureTimes = if (prefs.sortMode == AlbumSort.CAPTURE) withContext(Dispatchers.IO) {
-            val format = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US).apply { isLenient = false }
-            buildMap {
-                for (item in entries) if (item.image) {
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    val timestamp = runCatching {
-                        context.contentResolver.openInputStream(Uri.parse(item.url))?.use { input ->
-                            val exif = android.media.ExifInterface(input)
-                            val raw = exif.getAttribute(android.media.ExifInterface.TAG_DATETIME_ORIGINAL)
-                                ?: exif.getAttribute(android.media.ExifInterface.TAG_DATETIME)
-                            raw?.let { format.parse(it)?.time }
-                        }
-                    }.getOrNull()
-                    if (timestamp != null) put(item.url, timestamp)
-                }
-            }
-        } else emptyMap()
-    }
     fun download(items: List<LocalMedia>) {
         if (saving || items.isEmpty()) return
         val kindsMissing = items.mapNotNull { item ->
@@ -199,32 +184,66 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     }
     fun open(name: String) { if (!loading && routes.last().name != name) routes.add(ReviewRoute(nextKey++, name)) }
     fun back() { if (!loading && routes.size > 1) routes.removeAt(routes.lastIndex) }
-    fun load(path: List<LocalMedia>, force: Boolean = false) {
-        val source = tree ?: return
-        val previous = folders.lastOrNull()?.url.orEmpty()
-        folderJob?.cancel()
-        val next = path.lastOrNull()?.url.orEmpty()
-        val cached = if (force) null else folderCache.get(next)
-        val shown = cached ?: if (next == previous) entries else emptyList()
-        snapshots.keys.toList().filter { it != previous && it != next }.forEach(snapshots::remove)
-        snapshots[next] = shown
-        entries = shown
-        folders = path
-        folderError = null
-        if (cached != null) { folderJob = null; loading = false; return }
-        loading = true
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            try {
-                val listing = listLocalFolder(context, source, path.lastOrNull()?.url)
-                folderCache.put(next, listing)
-                entries = listing
-                snapshots[next] = listing
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { folderError = "无法读取此文件夹，请检查存储设备或重新选择媒体文件夹。" }
-            finally { if (folderJob === currentCoroutineContext()[Job]) { folderJob = null; loading = false } }
+    fun refreshLibrary() {
+        val next = readMediaAccess(context)
+        if (next != access) {
+            access = next
+            index = null
+            library = MediaLibrary()
+            folders = emptyList()
+            gallery = null; galleryCurrentIndex = null; galleryPrepareReturn = null
+            properties = null; selected.clear(); selecting = false
+            Coil.imageLoader(context).memoryCache?.clear()
         }
-        folderJob = job
-        job.start()
+        revision++
+    }
+    DisposableEffect(activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshLibrary()
+        }
+        activity.lifecycle.addObserver(observer)
+        onDispose { activity.lifecycle.removeObserver(observer) }
+    }
+    DisposableEffect(context, access) {
+        val resolver = context.contentResolver
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { refreshLibrary() }
+        }
+        observedMediaCollections(access).forEach { uri -> resolver.registerContentObserver(uri, true, observer) }
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
+    LaunchedEffect(access, revision, locked, session.cacheChecked) {
+        if (!locked && session.cacheChecked && access.any) {
+            loading = true
+            folderError = null
+            try {
+                delay(120)
+                val scanned = readMediaIndex(context, access)
+                if (readMediaAccess(context) != access) refreshLibrary() else index = scanned
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { folderError = "暂时无法读取媒体库，请下拉重试或检查媒体权限。" }
+            finally { loading = false }
+        }
+    }
+    LaunchedEffect(index, prefs.blockedFolders) {
+        val currentIndex = index ?: return@LaunchedEffect
+        val excluded = prefs.blockedFolders
+        val view = withContext(Dispatchers.Default) { buildMediaLibrary(currentIndex, excluded) }
+        library = view
+        if (folders.lastOrNull()?.url?.let { it !in view.pages } == true) folders = emptyList()
+        val currentPage = view.pages[folders.lastOrNull()?.url.orEmpty()].orEmpty()
+        if (selected.isNotEmpty()) selected.retainAll(currentPage.asSequence().map { it.url }.toSet())
+        if (gallery != null) {
+            val available = currentPage.asSequence().map { it.url }.toHashSet()
+            if (gallery?.first?.any { it.video.ifEmpty { it.url } !in available } == true) {
+                gallery = null; galleryCurrentIndex = null; galleryPrepareReturn = null
+            }
+        }
+        val queued = music.state.value.songs
+        if (queued.isNotEmpty()) {
+            val available = view.pages[MUSIC_PAGE].orEmpty().asSequence().map { it.url }.toHashSet()
+            if (queued.any { it.url !in available }) music.stop(clear = true)
+        }
     }
     LaunchedEffect(locked) {
         if (!locked && !session.cacheChecked) {
@@ -244,45 +263,83 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             session.cacheChecked = true
         }
     }
-    LaunchedEffect(tree, locked, session.cacheChecked) {
-        if (!locked && session.cacheChecked && tree != null && loadedTree != tree) {
-            folderCache.clear()
-            snapshots.clear()
-            entries = emptyList()
-            folders = emptyList()
-            loadedTree = tree
-            load(emptyList())
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshLibrary() }
+    fun requestMediaAccess() {
+        prefs.markMediaPermissionRequested()
+        permission.launch(mediaReadPermissions())
+    }
+    fun openPermissionSettings() {
+        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+    }
+    LaunchedEffect(locked, session.cacheChecked) {
+        if (!locked && session.cacheChecked) {
+            prefs.releasePreviousSourceFolder(context)
+            if (!access.any && !prefs.mediaPermissionRequested) requestMediaAccess()
         }
     }
-    val chooseFolder = rememberLauncherForActivityResult(LocalFolderPicker()) { uri ->
-        if (uri != null) scope.launch {
-            val previous = prefs.sourceTree
+    var legacyDeletePreview by remember { mutableStateOf<List<LocalMedia>>(emptyList()) }
+    var legacyDeleteQueue by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var legacyDeleteReady by rememberSaveable { mutableStateOf(false) }
+    var legacyDeleteRetried by rememberSaveable { mutableStateOf(false) }
+    var legacyDeleted by rememberSaveable { mutableIntStateOf(0) }
+    var legacyDeleteIndex by rememberSaveable { mutableIntStateOf(0) }
+    fun finishDelete(text: String? = null) {
+        legacyDeleteReady = false
+        legacyDeleteQueue = arrayListOf()
+        legacyDeleteRetried = false
+        selected.clear()
+        selecting = false
+        refreshLibrary()
+        if (text != null) message = text
+    }
+    val deleteMedia = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (Build.VERSION.SDK_INT >= 30) {
+            if (result.resultCode == Activity.RESULT_OK) finishDelete()
+        } else if (result.resultCode == Activity.RESULT_OK) {
+            legacyDeleteRetried = true
+            legacyDeleteReady = true
+        } else finishDelete("已删除 $legacyDeleted 个文件，已取消其余删除。")
+    }
+    val legacyWritePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) legacyDeleteReady = true else finishDelete("未获得写入权限，文件未删除。")
+    }
+    LaunchedEffect(legacyDeleteReady) {
+        if (!legacyDeleteReady) return@LaunchedEffect
+        while (legacyDeleteIndex < legacyDeleteQueue.size) {
+            val uri = Uri.parse(legacyDeleteQueue[legacyDeleteIndex])
             try {
-                val resolver = context.contentResolver
-                val priorGrant = resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
-                val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                try {
-                    resolver.takePersistableUriPermission(uri, treePermissions)
-                } catch (_: SecurityException) {
-                    resolver.takePersistableUriPermission(uri, flags)
-                }
-                try {
-                    val root = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
-                    check(withContext(Dispatchers.IO) { resolver.getType(root) } == DocumentsContract.Document.MIME_TYPE_DIR)
-                    prefs.updateSourceTree(uri.toString())
-                    if (previous != uri.toString()) music.stop(clear = true)
-                } catch (failure: Exception) {
-                    if (!priorGrant && !prefs.isTreeStillUsed(uri.toString()))
-                        runCatching { resolver.releasePersistableUriPermission(uri, treePermissions) }
-                    throw failure
-                }
-                if (previous == uri.toString()) { folderCache.clear(); load(emptyList(), force = true) }
-                else if (previous.isNotBlank() && !prefs.isTreeStillUsed(previous))
-                    runCatching { resolver.releasePersistableUriPermission(Uri.parse(previous), treePermissions) }
-                while (routes.size > 1) routes.removeAt(routes.lastIndex)
+                if (isMediaItem(uri) && withContext(Dispatchers.IO) { context.contentResolver.delete(uri, null, null) > 0 })
+                    legacyDeleted++
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { message = "无法打开所选文件夹，请重新选择可读取的目录。" }
+            catch (failure: Exception) {
+                if (Build.VERSION.SDK_INT == 29 && failure is RecoverableSecurityException && !legacyDeleteRetried) {
+                    legacyDeleteReady = false
+                    val request = IntentSenderRequest.Builder(failure.userAction.actionIntent.intentSender).build()
+                    try { deleteMedia.launch(request) }
+                    catch (_: Exception) { finishDelete("已删除 $legacyDeleted 个文件，无法确认其余删除。") }
+                    return@LaunchedEffect
+                }
+            }
+            legacyDeleteRetried = false
+            legacyDeleteIndex++
         }
+        finishDelete("已删除 $legacyDeleted 个文件，${legacyDeleteQueue.size - legacyDeleted} 个未能删除。")
+    }
+    fun requestDelete(items: List<LocalMedia>) {
+        if (legacyDeleteQueue.isNotEmpty()) return
+        if (items.size > 2000) {
+            message = "每次最多删除 2000 个文件。"
+            return
+        }
+        if (Build.VERSION.SDK_INT < 30) {
+            legacyDeletePreview = items
+            return
+        }
+        runCatching {
+            val uris = items.map { Uri.parse(it.url).also { uri -> check(isMediaItem(uri)) } }
+            val request = MediaStore.createDeleteRequest(context.contentResolver, uris)
+            deleteMedia.launch(IntentSenderRequest.Builder(request.intentSender).build())
+        }.onFailure { message = "无法发起删除，请检查媒体权限。" }
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         val item = pending; pending = null
@@ -302,7 +359,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     BackHandler(enabled = selecting && gallery == null && routes.size == 1) { selecting = false; selected.clear() }
     val canPageBack = !selecting && gallery == null && routes.size > 1 && !loading
     BackHandler(enabled = !selecting && gallery == null && (loading || folders.isNotEmpty() || routes.size > 1) && !(canPageBack && predictive)) {
-        if (!loading && routes.size > 1) back() else if (routes.size == 1 && folders.isNotEmpty() && (!loading || folderJob != null)) load(folders.dropLast(1))
+        if (!loading && routes.size > 1) back() else if (routes.size == 1 && folders.isNotEmpty() && !loading) folders = folders.dropLast(1)
     }
     PredictiveBackHandler(enabled = canPageBack && predictive) { events ->
         val route = routes.last()
@@ -322,11 +379,11 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         PageStack(routes.toList()) { route ->
             when (route.name) {
                 "root" -> {
-                    if (tree == null) LocalFolderPage({ chooseFolder.launch(null) }) { open("settings") }
-                    else BrowsePage(folders, snapshots, prefs.columns, prefs.folderColumns, prefs.showMediaNames, prefs.compactMediaNames,
-                        musicState.current != null && prefs.musicMiniPlayer && !miniDismissed && !musicExpanded, music, prefs.sortMode, prefs.sortDescending, captureTimes, loading, folderError, selecting, selected,
-                         onBack = { load(folders.dropLast(1)) }, onFolder = { load(folders + it) },
-                        onRefresh = { folderCache.clear(); Coil.imageLoader(context).memoryCache?.clear(); load(folders, force = true) }, onSettings = { open("settings") },
+                    if (!access.any) MediaPermissionPage(::requestMediaAccess, ::openPermissionSettings) { open("settings") }
+                    else BrowsePage(folders, library.pages, prefs.columns, prefs.folderColumns, prefs.showMediaNames, prefs.compactMediaNames,
+                        musicState.current != null && prefs.musicMiniPlayer && !miniDismissed && !musicExpanded, music, prefs.sortMode, prefs.sortDescending, loading, folderError, selecting, selected,
+                         onBack = { folders = folders.dropLast(1) }, onFolder = { folders = listOf(it) },
+                        onRefresh = { Coil.imageLoader(context).memoryCache?.clear(); refreshLibrary() }, onSettings = { open("settings") },
                         onSelection = { item -> selecting = true; if (item.url in selected) selected.remove(item.url) else selected.add(item.url) },
                         onSelectMode = { selecting = !selecting; selected.clear() },
                         onColumnsChange = { prefs.updateColumns(it) },
@@ -334,7 +391,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                         onRangeSelection = { start, end, fresh ->
                             if (!loading) {
                                 if (fresh) rangeOriginal = selected.toSet()
-                                val ordered = orderedMedia(entries.filter { it.image || it.video }, prefs.sortMode, prefs.sortDescending, captureTimes)
+                                val ordered = orderedMedia(entries.filter { it.image || it.video }, prefs.sortMode, prefs.sortDescending)
                                 val updated = rangeSelection(rangeOriginal, ordered, start, end)
                                 selecting = true
                                 selected.clear()
@@ -344,8 +401,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                         onSelectAll = { selected.clear(); selected.addAll(entries.filter { it.image || it.video || it.audio }.map { it.url }) },
                         onAction = { action ->
                             val items = entries.filter { it.url in selected }
-                            if (!loading && !saving && items.isNotEmpty()) when (action) { 0 -> download(items); 1 -> properties = items; 2 -> if (items.all { it.canDelete } && context.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isWritePermission }) confirmDelete = true
-                                else message = "所选文件无法删除，请检查目录写入授权和存储是否只读。" }
+                            if (!loading && !saving && items.isNotEmpty()) when (action) { 0 -> download(items); 1 -> properties = items; 2 -> requestDelete(items) }
                         },
                          galleryCurrentIndex = galleryCurrentIndex,
                         musicDismissed = miniDismissed && musicState.current != null && prefs.musicMiniPlayer,
@@ -373,7 +429,9 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                             }
                         })
                 }
-                "settings" -> SettingsHome(prefs, lock, ::back, ::open) { chooseFolder.launch(tree) }
+                "settings" -> SettingsHome(prefs, access, lock, ::back, ::open)
+                "library" -> LibrarySettingsPage(prefs, access, library.folders, ::back,
+                    ::requestMediaAccess, ::openPermissionSettings) { message = it }
                 "about" -> AboutLucentPlayerPage(::back)
                 "musicSettings" -> MusicSettingsPage(prefs, ::back, ::requestMusicNotification)
                 "appearance" -> AppearancePage(prefs, locked, ::back, ::open)
@@ -391,7 +449,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                             context.cacheDir.resolve("gallery-originals").deleteRecursively() } }
                         message = result.fold({ "图片缓存已清理" }, { "清理失败，请稍后重试" })
                         finished(result.isSuccess)
-                        if (result.isSuccess) load(folders)
+                        if (result.isSuccess) refreshLibrary()
                     }
                 }
             }
@@ -464,30 +522,32 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                 Spacer(Modifier.height(10.dp))
             } } }, confirmButton = { TextButton(onClick = hapticClick { properties = null }) { Text("关闭") } })
     }
-    if (confirmDelete && !locked) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("删除本地文件？") },
-        text = { Text("将永久删除选中的 ${selected.size} 个文件，此操作无法撤销。") },
-        confirmButton = { TextButton(onClick = hapticClick {
-            confirmDelete = false
-            val items = entries.filter { it.url in selected && it.canDelete }
-            if (tree != null && items.isNotEmpty()) scope.launch {
-                loading = true
-                folderCache.clear()
-                val deleted = mutableSetOf<String>()
-                for (item in items) try {
-                    if (withContext(Dispatchers.IO) { DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(item.url)) })
-                        deleted += item.url
-                } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
-                entries = entries.filterNot { it.url in deleted }; snapshots[folders.lastOrNull()?.url.orEmpty()] = entries
-                selected.removeAll(deleted); loading = false
-                message = "已确认删除 ${deleted.size} 个文件，${items.size - deleted.size} 个失败或状态未确认。请刷新目录核对。"
-            }
-        }) { Text("删除") } }, dismissButton = { TextButton(onClick = hapticClick { confirmDelete = false }) { Text("取消") } })
+
+    if (legacyDeletePreview.isNotEmpty() && !locked) {
+        AlertDialog(onDismissRequest = { legacyDeletePreview = emptyList() },
+            title = { Text("删除本地文件？") },
+            text = { Text("将永久删除选中的 ${legacyDeletePreview.size} 个文件，此操作无法撤销。") },
+            confirmButton = {
+                TextButton(onClick = hapticClick {
+                    legacyDeleteQueue = ArrayList(legacyDeletePreview.map { it.url })
+                    legacyDeletePreview = emptyList()
+                    legacyDeleted = 0
+                    legacyDeleteIndex = 0
+                    if (Build.VERSION.SDK_INT < 29 &&
+                        context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                    ) legacyWritePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    else legacyDeleteReady = true
+                }) { Text("删除") }
+            },
+            dismissButton = { TextButton(onClick = hapticClick { legacyDeletePreview = emptyList() }) { Text("取消") } })
+    }
+
 }
 
 @OptIn(ExperimentalAnimationApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun BrowsePage(folders: List<LocalMedia>, snapshots: Map<String, List<LocalMedia>>, columns: Int, folderColumns: Int,
-    showMediaNames: Boolean, compactMediaNames: Boolean, miniVisible: Boolean, music: LucentPlayerMusicPlayback, sortMode: AlbumSort, sortDescending: Boolean, captureTimes: Map<String, Long>, loading: Boolean, folderError: String?, selecting: Boolean, selected: List<String>, onBack: () -> Unit, onFolder: (LocalMedia) -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit,
+    showMediaNames: Boolean, compactMediaNames: Boolean, miniVisible: Boolean, music: LucentPlayerMusicPlayback, sortMode: AlbumSort, sortDescending: Boolean, loading: Boolean, folderError: String?, selecting: Boolean, selected: List<String>, onBack: () -> Unit, onFolder: (LocalMedia) -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit,
     onSelection: (LocalMedia) -> Unit, onSelectMode: () -> Unit, onSelectAll: () -> Unit, onAction: (Int) -> Unit,
     onColumnsChange: (Int) -> Unit, onSortChange: (AlbumSort) -> Unit, onRangeSelection: (Int, Int, Boolean) -> Unit,
     galleryCurrentIndex: Int?,
@@ -508,9 +568,9 @@ private fun BrowsePage(folders: List<LocalMedia>, snapshots: Map<String, List<Lo
                 (slideOutHorizontally(tween(260, easing = CubicBezierEasing(.55f, .055f, .675f, .19f))) { it * direction } + fadeOut(tween(220)))
     }, label = "folder-transition") { path ->
         val list = snapshots[path.lastOrNull()?.url.orEmpty()].orEmpty()
-        val folderItems = remember(list) { list.filter { it.directory }.sortedBy { it.name.lowercase() } }
-        val mediaItems = remember(list, sortMode, sortDescending, captureTimes) {
-            orderedMedia(list.filter { it.image || it.video }, sortMode, sortDescending, captureTimes)
+        val folderItems = remember(list) { list.filter { it.directory } }
+        val mediaItems = remember(list, sortMode, sortDescending) {
+            orderedMedia(list.filter { it.image || it.video }, sortMode, sortDescending)
         }
         val photos = remember(mediaItems) { GalleryItems(mediaItems) }
         val audioQueue = remember(list, sortMode, sortDescending) {
@@ -847,7 +907,7 @@ private fun BrowsePage(folders: List<LocalMedia>, snapshots: Map<String, List<Lo
                     LucentCard { Column(Modifier.padding(16.dp)) { Text("无法读取文件夹", style = MaterialTheme.typography.titleMedium); Text(folderError, color = MaterialTheme.colorScheme.error); LucentAction("重试", onClick = onRefresh) } }
                 }
                 if (!loading && folderError == null && list.none { it.directory || it.image || it.video || it.audio }) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                    LucentEmpty("这里还没有媒体", "此目录没有子文件夹或支持的媒体格式。")
+                    LucentEmpty("暂无媒体", "可以在设置中检查媒体权限和文件夹屏蔽规则。")
                 }
             }
             }
@@ -874,7 +934,7 @@ private fun FolderCard(folder: LocalMedia, columns: Int, enabled: Boolean, onCli
 }
 
 @Composable
-private fun LocalFolderPage(onChoose: () -> Unit, onSettings: () -> Unit) {
+private fun MediaPermissionPage(onAuthorize: () -> Unit, onSystemSettings: () -> Unit, onSettings: () -> Unit) {
     BackdropHost(overlay = {
         LucentHeader("Lucent Player", actions = {
             IconButton(onClick = hapticClick { onSettings() }) {
@@ -884,8 +944,9 @@ private fun LocalFolderPage(onChoose: () -> Unit, onSettings: () -> Unit) {
     }) {
         Column(Modifier.fillMaxSize().statusBarsPadding().padding(24.dp),
             verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            LucentEmpty("选择媒体文件夹", "浏览所选文件夹及其子目录中的照片、视频和音乐。")
-            LucentAction("选择文件夹", onClick = onChoose)
+            LucentEmpty("允许访问本机媒体", "授权后自动显示本机相册、视频和音乐。")
+            LucentAction("授权读取媒体", onClick = onAuthorize)
+            TextButton(onClick = hapticClick { onSystemSettings() }) { Text("系统权限设置") }
         }
     }
 }

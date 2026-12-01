@@ -8,8 +8,6 @@ import android.graphics.drawable.BitmapDrawable
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
-import android.provider.DocumentsContract
-import android.provider.DocumentsContract.Document
 import androidx.activity.result.contract.ActivityResultContracts
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -19,18 +17,14 @@ import coil.fetch.DrawableResult
 import coil.fetch.Fetcher
 import coil.request.Options
 import coil.size.pxOrElse
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 import java.io.IOException
-import kotlin.coroutines.coroutineContext
 
 private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif")
 private val videoExtensions = setOf("mp4", "m4v", "mov", "3gp", "3gpp", "webm", "mkv", "ts", "m2ts", "avi", "mpg", "mpeg")
 
-data class LocalMedia(val url: String, val name: String, val directory: Boolean, val version: String, val canDelete: Boolean = false, val mimeType: String = "application/octet-stream") {
+data class LocalMedia(val url: String, val name: String, val directory: Boolean, val version: String, val mimeType: String = "application/octet-stream", val takenAt: Long? = null, val lyricsUrl: String? = null) {
     private val extension = name.substringAfterLast('.', "").lowercase()
     val image = !directory && (mimeType.startsWith("image/") || extension in imageExtensions)
     val video = !directory && !image && (mimeType.startsWith("video/") || extension in videoExtensions)
@@ -44,42 +38,6 @@ internal class LocalFolderPicker : ActivityResultContracts.OpenDocumentTree() {
 }
 
 internal val treePermissions = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-
-internal fun treeContains(tree: Uri, document: Uri): Boolean =
-    document.scheme == "content" && document.authority == tree.authority &&
-        document.pathSegments.size == 4 && document.pathSegments[0] == "tree" &&
-        document.pathSegments[2] == "document" && document.query == null && document.fragment == null &&
-        document.pathSegments[1] == DocumentsContract.getTreeDocumentId(tree)
-
-internal suspend fun listLocalFolder(context: Context, tree: Uri, folder: String?): List<LocalMedia> =
-    withContext(Dispatchers.IO) {
-        val parent = folder?.let(Uri::parse)
-        require(parent == null || treeContains(tree, parent))
-        val id = parent?.let(DocumentsContract::getDocumentId) ?: DocumentsContract.getTreeDocumentId(tree)
-        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
-        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
-            Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_SIZE, Document.COLUMN_FLAGS)
-        context.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
-            buildList {
-                val seen = HashSet<String>()
-                while (cursor.moveToNext()) {
-                    coroutineContext.ensureActive()
-                    val child = cursor.getString(0) ?: continue
-                    val name = cursor.getString(1)?.takeIf { it.isNotBlank() } ?: continue
-                    if (child == id || !seen.add(child)) continue
-                    val mime = cursor.getString(2).orEmpty()
-                    val flags = cursor.getInt(5)
-                    if (flags and Document.FLAG_VIRTUAL_DOCUMENT != 0) continue
-                    val modified = cursor.getLong(3).takeIf { it > 0 }
-                    val size = if (cursor.isNull(4)) null else cursor.getLong(4).takeIf { it >= 0 }
-                    val item = LocalMedia(DocumentsContract.buildDocumentUriUsingTree(tree, child).toString(),
-                        name, mime == Document.MIME_TYPE_DIR, "|${modified ?: ""}|${size ?: ""}",
-                        flags and Document.FLAG_SUPPORTS_DELETE != 0, mime)
-                    if (item.directory || item.image || item.video || item.audio || name.endsWith(".lrc", true)) add(item)
-                }
-            }
-        } ?: throw IOException("无法读取文件夹，请检查目录是否仍可访问")
-    }
 
 class AlbumApplication : Application(), ImageLoaderFactory {
     val music by lazy { LucentPlayerMusicPlayback(this) }

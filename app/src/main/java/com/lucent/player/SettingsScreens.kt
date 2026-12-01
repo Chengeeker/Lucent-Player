@@ -7,6 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -39,7 +41,7 @@ private fun SettingsScaffold(title: String, onBack: () -> Unit, content: @Compos
 }
 
 @Composable
-fun SettingsHome(prefs: AlbumPreferences, lock: AppLock, onBack: () -> Unit, open: (String) -> Unit, chooseFolder: () -> Unit) {
+internal fun SettingsHome(prefs: AlbumPreferences, access: MediaAccess, lock: AppLock, onBack: () -> Unit, open: (String) -> Unit) {
     val revision = lock.revision
     SettingsScaffold("设置", onBack) {
         // Personalisation and music belong to one concise action group.
@@ -48,8 +50,8 @@ fun SettingsHome(prefs: AlbumPreferences, lock: AppLock, onBack: () -> Unit, ope
             LucentRow("音乐播放器", icon = Icons.Outlined.LibraryMusic, onClick = { open("musicSettings") })
         }
         LucentSection("存储") {
-            LucentRow("媒体文件夹", if (prefs.sourceTree.isBlank()) "尚未选择" else "更换已授权的文件夹",
-                Icons.Outlined.FolderOpen, onClick = chooseFolder)
+            LucentRow("媒体库", if (access.full) "权限与已屏蔽的文件夹" else "管理媒体读取权限和文件夹屏蔽",
+                Icons.Outlined.Collections, onClick = { open("library") })
             LucentRow("存储设置", icon = Icons.Outlined.Download, onClick = { open("storage") })
             LucentRow("缓存管理", icon = Icons.Outlined.CleaningServices, onClick = { open("cache") })
             LucentRow("本地备份与迁移", icon = Icons.Outlined.Save, onClick = { open("backup") })
@@ -61,6 +63,75 @@ fun SettingsHome(prefs: AlbumPreferences, lock: AppLock, onBack: () -> Unit, ope
         LucentSection("关于与支持") { LucentRow("关于 Lucent Player", icon = Icons.Outlined.Info, onClick = { open("about") }) }
     }
 }
+
+@Composable
+internal fun LibrarySettingsPage(
+    prefs: AlbumPreferences,
+    access: MediaAccess,
+    folders: List<String>,
+    onBack: () -> Unit,
+    authorize: () -> Unit,
+    systemSettings: () -> Unit,
+    report: (String) -> Unit,
+) {
+    val blocked = prefs.blockedFolders
+    val candidates = remember(folders, blocked) { folders.filterNot { isFolderBlocked(it, blocked) } }
+    fun toggle(folder: String, hide: Boolean) {
+        runCatching { prefs.setMediaFolderBlocked(folder, hide) }
+            .onFailure { report("无法保存文件夹屏蔽设置，请重试。") }
+    }
+    BackdropHost(overlay = { LucentHeader("媒体库", onBack) }) {
+        LazyColumn(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 72.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                LucentSection("系统权限") {
+                    val photos = when {
+                        access.images && access.videos -> "照片和视频已授权"
+                        access.selectedVisual -> "部分照片或视频已授权"
+                        access.images -> "仅照片已授权"
+                        access.videos -> "仅视频已授权"
+                        else -> "照片和视频未授权"
+                    }
+                    LucentRow("媒体读取权限", photos + if (access.audio) " · 音频已授权" else " · 音频未授权",
+                        Icons.Outlined.PermMedia)
+                    if (!access.full) LucentRow("更改媒体授权", icon = Icons.Outlined.LockOpen, onClick = authorize)
+                    LucentRow("系统权限设置", icon = Icons.Outlined.Settings, onClick = systemSettings)
+                }
+            }
+            item {
+                Text("被屏蔽的文件夹及其子文件夹会从相册和音乐库隐藏。", Modifier.padding(horizontal = 12.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (blocked.isNotEmpty()) {
+                item { Text("已屏蔽", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleSmall) }
+                items(blocked.sorted(), key = { "blocked:$it" }) { folder ->
+                    LucentCard {
+                        LucentRow(mediaFolderTitle(folder), "${mediaStorageTitle(folder)} · 取消屏蔽",
+                            Icons.Outlined.VisibilityOff, onClick = { toggle(folder, false) })
+                    }
+                }
+            }
+            item { Text("可屏蔽的文件夹", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleSmall) }
+            if (candidates.isEmpty()) item {
+                Text("没有可屏蔽的文件夹", Modifier.padding(horizontal = 12.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(candidates, key = { "available:$it" }) { folder ->
+                LucentCard {
+                    LucentRow(mediaFolderTitle(folder), mediaStorageTitle(folder),
+                        Icons.Outlined.FolderOpen, onClick = { toggle(folder, true) })
+                }
+            }
+        }
+    }
+}
+
+private fun mediaStorageTitle(folder: String): String =
+    when (val volume = folder.substringBefore(':')) {
+        "external_primary", "external" -> "内部共享存储"
+        else -> "存储卷 $volume"
+    }
 
 @Composable
 fun StorageSettingsPage(prefs: AlbumPreferences, onBack: () -> Unit, report: (String) -> Unit) {
@@ -146,7 +217,7 @@ fun SettingsBackupPage(prefs: AlbumPreferences, locked: Boolean, onBack: () -> U
             LucentRow("导出设置", "保存外观、布局和缓存偏好", Icons.Outlined.Upload, onClick = { export.launch("LucentPlayer-settings.json") })
             LucentRow("恢复设置", "从本地文件恢复偏好", Icons.Outlined.Download, onClick = { import.launch(arrayOf("application/json", "text/plain")) })
         }
-        LucentCard { Text("备份包含外观和播放偏好。设备目录授权、应用锁和桌面图标需保留在当前设备。", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        LucentCard { Text("备份包含外观和播放偏好。文件夹屏蔽、系统授权、应用锁和桌面图标记录在当前设备。", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
     pending?.takeIf { !locked }?.let { text ->
         AlertDialog(onDismissRequest = { pending = null }, title = { Text("恢复设置？") },

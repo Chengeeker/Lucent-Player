@@ -52,9 +52,6 @@ internal fun musicListTrack(track: MusicTrack, tags: EmbeddedMusicTags?): MusicT
     )
 }
 
-internal fun folderAudioQueue(items: List<LocalMedia>, mode: AlbumSort, descending: Boolean): List<MusicTrack> {
-    val lyrics = items.asSequence().filter { !it.directory && it.name.endsWith(".lrc", ignoreCase = true) }
-        .groupBy { it.name.substringBeforeLast('.') }
-    return orderedMedia(items.filter { it.audio }, mode, descending)
-        .map { MusicTrack(it.url, it.version, it.name, lyricsUrl = lyrics[it.name.substringBeforeLast('.')]?.singleOrNull()?.url) }
-}
+internal fun folderAudioQueue(items: List<LocalMedia>, mode: AlbumSort, descending: Boolean): List<MusicTrack> =
+    orderedMedia(items.filter { it.audio }, mode, descending)
+        .map { MusicTrack(it.url, it.version, it.name, lyricsUrl = it.lyricsUrl) }
