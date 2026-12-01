@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.ui.unit.LayoutDirection
@@ -175,7 +176,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             loading = true
             folderError = null
             try {
-                delay(120)
+                if (index != null) delay(120)
                 val scanned = readMediaIndex(context, access)
                 if (readMediaAccess(context) != access) refreshLibrary() else index = scanned
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -504,6 +505,9 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
         saveableGrid.SaveableStateProvider(path.page) {
             val albumIndex = path.tab == LibraryTab.ALBUMS && path.album == null
             val visualPage = path.tab == LibraryTab.PHOTOS || path.album != null
+            val title = remember(library.albums, path) {
+                path.album?.let { folder -> library.albums.firstOrNull { it.folder == folder }?.name } ?: path.title
+            }
             val musicPage = path.tab == LibraryTab.MUSIC
             val list = library.pages[path.page].orEmpty()
             val sort = prefs.librarySort(path.sortTab)
@@ -560,7 +564,7 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
             val selectionTick = reviewHaptic(ReviewHapticKind.SELECTION)
             val titleTick = reviewHaptic()
             BackdropHost(overlay = {
-                LucentHeader(if (selecting) "已选择 ${selected.size} 项" else path.title,
+                LucentHeader(if (selecting) "已选择 ${selected.size} 项" else title,
                     onBack = if (path.album != null) onBack else null,
                     onTitleDoubleTap = { titleTick(); scope.launch { gridState.animateScrollToItem(0) } },
                     actions = {
@@ -648,14 +652,15 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                         )
                 }
             }) {
-                val gridUnits = (1..20).first { it % columns == 0 && it % folderColumns == 0 }
                 val mediaStart = folderItems.size + if (folderItems.isNotEmpty() && mediaItems.isNotEmpty()) 1 else 0
                 PullToRefreshBox(
                     isRefreshing = loading && path == location,
                     onRefresh = { if (!loading && path == location) { titleTick(); onRefresh() } },
                     modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 56.dp),
                 ) {
-                LazyVerticalGrid(columns = GridCells.Fixed(gridUnits), state = gridState,
+                LazyVerticalGrid(columns = GridCells.Fixed(if (albumIndex) folderColumns else columns), state = gridState,
+                    horizontalArrangement = Arrangement.spacedBy(if (albumIndex) 9.dp else 0.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (albumIndex) 18.dp else 0.dp),
                     modifier = Modifier.fillMaxSize().pointerInput(path, mediaItems) {
                         fun mediaAt(position: androidx.compose.ui.geometry.Offset): Int? {
                             val cell = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
@@ -697,11 +702,11 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                     contentPadding = PaddingValues(start = 13.dp, end = 13.dp, top = 13.dp,
                         bottom = 96.dp + selectionBarClearance(miniVisible) +
                             WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
-                    items(folderItems, key = { it.folder }, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(gridUnits / folderColumns) }) { album ->
+                    items(folderItems, key = { it.folder }) { album ->
                         FolderCard(album, folderColumns, path == location) { onFolder(album) }
                     }
                     if (folderItems.isNotEmpty() && photos.isNotEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(2.dp)) }
-                    items(photos.size, key = { mediaItems[it].url }, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(gridUnits / columns) }) { index ->
+                    items(photos.size, key = { mediaItems[it].url }) { index ->
                         val item = mediaItems[index]
                         val namedCard = showMediaNames && columns <= 3
                         val openOrSelect: () -> Unit = {
@@ -828,22 +833,27 @@ private fun FolderCard(album: MediaAlbum, columns: Int, enabled: Boolean, onClic
     val context = LocalContext.current
     val cover = album.cover
     val request = remember(context, cover) {
-        ImageRequest.Builder(context).data(cover.imageUrl)
+        ImageRequest.Builder(context).data(cover.thumbnailUrl)
             .setParameter("sourceVersion", cover.version, cover.version).build()
     }
-    LucentCard(Modifier.padding(3.dp)) {
-        Column(Modifier.fillMaxWidth().lucentClick(enabled = enabled, onClick = onClick)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(if (columns == 1) 1.7f else 1.15f)
-                .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.Folder, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                if (cover.video) Icon(Icons.Outlined.PlayCircle, null,
-                    Modifier.align(Alignment.BottomEnd).padding(6.dp), tint = Color.White)
-            }
-            Text(album.name, Modifier.fillMaxWidth().padding(horizontal = if (columns >= 4) 5.dp else 10.dp, vertical = 8.dp),
-                maxLines = 2, overflow = TextOverflow.Ellipsis, style = if (columns >= 4)
-                    MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodyMedium)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .lucentClick(enabled = enabled, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(if (columns == 1) 1.7f else 1f)
+                .clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow),
+        ) {
+            AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (cover.video) Icon(Icons.Outlined.PlayCircle, null,
+                Modifier.align(Alignment.BottomEnd).padding(6.dp), tint = Color.White)
         }
+        Text(album.name, Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 8.dp),
+            style = if (columns >= 4) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge,
+            textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(album.count.toString(), Modifier.padding(top = 2.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
     }
 }
 

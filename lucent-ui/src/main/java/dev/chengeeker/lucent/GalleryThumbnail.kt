@@ -38,6 +38,7 @@ fun GalleryThumbnail(media: GalleryMedia, source: GalleryOrigin, modifier: Modif
         // Hide only the drawing; the source must still consume taps during a fast return/reopen.
         .graphicsLayer { alpha = if (source.covered) 0f else 1f }
         .then(if (onLongClick == null) Modifier.lucentClick(onClick = onClick) else Modifier.combinedClickable(hapticFeedbackEnabled = false, onClick = hapticClick(onClick), onLongClick = hapticClick(onLongClick)))) {
+        if (loading && media.localSource) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow))
         if (media.url.isNotBlank()) AsyncImage(request, media.description, Modifier.fillMaxSize(),
             contentScale = if (source.crop) ContentScale.Crop else ContentScale.Fit,
             onLoading = { loading = true; failed = false; source.bitmap = null },
@@ -48,7 +49,7 @@ fun GalleryThumbnail(media: GalleryMedia, source: GalleryOrigin, modifier: Modif
                 source.bitmap = bitmap
                 if (media.video.isBlank() && bitmapHasHdrGainmap(bitmap)) GalleryHdrRegistry.recordHdr(media.hdrKey)
             })
-        if (loading && media.url.isNotBlank()) CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp)
+        if (loading && !media.localSource && media.url.isNotBlank()) CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp)
         if (failed && media.video.isBlank()) Icon(Icons.Outlined.BrokenImage, "图片加载失败，点击打开后重试", Modifier.align(Alignment.Center).size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         if (media.video.isNotBlank()) {
             Icon(Icons.Rounded.PlayCircle, "播放视频", Modifier.align(Alignment.Center).size(44.dp), tint = androidx.compose.ui.graphics.Color.White)
