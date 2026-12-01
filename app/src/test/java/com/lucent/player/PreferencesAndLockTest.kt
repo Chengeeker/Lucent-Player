@@ -25,6 +25,12 @@ class PreferencesAndLockTest {
         app.getSharedPreferences("app_lock", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    @Test fun defaultTabSettingPersistsAndDefaultsToPhotos() {
+        assertEquals(LibraryTab.PHOTOS, AlbumPreferences(app).defaultTab)
+        AlbumPreferences(app).updateDefaultTab(LibraryTab.ALBUMS)
+        assertEquals(LibraryTab.ALBUMS, AlbumPreferences(app).defaultTab)
+    }
+
     @Test fun appearanceAndGridPersistAndRespectBounds() {
         val prefs = AlbumPreferences(app)
         prefs.updateColumns(5)

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.RecoverableSecurityException
 import android.content.Intent
+import android.graphics.Bitmap
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
@@ -23,8 +24,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -48,10 +52,21 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import dev.chengeeker.lucent.review.recordBackdrop
 import androidx.compose.ui.platform.LocalContext
@@ -92,7 +107,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     var revision by remember { mutableIntStateOf(0) }
     var index by remember { mutableStateOf<List<IndexedMedia>?>(null) }
     var library by remember { mutableStateOf(MediaLibrary()) }
-    var tab by rememberSaveable { mutableStateOf(LibraryTab.PHOTOS) }
+    var tab by rememberSaveable { mutableStateOf(prefs.defaultTab) }
     var selectedAlbum by rememberSaveable { mutableStateOf<String?>(null) }
     val location = LibraryLocation(tab, selectedAlbum)
     val entries = library.pages[location.page].orEmpty()
@@ -317,7 +332,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                 "root" -> {
                     if (!access.any) MediaPermissionPage(::requestMediaAccess, ::openPermissionSettings) { open("settings") }
                     else BrowsePage(location, library, prefs, prefs.showMediaNames, prefs.compactMediaNames,
-                        musicState.current != null && prefs.musicMiniPlayer && !miniDismissed && !musicExpanded,
+                        resolveMotion, musicState.current != null && prefs.musicMiniPlayer && !miniDismissed && !musicExpanded,
                         music, loading, folderError, selecting, selected,
                         onBack = { selectedAlbum = null }, onFolder = { selectedAlbum = it.folder },
                         onRefresh = ::refreshLibrary, onSettings = { open("settings") },
@@ -371,6 +386,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                 "appearance" -> AppearancePage(prefs, locked, ::back, ::open)
                 "columns" -> ColumnsPage(prefs, false, ::back)
                 "folderColumns" -> ColumnsPage(prefs, true, ::back)
+                "defaultTab" -> DefaultTabSettingsPage(prefs, ::back)
                 "icons" -> IconSettingsPage(prefs, ::back) { message = it }
                 "refresh" -> RefreshSettingsPage(prefs, activity, ::back)
                 "lock" -> AppLockSettingsPage(lock, activity, locked, ::back) { message = it }
@@ -480,7 +496,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
 @OptIn(ExperimentalAnimationApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: AlbumPreferences,
-    showMediaNames: Boolean, compactMediaNames: Boolean, miniVisible: Boolean, music: LucentPlayerMusicPlayback, loading: Boolean, folderError: String?, selecting: Boolean, selected: List<String>, onBack: () -> Unit, onFolder: (MediaAlbum) -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit,
+    showMediaNames: Boolean, compactMediaNames: Boolean, resolveMotion: suspend (GalleryMedia) -> String?,
+    miniVisible: Boolean, music: LucentPlayerMusicPlayback, loading: Boolean, folderError: String?, selecting: Boolean, selected: List<String>, onBack: () -> Unit, onFolder: (MediaAlbum) -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit,
     onSelection: (LocalMedia) -> Unit, onSelectMode: () -> Unit, onSelectAll: () -> Unit, onAction: (Int) -> Unit,
     onRangeSelection: (List<LocalMedia>, Int, Int, Boolean) -> Unit,
     galleryCurrentIndex: Int?,
@@ -492,8 +509,15 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
     val motion = LocalLucentStyle.current.motion
     val visibleMusicTags by music.discoveredTags.collectAsState()
     val saveableGrid = rememberSaveableStateHolder()
+    var albumFlight by remember { mutableStateOf<AlbumCoverFlight?>(null) }
+    var flightTarget by remember { mutableStateOf<GalleryOrigin?>(null) }
+    var flightProgress by remember { mutableFloatStateOf(1f) }
+    var flightCanvasOrigin by remember { mutableStateOf(Offset.Zero) }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { flightCanvasOrigin = it.positionOnScreen() }) {
     AnimatedContent(targetState = location, transitionSpec = {
         if (!motion) EnterTransition.None togetherWith ExitTransition.None
+        else if (targetState.album != null && albumFlight?.folder == targetState.album)
+            EnterTransition.None togetherWith ExitTransition.None
         else if (targetState.tab != initialState.tab) fadeIn(tween(180)) togetherWith fadeOut(tween(150))
         else if (targetState.album != null)
             (slideInHorizontally(tween(320, easing = CubicBezierEasing(.215f, .61f, .355f, 1f))) { it * direction } + fadeIn(tween(260))) togetherWith
@@ -522,6 +546,10 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                 if (visualPage) mediaItems = withContext(Dispatchers.Default) { orderedMedia(list, sort.mode, sort.descending) }
             }
             val photos = remember(mediaItems) { GalleryItems(mediaItems) }
+            val openingAlbum = albumFlight?.takeIf { it.folder == path.album }
+            val coverIndex = remember(openingAlbum, mediaItems) {
+                openingAlbum?.let { flight -> mediaItems.indexOfFirst { it.url == flight.coverUrl } } ?: -1
+            }
             var audioQueue by remember(list, musicPage) { mutableStateOf(emptyList<MusicTrack>()) }
             LaunchedEffect(list, sort, musicPage) {
                 if (musicPage) audioQueue = withContext(Dispatchers.Default) {
@@ -536,6 +564,34 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
             }
             val sourceMap = remember(photos) { mutableMapOf<Int, GalleryOrigin>() }
             val gridState = rememberLazyGridState()
+            LaunchedEffect(openingAlbum, mediaItems, path) {
+                if (openingAlbum != null && coverIndex >= 0 &&
+                    gridState.layoutInfo.visibleItemsInfo.none { it.index == coverIndex }) {
+                    gridState.scrollToItem(coverIndex)
+                }
+            }
+            LaunchedEffect(openingAlbum, flightTarget, path) {
+                val flight = openingAlbum ?: return@LaunchedEffect
+                val target = flightTarget ?: return@LaunchedEffect
+                try {
+                    var frames = 0
+                    while (target.coordinates?.isAttached != true && frames++ < 32) withFrameNanos { }
+                    if (target.coordinates?.isAttached != true) return@LaunchedEffect
+                    target.covered = true
+                    flightProgress = 0f
+                    animate(0f, 1f, animationSpec = tween(if (motion) 320 else 0, easing = FastOutSlowInEasing)) { value, _ ->
+                        flightProgress = value
+                    }
+                } finally {
+                    flightTarget?.covered = false
+                    flight.source.covered = false
+                    if (albumFlight == flight) {
+                        albumFlight = null
+                        flightTarget = null
+                        flightProgress = 1f
+                    }
+                }
+            }
             suspend fun revealGalleryImage(index: Int, ensureAnchor: Boolean = false) {
                 val target = galleryGridItemIndex(folderItems.size, photos.size, index)
                     ?: return
@@ -703,11 +759,31 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                         bottom = 96.dp + selectionBarClearance(miniVisible) +
                             WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
                     items(folderItems, key = { it.folder }) { album ->
-                        FolderCard(album, folderColumns, path == location) { onFolder(album) }
+                        val origin = remember(album.folder) { GalleryOrigin(16.dp) }
+                        FolderCard(album, folderColumns, origin, path == location) {
+                            val coordinates = origin.coordinates?.takeIf { it.isAttached }
+                            val bitmap = origin.bitmap?.takeUnless(Bitmap::isRecycled)
+                            if (coordinates != null && bitmap != null) {
+                                val position = coordinates.positionOnScreen()
+                                albumFlight = AlbumCoverFlight(
+                                    album.folder, album.cover.url, origin, bitmap,
+                                    Rect(position, Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())),
+                                )
+                                flightTarget = null
+                                flightProgress = 0f
+                                origin.covered = true
+                            }
+                            onFolder(album)
+                        }
                     }
                     if (folderItems.isNotEmpty() && photos.isNotEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(2.dp)) }
                     items(photos.size, key = { mediaItems[it].url }) { index ->
                         val item = mediaItems[index]
+                        val albumOrigin = sourceMap.getOrPut(index) { GalleryOrigin(12.dp) }
+                        if (openingAlbum != null && index == coverIndex) SideEffect { flightTarget = albumOrigin }
+                        val motionPhoto by produceState(false, photos[index].url, photos[index].sourceVersion, resolveMotion) {
+                            value = resolveMotion(photos[index]) != null
+                        }
                         val namedCard = showMediaNames && columns <= 3
                         val openOrSelect: () -> Unit = {
                             if (path == location) {
@@ -727,10 +803,11 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                             Box {
                                 GalleryThumbnail(
                                     photos[index],
-                                    sourceMap.getOrPut(index) { GalleryOrigin(12.dp) },
+                                    albumOrigin,
                                     Modifier.fillMaxWidth().aspectRatio(1f)
                                         .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
                                     onLongClick = null,
+                                    motionPhoto = motionPhoto,
                                     onClick = openOrSelect,
                                 )
                                 if (selecting) Icon(
@@ -826,16 +903,46 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
             }
         }
     }
+    val flight = albumFlight
+    val target = flightTarget
+    if (flight != null && target != null && flightProgress < 1f) {
+        Canvas(Modifier.fillMaxSize().clipToBounds()) {
+            val coordinates = target.coordinates?.takeIf { it.isAttached } ?: return@Canvas
+            val destinationOrigin = coordinates.positionOnScreen()
+            val destination = Rect(
+                Offset(destinationOrigin.x - flightCanvasOrigin.x, destinationOrigin.y - flightCanvasOrigin.y),
+                Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()),
+            )
+            val start = flight.startBounds.translate(-flightCanvasOrigin)
+            val progress = flightProgress.coerceIn(0f, 1f)
+            val rect = Rect(
+                Offset(start.left + (destination.left - start.left) * progress,
+                    start.top + (destination.top - start.top) * progress),
+                Size(start.width + (destination.width - start.width) * progress,
+                    start.height + (destination.height - start.height) * progress),
+            )
+            val path = Path().apply { addRoundRect(RoundRect(rect, CornerRadius(16.dp.toPx()))) }
+            clipPath(path) {
+                drawImage(flight.bitmap.asImageBitmap(),
+                    dstOffset = androidx.compose.ui.unit.IntOffset(rect.left.toInt(), rect.top.toInt()),
+                    dstSize = androidx.compose.ui.unit.IntSize(rect.width.toInt().coerceAtLeast(1), rect.height.toInt().coerceAtLeast(1)))
+            }
+        }
+    }
+    }
 }
 
+private data class AlbumCoverFlight(
+    val folder: String,
+    val coverUrl: String,
+    val source: GalleryOrigin,
+    val bitmap: Bitmap,
+    val startBounds: Rect,
+)
+
 @Composable
-private fun FolderCard(album: MediaAlbum, columns: Int, enabled: Boolean, onClick: () -> Unit) {
-    val context = LocalContext.current
+private fun FolderCard(album: MediaAlbum, columns: Int, origin: GalleryOrigin, enabled: Boolean, onClick: () -> Unit) {
     val cover = album.cover
-    val request = remember(context, cover) {
-        ImageRequest.Builder(context).data(cover.thumbnailUrl)
-            .setParameter("sourceVersion", cover.version, cover.version).build()
-    }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .lucentClick(enabled = enabled, onClick = onClick),
@@ -845,9 +952,10 @@ private fun FolderCard(album: MediaAlbum, columns: Int, enabled: Boolean, onClic
             Modifier.fillMaxWidth().aspectRatio(if (columns == 1) 1.7f else 1f)
                 .clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow),
         ) {
-            AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            if (cover.video) Icon(Icons.Outlined.PlayCircle, null,
-                Modifier.align(Alignment.BottomEnd).padding(6.dp), tint = Color.White)
+            GalleryThumbnail(
+                GalleryItems(listOf(cover)).single(), origin, Modifier.fillMaxSize(),
+                onClick = { if (enabled) onClick() },
+            )
         }
         Text(album.name, Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 8.dp),
             style = if (columns >= 4) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge,

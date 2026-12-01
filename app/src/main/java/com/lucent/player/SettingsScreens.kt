@@ -42,6 +42,7 @@ internal fun SettingsHome(prefs: AlbumPreferences, access: MediaAccess, lock: Ap
     SettingsScaffold("设置", onBack) {
         // Personalisation and music belong to one concise action group.
         LucentSection("偏好与功能") {
+            LucentRow("默认打开位置", prefs.defaultTab.label, Icons.Outlined.Home, onClick = { open("defaultTab") })
             LucentRow("个性化", icon = Icons.Outlined.Palette, onClick = { open("appearance") })
             LucentRow("音乐播放器", icon = Icons.Outlined.LibraryMusic, onClick = { open("musicSettings") })
             LucentRow("媒体库", if (access.full) "媒体权限和文件夹规则" else "管理授权和文件夹规则",
@@ -52,6 +53,19 @@ internal fun SettingsHome(prefs: AlbumPreferences, access: MediaAccess, lock: Ap
             LucentToggle("截图保护", prefs.privacy, prefs::updatePrivacy, "禁止截图及最近任务预览")
         }
         LucentSection("关于与支持") { LucentRow("关于 Lucent Player", icon = Icons.Outlined.Info, onClick = { open("about") }) }
+    }
+}
+
+@Composable
+internal fun DefaultTabSettingsPage(prefs: AlbumPreferences, onBack: () -> Unit) {
+    SettingsScaffold("默认打开位置", onBack) {
+        LucentSection("启动时显示") {
+            LibraryTab.entries.forEach { tab ->
+                LucentOptionRow(tab.label, selected = prefs.defaultTab == tab) {
+                    prefs.updateDefaultTab(tab)
+                }
+            }
+        }
     }
 }
 

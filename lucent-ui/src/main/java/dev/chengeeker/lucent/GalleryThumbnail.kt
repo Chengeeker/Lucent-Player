@@ -26,13 +26,16 @@ import dev.chengeeker.lucent.review.*
 
 /** Keep this source mounted underneath the gallery until its return flight completes. */
 @Composable
-fun GalleryThumbnail(media: GalleryMedia, source: GalleryOrigin, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+fun GalleryThumbnail(media: GalleryMedia, source: GalleryOrigin, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, motionPhoto: Boolean = false, onClick: () -> Unit) {
     val context = LocalContext.current
     val thumbnailUrl = media.preview.ifBlank { media.url }
     // Constraints select a thumbnail-sized decode of the source.
     val request = remember(context, thumbnailUrl, media.sourceVersion) { media.imageRequest(context, thumbnailUrl) }
     var loading by remember(request) { mutableStateOf(true) }
     var failed by remember(request) { mutableStateOf(false) }
+    LaunchedEffect(media.hdrKey, media.localSource, media.video) {
+        if (media.localSource && media.video.isBlank()) GalleryHdrRegistry.inspectLocalImage(context, media)
+    }
     Box(modifier.onGloballyPositioned { source.coordinates = it }
         .clip(RoundedCornerShape(source.radius))
         // Hide only the drawing; the source must still consume taps during a fast return/reopen.
@@ -51,6 +54,13 @@ fun GalleryThumbnail(media: GalleryMedia, source: GalleryOrigin, modifier: Modif
             })
         if (loading && !media.localSource && media.url.isNotBlank()) CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp)
         if (failed && media.video.isBlank()) Icon(Icons.Outlined.BrokenImage, "图片加载失败，点击打开后重试", Modifier.align(Alignment.Center).size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (motionPhoto) Text(
+            "实况",
+            Modifier.align(Alignment.TopStart).padding(6.dp)
+                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .58f), RoundedCornerShape(5.dp))
+                .padding(horizontal = 5.dp, vertical = 2.dp),
+            color = androidx.compose.ui.graphics.Color.White, fontSize = 10.sp,
+        )
         if (media.video.isNotBlank()) {
             Icon(Icons.Rounded.PlayCircle, "播放视频", Modifier.align(Alignment.Center).size(44.dp), tint = androidx.compose.ui.graphics.Color.White)
             if (media.duration.isNotBlank()) Text(media.duration,
