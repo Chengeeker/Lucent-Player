@@ -12,6 +12,10 @@ import dev.chengeeker.lucent.LucentStyle
 
 class AlbumPreferences(private val context: Context) {
     private val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+    internal var defaultTab by mutableStateOf(LibraryTab.entries.firstOrNull {
+        it.page == prefs.getString("defaultTab", "photos")
+    } ?: LibraryTab.PHOTOS)
+        private set
     var style by mutableStateOf(LucentStyle(
         mode = prefs.getString("mode", "system")?.takeIf { it in listOf("system", "light", "dark") } ?: "system",
         dynamic = prefs.getBoolean("dynamic", false), seed = prefs.getInt("seed", 0).coerceIn(0, 7),
@@ -145,6 +149,10 @@ class AlbumPreferences(private val context: Context) {
     }
     fun updateColumns(value: Int) { val v = value.coerceIn(1, 5); check(prefs.edit().putInt("columns", v).commit()); columns = v }
     fun updateFolderColumns(value: Int) { val v = value.coerceIn(1, 5); check(prefs.edit().putInt("folderColumns", v).commit()); folderColumns = v }
+    internal fun updateDefaultTab(value: LibraryTab) {
+        check(prefs.edit().putString("defaultTab", value.page).commit())
+        defaultTab = value
+    }
     fun updateShowMediaNames(value: Boolean) { check(prefs.edit().putBoolean("showMediaNames", value).commit()); showMediaNames = value }
     fun updateCompactMediaNames(value: Boolean) { check(prefs.edit().putBoolean("compactMediaNames", value).commit()); compactMediaNames = value }
     fun updateMusicMiniPlayer(value: Boolean) { check(prefs.edit().putBoolean("musicMiniPlayer", value).commit()); musicMiniPlayer = value }

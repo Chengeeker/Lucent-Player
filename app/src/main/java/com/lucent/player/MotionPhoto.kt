@@ -14,6 +14,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 internal fun hasMotionVideo(file: File, start: Long, size: Long): Boolean {
     if (start < 0 || size < 12 || start > file.length() || size > file.length() - start) return false
@@ -28,6 +30,7 @@ internal fun hasMotionVideo(file: File, start: Long, size: Long): Boolean {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MotionPhotoDetector(private val context: Context) {
     private val known = LruCache<String, Boolean>(256)
+    private val slots = Semaphore(2)
 
     suspend fun find(media: GalleryMedia): String? {
         val uri = media.url
@@ -36,6 +39,7 @@ class MotionPhotoDetector(private val context: Context) {
         if (!uri.startsWith("content://") || ext !in setOf("jpg", "jpeg", "heic", "heif", "avif")) return null
         known.get(key)?.let { return uri.takeIf { _ -> it } }
         val result = withContext(Dispatchers.IO) {
+            slots.withPermit {
             try {
                 val retriever = MetadataRetriever.Builder(context, MediaItem.fromUri(uri)).build()
                 val future = retriever.retrieveTrackGroups()
@@ -61,6 +65,7 @@ class MotionPhotoDetector(private val context: Context) {
                 } finally { future.cancel(true); retriever.close() }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null }
+            }
         }
         if (result != null) known.put(key, result)
         return uri.takeIf { result == true }
