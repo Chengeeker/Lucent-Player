@@ -6,9 +6,9 @@
 
 ## Features
 
-- **Photos and videos:** Grant media access to browse the Android media library. The viewer decodes local originals and supports zoom, video playback, and compatible HDR and motion photos.
+- **Photos and videos:** Browse photos and videos in separate tabs, with an optional combined view. The viewer decodes local originals and supports zoom, video playback, and compatible HDR and motion photos.
 - **Albums:** Browse media by device folder, with the latest photo as its cover. Set independent sort orders and choose which tab opens at launch.
-- **Media library rules:** Set separate folder allowlists or blocklists for photos, videos, and music. Folders are selected through Android's system picker, and rules include subfolders.
+- **Media library rules:** Enable photos, videos, and music independently, and set a folder allowlist or blocklist for each type. Folders are selected through Android's system picker, and rules include subfolders.
 - **Music:** Playback queues, background playback, a mini player, embedded artwork and lyrics, and matching `.lrc` files in accessible folders.
 - **Interface and privacy:** Material Design 3 and [LucentUI](https://github.com/Chengeeker/LucentUI), with themes, floating navigation, app lock, and screenshot protection.
 
