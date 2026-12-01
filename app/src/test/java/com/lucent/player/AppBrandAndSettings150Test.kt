@@ -12,22 +12,24 @@ class AppBrandAndSettings150Test {
             ?: error("Missing source: $path")
     }
 
-    @Test fun allLauncherAliasesAndAppUseTheSameNewIcon() {
+    @Test fun appUsesTheSuppliedIconAndOneLauncher() {
         val xml = appFile("src/main/AndroidManifest.xml").readText()
-        assertEquals(4, Regex("android:icon=\"@drawable/lucent_player_icon\"").findAll(xml).count())
+        assertEquals(1, Regex("android:icon=\"@drawable/lucent_player_icon\"").findAll(xml).count())
+        assertTrue(xml.contains("<category android:name=\"android.intent.category.LAUNCHER\"/>"))
+        assertFalse(xml.contains("<activity-alias"))
         assertFalse(xml.contains("@drawable/ic_album"))
         val icon = appFile("src/main/res/drawable-nodpi/lucent_player_icon.png").readBytes()
         assertTrue("PNG resource should be nonempty", icon.size > 1000)
         assertEquals("PNG", String(icon.copyOfRange(1, 4), Charsets.US_ASCII))
     }
 
-    @Test fun aboutAndInternalPreviewUseNewBrandWithFitNotCrop() {
+    @Test fun aboutKeepsTheSelectedBrandWithFitNotCrop() {
         val about = appFile("src/main/java/com/lucent/player/AboutLucentPlayerPage.kt").readText()
         val settings = appFile("src/main/java/com/lucent/player/SettingsScreens.kt").readText()
         assertTrue(about.contains("painterResource(R.drawable.lucent_player_icon)"))
         assertTrue(about.contains("ContentScale.Fit"))
-        assertTrue(settings.contains("painter = painterResource(R.drawable.lucent_player_icon)"))
-        assertTrue(settings.contains("ContentScale.Fit"))
+        assertFalse(settings.contains("IconSettingsPage"))
+        assertFalse(settings.contains("open(\"icons\")"))
         assertFalse(about.contains("R.drawable.ic_album"))
         assertFalse(settings.contains("R.drawable.ic_album"))
     }
@@ -64,6 +66,6 @@ class AppBrandAndSettings150Test {
             it.isFile && it.readText().contains("applicationId = \"com.lucent.player\"")
         }
         val build = path.readText()
-        assertTrue(build.contains("versionCode = 7; versionName = \"1.0.0\""))
+        assertTrue(build.contains("versionCode = 9; versionName = \"1.0.0\""))
     }
 }

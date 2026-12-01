@@ -36,6 +36,11 @@ class MusicMediaAndLyricsTest {
         assertFalse(isAudioFile("music.mp3",directory=true))
         assertFalse(isAudioFile("photo.jpg"))
     }
+    @Test fun mediaStoreAlbumArtworkUriUsesTheIndexedAlbumId() {
+        assertEquals("content://media/external/audio/albums/42", mediaStoreAlbumArtworkUri("external", 42L))
+        assertNull(mediaStoreAlbumArtworkUri("external", 0L))
+    }
+
     @Test fun id3UsltIsReadWithoutSeparateLrc() {
         val tags=parseEmbeddedMusicTags(id3(
             frame("TIT2",utf8("第一首歌")),

@@ -38,7 +38,7 @@ private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", 
 private val videoExtensions = setOf("mp4", "m4v", "mov", "3gp", "3gpp", "webm", "mkv", "ts", "m2ts", "avi", "mpg", "mpeg")
 
 data class LocalMedia(val url: String, val name: String, val directory: Boolean, val version: String, val mimeType: String = "application/octet-stream", val takenAt: Long? = null, val lyricsUrl: String? = null,
-    val musicTitle: String = "", val musicArtist: String = "", val musicAlbum: String = "") {
+    val musicTitle: String = "", val musicArtist: String = "", val musicAlbum: String = "", val musicAlbumArtUri: String? = null) {
     private val extension = name.substringAfterLast('.', "").lowercase()
     val image = !directory && (mimeType.startsWith("image/") || extension in imageExtensions)
     val video = !directory && !image && (mimeType.startsWith("video/") || extension in videoExtensions)

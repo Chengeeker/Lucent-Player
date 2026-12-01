@@ -3,7 +3,6 @@ package com.lucent.player
 import android.os.Build
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import dev.chengeeker.lucent.*
 import dev.chengeeker.lucent.review.AppearanceModes
@@ -24,7 +22,6 @@ import dev.chengeeker.lucent.review.AppearancePalette
 import dev.chengeeker.lucent.review.FontSizeSetting
 import dev.chengeeker.lucent.review.FontWeightSetting
 import dev.chengeeker.lucent.review.NavigationGlassChoice
-import dev.chengeeker.lucent.review.SettingsTile
 import dev.chengeeker.lucent.review.hapticClick
 import kotlin.math.roundToInt
 
@@ -212,7 +209,6 @@ fun AppearancePage(prefs: AlbumPreferences, locked: Boolean, onBack: () -> Unit,
             LucentToggle("使用液态玻璃效果", style.glass, { prefs.updateStyle(style.copy(glass = it)) }, "应用于图片查看器和悬浮操作栏")
             if (style.glass && !locked) NavigationGlassChoice(style.translucent, hapticsEnabled = style.haptics) { prefs.updateStyle(style.copy(translucent = it)) }
         }
-        LucentSection("应用图标") { LucentRow("应用图标", icon = Icons.Outlined.AppShortcut, onClick = { open("icons") }) }
         LucentSection("屏幕显示") { LucentRow("屏幕帧率设置", if (prefs.refresh == 0) "系统默认" else "${prefs.refresh} Hz", Icons.Outlined.Speed, onClick = { open("refresh") }) }
         LucentSection("手势与动效") {
             LucentToggle("界面动画", style.motion, { prefs.updateStyle(style.copy(motion = it)) }, "跟随系统动画设置")
@@ -233,26 +229,6 @@ fun ColumnsPage(prefs: AlbumPreferences, folder: Boolean, onBack: () -> Unit) {
                     if (folder) prefs.updateFolderColumns(value) else prefs.updateColumns(value)
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun IconSettingsPage(prefs: AlbumPreferences, onBack: () -> Unit, report: (String) -> Unit) {
-    SettingsScaffold("应用图标", onBack) {
-        LucentSection("当前图标") {
-            // All historical launcher aliases share this single brand mark.
-            SettingsTile(
-                headlineContent = { Text("Lucent Player", style = MaterialTheme.typography.titleMedium) },
-                leadingContent = {
-                    Image(
-                        painter = painterResource(R.drawable.lucent_player_icon),
-                        contentDescription = "Lucent Player 当前应用图标",
-                        modifier = Modifier.size(56.dp),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                    )
-                },
-            )
         }
     }
 }

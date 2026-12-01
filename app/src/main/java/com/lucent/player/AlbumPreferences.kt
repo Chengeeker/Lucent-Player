@@ -1,9 +1,7 @@
 package com.lucent.player
 
-import android.content.Context
 import android.content.Intent
-import android.content.ComponentName
-import android.content.pm.PackageManager
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,8 +83,6 @@ class AlbumPreferences(private val context: Context) {
     var privacy by mutableStateOf(prefs.getBoolean("privacy", false))
         private set
     var refresh by mutableIntStateOf(prefs.getInt("refresh", 0))
-        private set
-    var icon by mutableIntStateOf(prefs.getInt("icon", 0).coerceIn(0, 2))
         private set
     internal var mediaFolderRules by mutableStateOf(MediaKind.entries.associateWith { kind ->
         val modeKey = prefs.getString("${kind.key}FolderListMode", null)
@@ -179,21 +175,4 @@ class AlbumPreferences(private val context: Context) {
     fun updatePredictive(value: Boolean) { check(prefs.edit().putBoolean("predictive", value).commit()); predictive = value }
     fun updatePrivacy(value: Boolean) { check(prefs.edit().putBoolean("privacy", value).commit()); privacy = value }
     fun updateRefresh(value: Int) { check(prefs.edit().putInt("refresh", value).commit()); refresh = value }
-    fun setIcon(context: Context, value: Int) {
-        require(value in 0..2)
-        val names = listOf("LauncherDefault", "LauncherLight", "LauncherDark")
-        val pm = context.packageManager
-        val previous = icon
-        fun component(index: Int) = ComponentName(context, context.packageName + "." + names[index])
-        try {
-            pm.setComponentEnabledSetting(component(value), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-            names.indices.filter { it != value }.forEach { pm.setComponentEnabledSetting(component(it), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) }
-            check(prefs.edit().putInt("icon", value).commit())
-            icon = value
-        } catch (error: Exception) {
-            runCatching { pm.setComponentEnabledSetting(component(previous), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP) }
-            throw error
-        }
-    }
-
 }

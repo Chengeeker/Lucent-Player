@@ -20,6 +20,7 @@ data class MusicTrack(
     val album: String = "",
     val artwork: ByteArray? = null,
     val lyricsUrl: String? = null,
+    val albumArtUri: String? = null,
 ) {
     val scopeId: String get() = "$url|$version"
 }
@@ -55,5 +56,5 @@ internal fun folderAudioQueue(items: List<LocalMedia>, mode: AlbumSort, descendi
             val fallback = fallbackMusicLabels(it.name)
             MusicTrack(it.url, it.version, it.name,
                 title = it.musicTitle.ifBlank { fallback.title }, artist = it.musicArtist.ifBlank { fallback.artist },
-                album = it.musicAlbum, lyricsUrl = it.lyricsUrl)
+                album = it.musicAlbum, lyricsUrl = it.lyricsUrl, albumArtUri = it.musicAlbumArtUri)
         }

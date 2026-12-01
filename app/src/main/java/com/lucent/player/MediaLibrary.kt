@@ -101,6 +101,9 @@ internal data class MediaAlbum(
     val count: Int,
 )
 
+internal fun mediaStoreAlbumArtworkUri(volume: String, albumId: Long): String? =
+    albumId.takeIf { it > 0 }?.let { "content://media/$volume/audio/albums/$it" }
+
 internal data class MediaLibrary(
     val albums: List<MediaAlbum> = emptyList(),
     val pages: Map<String, List<LocalMedia>> = emptyMap(),
@@ -245,7 +248,8 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List
                 if (visual) add(MediaStore.Images.ImageColumns.DATE_TAKEN)
                 if (visual && modern) add(MediaColumns.BUCKET_DISPLAY_NAME)
                 if (Build.VERSION.SDK_INT >= 30) add(MediaColumns.GENERATION_MODIFIED)
-                if (audio) addAll(listOf(MediaStore.Audio.AudioColumns.TITLE, MediaStore.Audio.AudioColumns.ARTIST, MediaStore.Audio.AudioColumns.ALBUM))
+                if (audio) addAll(listOf(MediaStore.Audio.AudioColumns.TITLE, MediaStore.Audio.AudioColumns.ARTIST,
+                    MediaStore.Audio.AudioColumns.ALBUM, MediaStore.Audio.AudioColumns.ALBUM_ID))
             }.toTypedArray()
             val selection = if (sidecars) "${MediaColumns.DISPLAY_NAME} LIKE ?" else null
             val args = if (sidecars) arrayOf("%.lrc") else null
@@ -256,6 +260,7 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List
                 val titleIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.TITLE)
                 val artistIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.ARTIST)
                 val albumIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.ALBUM)
+                val albumIdIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.ALBUM_ID)
                 fun audioText(column: Int): String =
                     if (column == -1) "" else cursor.getString(column)
                         ?.trim()?.takeUnless { it == MediaStore.UNKNOWN_STRING }.orEmpty()
@@ -271,6 +276,8 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List
                     val generation = if (generationIndex < 0 || cursor.isNull(generationIndex)) "" else cursor.getLong(generationIndex).toString()
                     val path = cursor.getString(5).orEmpty()
                     val volume = if (modern) cursor.getString(6) ?: MediaStore.VOLUME_EXTERNAL else "external"
+                    val albumArtUri = if (audio && albumIdIndex >= 0 && !cursor.isNull(albumIdIndex))
+                        mediaStoreAlbumArtworkUri(volume, cursor.getLong(albumIdIndex)) else null
                     val folder = if (modern) mediaFolderKey(volume, path)
                     else mediaFolderKey(volume, path.removePrefix(legacyRoot).substringBeforeLast('/', ""))
                     val bucket = if (bucketIndex < 0 || path.isBlank()) null else
@@ -282,7 +289,8 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess): List
                     } else collection
                     add(IndexedMedia(LocalMedia(ContentUris.withAppendedId(base, id).toString(), name, false,
                         "$generation|${modified ?: ""}|${size ?: ""}", mimeType = mime, takenAt = taken,
-                        musicTitle = audioText(titleIndex), musicArtist = audioText(artistIndex), musicAlbum = audioText(albumIndex)), folder, bucket))
+                        musicTitle = audioText(titleIndex), musicArtist = audioText(artistIndex), musicAlbum = audioText(albumIndex),
+                        musicAlbumArtUri = albumArtUri), folder, bucket))
                 }
             } ?: if (!sidecars) throw IOException("媒体库暂时无法读取") else Unit
         }

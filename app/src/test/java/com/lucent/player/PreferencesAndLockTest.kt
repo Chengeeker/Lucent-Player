@@ -1,8 +1,6 @@
 package com.lucent.player
 
 import android.content.Context
-import android.content.ComponentName
-import android.content.pm.PackageManager
 import androidx.lifecycle.ViewModelProvider
 import java.time.Duration
 import org.junit.Assert.*
@@ -148,19 +146,6 @@ class PreferencesAndLockTest {
         assertTrue(reloaded.compactMediaNames)
         prefs.updateColumns(5)
         assertTrue(prefs.showMediaNames) // 4-5 columns hide labels visually, not persistently
-    }
-
-    @Test fun iconSwitchKeepsOneLauncherEnabled() {
-        val prefs = AlbumPreferences(app)
-        val pm = app.packageManager
-        fun component(name: String) = ComponentName(app, app.packageName + "." + name)
-        prefs.setIcon(app, 1)
-        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, pm.getComponentEnabledSetting(component("LauncherLight")))
-        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, pm.getComponentEnabledSetting(component("LauncherDefault")))
-        assertEquals(1, AlbumPreferences(app).icon)
-        prefs.setIcon(app, 0)
-        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, pm.getComponentEnabledSetting(component("LauncherDefault")))
-        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, pm.getComponentEnabledSetting(component("LauncherLight")))
     }
 
     @Test fun pinIsSaltedAndFailuresRemainLimitedAfterReload() {

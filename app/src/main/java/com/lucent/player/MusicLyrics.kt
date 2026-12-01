@@ -1,9 +1,15 @@
 package com.lucent.player
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import android.net.Uri
+import android.os.Build
+import android.util.Size
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.charset.Charset
@@ -311,6 +317,11 @@ private fun parseFlac(bytes: ByteArray): EmbeddedMusicTags {
 }
 
 class LocalMusicMetadata(private val app: AlbumApplication) {
+    private companion object {
+        const val MAX_ARTWORK_BYTES = 768 * 1024
+        const val MAX_SOURCE_ARTWORK_BYTES = 8 * 1024 * 1024
+    }
+
     private suspend fun readPrefix(url: String, limit: Int): ByteArray? {
         val uri = Uri.parse(url)
         if (uri.scheme != "content") return null
@@ -327,8 +338,66 @@ class LocalMusicMetadata(private val app: AlbumApplication) {
         }
     }
 
+    private fun compactArtwork(bytes: ByteArray?): ByteArray? {
+        if (bytes == null || bytes.size !in 64..MAX_SOURCE_ARTWORK_BYTES) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || maxOf(bounds.outWidth, bounds.outHeight) > 32_768) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 640) sample *= 2
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+        return encodeArtwork(bitmap)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun encodeArtwork(bitmap: Bitmap): ByteArray? = try {
+        ByteArrayOutputStream().use { output ->
+            if (!bitmap.compress(Bitmap.CompressFormat.WEBP, 90, output)) null
+            else output.toByteArray().takeIf { it.size in 64..MAX_ARTWORK_BYTES }
+        }
+    } finally {
+        bitmap.recycle()
+    }
+
+    private fun platformTags(track: MusicTrack): EmbeddedMusicTags {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(app, Uri.parse(track.url))
+            EmbeddedMusicTags(
+                title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE).orEmpty(),
+                artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST).orEmpty(),
+                album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty(),
+                cover = compactArtwork(retriever.embeddedPicture),
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            EmbeddedMusicTags()
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun mediaStoreArtwork(track: MusicTrack): ByteArray? {
+        if (Build.VERSION.SDK_INT < 29) return null
+        val uri = track.albumArtUri?.let(Uri::parse) ?: return null
+        val bitmap = runCatching { app.contentResolver.loadThumbnail(uri, Size(640, 640), null) }.getOrNull()
+            ?: return null
+        return encodeArtwork(bitmap)
+    }
+
     suspend fun read(track: MusicTrack): EmbeddedMusicTags = withContext(Dispatchers.IO) {
-        readPrefix(track.url, 1024 * 1024)?.let(::parseEmbeddedMusicTags) ?: EmbeddedMusicTags()
+        val parsed = readPrefix(track.url, 1024 * 1024)?.let(::parseEmbeddedMusicTags) ?: EmbeddedMusicTags()
+        val needsPlatform = parsed.cover == null || parsed.title.isBlank() || parsed.artist.isBlank() || parsed.album.isBlank()
+        val platform = if (needsPlatform) platformTags(track) else EmbeddedMusicTags()
+        coroutineContext.ensureActive()
+        parsed.copy(
+            title = parsed.title.ifBlank { platform.title },
+            artist = parsed.artist.ifBlank { platform.artist },
+            album = parsed.album.ifBlank { platform.album },
+            cover = parsed.cover ?: platform.cover ?: mediaStoreArtwork(track),
+        )
     }
 
     suspend fun lyrics(track: MusicTrack, embedded: EmbeddedMusicTags): MusicLyrics = withContext(Dispatchers.IO) {
