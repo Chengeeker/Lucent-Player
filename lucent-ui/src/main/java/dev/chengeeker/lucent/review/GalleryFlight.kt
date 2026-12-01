@@ -94,7 +94,7 @@ internal fun GalleryFlightImage(flight: GalleryFlight, screenOrigin: Offset, pos
 }
 
 // The Lurk motion loop reverses direction without replacing the current frame.
-internal class GalleryOpeningMotion(private val scope: CoroutineScope, initial: Float) {
+class GalleryOpeningMotion(private val scope: CoroutineScope, initial: Float) {
     private var job: Job? = null
     private var onClosed: (() -> Unit)? = null
     var position by mutableFloatStateOf(initial)
@@ -131,14 +131,14 @@ internal class GalleryOpeningMotion(private val scope: CoroutineScope, initial: 
     }
 }
 
-internal fun Modifier.galleryOverlayInput(
-    target: () -> Rect?, canSwipe: () -> Boolean, hold: (Boolean) -> Unit,
+fun Modifier.galleryOverlayInput(
+    target: (Offset) -> Rect?, canSwipe: () -> Boolean, hold: (Boolean) -> Unit,
     reopen: () -> Unit, swipe: (Float) -> Unit,
 ): Modifier = pointerInput(Unit) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         if (down.isConsumed) return@awaitEachGesture
-        val landing = target()?.takeIf { it.contains(down.position) }
+        val landing = target(down.position)?.takeIf { it.contains(down.position) }
         var tap = landing != null
         var waitingSwipe = canSwipe()
         if (!tap && !waitingSwipe) return@awaitEachGesture
