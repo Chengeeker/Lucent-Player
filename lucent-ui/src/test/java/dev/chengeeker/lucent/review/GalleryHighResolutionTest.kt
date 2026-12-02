@@ -4,7 +4,10 @@ import android.graphics.Rect
 import android.media.ExifInterface
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.dp
+import dev.chengeeker.lucent.contrast
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,6 +18,27 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class GalleryHighResolutionTest {
+    @Test fun photoMenuUsesAboutHalfOfAPhoneButDoesNotStretchOnAWideWindow() {
+        assertEquals(164.dp, galleryPhotoMenuWidth(320.dp))
+        assertEquals(184.dp, galleryPhotoMenuWidth(400.dp))
+        assertEquals(196.dp, galleryPhotoMenuWidth(800.dp))
+    }
+
+    @Test fun galleryGlassMenuKeepsWhiteLabelsReadableOverABrightPhotoInBothModes() {
+        val classic = galleryMenuGlassTint(translucent = true)
+        val frosted = galleryMenuGlassTint(translucent = false)
+        assertTrue(classic.alpha < frosted.alpha)
+        assertTrue(contrast(Color.White, classic.compositeOver(Color.White)) >= 4.5f)
+        assertTrue(contrast(Color.White, frosted.compositeOver(Color.White)) >= 4.5f)
+    }
+
+    @Test fun detailsPullDismissesOnlyAfterEnoughTravelOrADownwardFling() {
+        assertFalse(finishPhotoDetailsPull(.10f, downwardFling = false))
+        assertFalse(finishPhotoDetailsPull(.01f, downwardFling = true))
+        assertTrue(finishPhotoDetailsPull(.35f, downwardFling = false))
+        assertTrue(finishPhotoDetailsPull(.10f, downwardFling = true))
+    }
+
     @Test fun originalAlreadyDecodedWaitsForTheThumbnailHandoff() {
         assertEquals(0f, galleryOriginalTargetAlpha(ready = true, handedOff = false), 0f)
         assertEquals(0f, galleryOriginalTargetAlpha(ready = false, handedOff = true), 0f)
