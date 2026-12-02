@@ -83,8 +83,13 @@ fun LucentIcon(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LucentHeader(title:String,onBack:(()->Unit)?=null,actions:@Composable RowScope.()->Unit={},onTitleDoubleTap:(()->Unit)?=null) {
- Box(Modifier.frostedBackdrop(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+fun LucentHeader(title:String,onBack:(()->Unit)?=null,actions:@Composable RowScope.()->Unit={},onTitleDoubleTap:(()->Unit)?=null,glass:Boolean=false) {
+ val background = MaterialTheme.colorScheme.background
+ val style = LocalLucentStyle.current
+ val surface = if (glass && style.glass) {
+     Modifier.galleryGlassSurface(RoundedCornerShape(0.dp), background, if (style.translucent) .70f else .92f)
+ } else Modifier.frostedBackdrop(background)
+ Box(surface.statusBarsPadding()) {
  TopAppBar(title={Text(title,Modifier.fillMaxWidth().padding(start=16.dp).then(if (onTitleDoubleTap != null) Modifier.pointerInput(onTitleDoubleTap) { detectTapGestures(onDoubleTap = { onTitleDoubleTap() }) } else Modifier),fontSize=18.sp,fontWeight=reviewWeight(FontWeight.Bold))},
  navigationIcon={if(onBack!=null)IconButton(onClick=hapticClick(onBack)){Icon(Icons.AutoMirrored.Rounded.ArrowBack,"返回")}},
  actions=actions,expandedHeight=56.dp,windowInsets=WindowInsets(0),colors=TopAppBarDefaults.topAppBarColors(containerColor=Color.Transparent))
@@ -166,7 +171,7 @@ internal fun lucentFeedbackAction(action: () -> Unit): () -> Unit {
 fun LucentGlassChoice(translucent: Boolean, onSelect: (Boolean) -> Unit) {
     var open by remember { mutableStateOf(false) }
     LucentRow(
-        "底栏玻璃样式",
+        "液态玻璃样式",
         if (translucent) "经典玻璃" else "通透磨砂",
         Icons.Rounded.BlurOn,
         onClick = { open = true },
@@ -174,7 +179,7 @@ fun LucentGlassChoice(translucent: Boolean, onSelect: (Boolean) -> Unit) {
     if (open)
         ReviewAlertDialog(
             onDismissRequest = { open = false },
-            title = { Text("底栏玻璃样式") },
+            title = { Text("液态玻璃样式") },
             text = {
                 Column {
                     listOf(true to "经典玻璃", false to "通透磨砂").forEach { (value, title) ->

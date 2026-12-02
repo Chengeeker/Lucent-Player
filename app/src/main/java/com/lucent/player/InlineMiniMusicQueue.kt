@@ -16,6 +16,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +52,7 @@ internal fun inlineMiniQueueHeight(songCount: Int, screenHeight: Dp): Dp {
  */
 @Composable
 internal fun InlineMiniMusicQueue(
+    music: LucentPlayerMusicPlayback,
     songs: List<MusicTrack>,
     selectedIndex: Int,
     tokens: MiniPlayerGlassTokens,
@@ -57,6 +61,7 @@ internal fun InlineMiniMusicQueue(
     onClose: () -> Unit,
 ) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex.coerceAtLeast(0))
+    val tags by music.discoveredTags.collectAsState()
     Column(Modifier.fillMaxWidth().height(height)) {
         Row(
             Modifier.fillMaxWidth().height(miniQueueHeaderHeight)
@@ -91,6 +96,10 @@ internal fun InlineMiniMusicQueue(
             ) {
                 itemsIndexed(songs, key = { index, song -> song.scopeId + "#" + index }) { index, song ->
                     val playing = index == selectedIndex
+                    LaunchedEffect(song.scopeId) {
+                        music.warmTags(song, updateQueue = false)
+                    }
+                    val artwork = tags[song.scopeId]?.cover ?: song.artwork
                     Row(
                         Modifier.fillMaxWidth().height(miniQueueRowHeight)
                             .clip(RoundedCornerShape(13.dp))
@@ -100,7 +109,7 @@ internal fun InlineMiniMusicQueue(
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        GreenMusicCover(song, Modifier.size(34.dp), 9.dp)
+                        GreenMusicCover(song.copy(artwork = artwork), Modifier.size(34.dp), 9.dp)
                         Spacer(Modifier.width(9.dp))
                         Column(Modifier.weight(1f)) {
                             Text(song.title, fontSize = 13.sp, lineHeight = 17.sp,

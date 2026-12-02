@@ -18,6 +18,10 @@ import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.rounded.PlayArrow
+import dev.chengeeker.lucent.review.GalleryPhotoMenu
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -68,6 +72,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import dev.chengeeker.lucent.review.recordBackdrop
+import dev.chengeeker.lucent.review.galleryGlassSurface
+import dev.chengeeker.lucent.review.LocalBackdrop
+import dev.chengeeker.lucent.review.ReviewBackdrop
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.input.pointer.pointerInput
@@ -75,6 +82,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -499,9 +508,9 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                             }
                         }
                     },
-                    photoDetails = { photo ->
+                    photoDetails = { photo, listState ->
                         val item = remember(photo.url, entries) { entries.firstOrNull { it.url == photo.url && it.image } }
-                        if (item != null) MediaProperties(item, prefs, Modifier.fillMaxSize(), inPlayer = true)
+                        if (item != null) MediaProperties(item, prefs, Modifier.fillMaxSize(), inPlayer = true, listState = listState)
                     },
                 )
         }
@@ -627,16 +636,35 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                     revealGalleryImage(index)
             }
             val scope = rememberCoroutineScope()
-            var moreOpen by remember { mutableStateOf(false) }
-            var columnsOpen by remember { mutableStateOf(false) }
-            var sortOpen by remember { mutableStateOf(false) }
+            val menuState = remember { MutableTransitionState(false) }
+            var menuPage by remember { mutableStateOf(BrowseMenu.More) }
+            fun openMenu(page: BrowseMenu) {
+                menuPage = page
+                menuState.targetState = true
+            }
+            LaunchedEffect(location) { menuState.targetState = false }
+            BackHandler(enabled = path == location && canHandleAlbumBack && (menuState.currentState || menuState.targetState)) {
+                menuState.targetState = false
+            }
             val pressTick = reviewHaptic(ReviewHapticKind.LONG_PRESS)
             val audioTapTick = reviewHaptic()
             val selectionTick = reviewHaptic(ReviewHapticKind.SELECTION)
             val titleTick = reviewHaptic()
+            val glass = LocalLucentStyle.current.glass
+            val musicGlass = musicPage && glass
+            val headerHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 56.dp
+            val musicBackdrop = if (musicGlass) {
+                val layer = rememberGraphicsLayer()
+                remember(layer) { ReviewBackdrop(layer) }
+            } else null
             Box(Modifier.fillMaxSize().then(pageMotion)) {
+            if (musicBackdrop != null) {
+                // Sample the page behind the cards without recording the scrolling list.
+                Box(Modifier.matchParentSize().recordBackdrop(musicBackdrop)
+                    .background(MaterialTheme.colorScheme.background))
+            }
             BackdropHost(overlay = {
-                LucentHeader(if (selecting) "已选择 ${selected.size} 项" else title,
+                LucentHeader(if (selecting) "已选择 ${selected.size} 项" else title, glass = true,
                     onBack = if (path.album != null) ({ if (path == location) closeAlbum() }) else null,
                     onTitleDoubleTap = { titleTick(); scope.launch { gridState.animateScrollToItem(0) } },
                     actions = {
@@ -647,58 +675,11 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                             if (musicDismissed) {
                                 LucentIcon(Icons.Outlined.LibraryMusic, "重新打开音乐播放器", onClick = onRestoreMusic)
                             }
-                            if (!musicPage) Box {
-                                val currentColumns = if (albumIndex) folderColumns else columns
+                            if (!musicPage) {
                                 val columnLabel = if (albumIndex) "每行图集数量" else "每行图片与视频"
-                                LucentIcon(Icons.Outlined.GridView, columnLabel, onClick = { columnsOpen = true })
-                                DropdownMenu(expanded = columnsOpen, onDismissRequest = { columnsOpen = false },
-                                    modifier = Modifier.widthIn(min = 188.dp, max = 240.dp),
-                                    shape = RoundedCornerShape(22.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                                    Text(columnLabel, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.labelMedium)
-                                    (1..5).forEach { value ->
-                                        DropdownMenuItem(text = { Text("${value} 列") },
-                                            leadingIcon = { Icon(if (currentColumns == value) Icons.Outlined.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked, null) },
-                                            onClick = hapticClick { columnsOpen = false; if (albumIndex) prefs.updateFolderColumns(value) else prefs.updateColumns(value) })
-                                    }
-                                }
+                                LucentIcon(Icons.Outlined.GridView, columnLabel, onClick = { openMenu(BrowseMenu.Columns) })
                             }
-                            Box {
-                                LucentIcon(Icons.Outlined.MoreVert, "更多", onClick = { moreOpen = true; sortOpen = false })
-                                DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false },
-                                    modifier = Modifier.widthIn(min = 208.dp, max = 240.dp),
-                                    shape = RoundedCornerShape(24.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                                    if (!albumIndex) DropdownMenuItem(text = { Text("多选") }, leadingIcon = { Icon(Icons.Outlined.Checklist, null) },
-                                        onClick = hapticClick { moreOpen = false; onSelectMode() })
-                                    DropdownMenuItem(text = { Text("刷新") }, leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
-                                        onClick = hapticClick { moreOpen = false; onRefresh() })
-                                    HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                                    DropdownMenuItem(text = { Text("排序方式") },
-                                        leadingIcon = { Icon(Icons.Outlined.Sort, null) },
-                                        trailingIcon = { Icon(Icons.Outlined.ChevronRight, "进入排序菜单") },
-                                        onClick = hapticClick { moreOpen = false; sortOpen = true })
-                                    DropdownMenuItem(text = { Text("设置") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
-                                        onClick = hapticClick { moreOpen = false; onSettings() })
-                                }
-                                DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false },
-                                    modifier = Modifier.widthIn(min = 208.dp, max = 240.dp),
-                                    shape = RoundedCornerShape(24.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                                    DropdownMenuItem(text = { Text("排序方式", style = MaterialTheme.typography.titleSmall) },
-                                        leadingIcon = { Icon(Icons.Outlined.ArrowBack, null) },
-                                        onClick = hapticClick { sortOpen = false; moreOpen = true })
-                                    HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                                    path.sortTab.sortModes.forEach { mode ->
-                                        DropdownMenuItem(text = { Text(mode.label) },
-                                            leadingIcon = { if (sort.mode == mode) Icon(Icons.Outlined.Check, null) },
-                                            trailingIcon = {
-                                                if (sort.mode == mode) Icon(
-                                                    if (sort.descending) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,
-                                                    if (sort.descending) "降序" else "升序"
-                                                )
-                                            },
-                                            onClick = hapticClick { sortOpen = false; prefs.updateLibrarySort(path.sortTab, mode) })
-                                    }
-                                }
-                            }
+                            LucentIcon(Icons.Outlined.MoreVert, "更多", onClick = { openMenu(BrowseMenu.More) })
                         }
                     })
                 // The bottom action bar is stationary: MINI rises first, then this
@@ -723,21 +704,74 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                             select = onAction,
                         )
                 }
+                if (path == location && (menuState.currentState || menuState.targetState)) {
+                    val currentColumns = if (albumIndex) folderColumns else columns
+                    val columnLabel = if (albumIndex) "每行图集数量" else "每行图片与视频"
+                    val items = when (menuPage) {
+                        BrowseMenu.More -> buildList {
+                            if (!albumIndex) add(GalleryPhotoMenuItem("多选", action = onSelectMode))
+                            add(GalleryPhotoMenuItem("刷新", action = onRefresh))
+                            add(GalleryPhotoMenuItem("排序方式", trailingIcon = { Icon(Icons.Outlined.ChevronRight, null) }) {
+                                openMenu(BrowseMenu.Sort)
+                            })
+                            add(GalleryPhotoMenuItem("设置", action = onSettings))
+                        }
+                        BrowseMenu.Columns -> (1..5).map { value ->
+                            GalleryPhotoMenuItem("${value} 列", leadingIcon = {
+                                Icon(if (currentColumns == value) Icons.Outlined.RadioButtonChecked
+                                    else Icons.Outlined.RadioButtonUnchecked, if (currentColumns == value) "已选" else null)
+                            }) {
+                                if (albumIndex) prefs.updateFolderColumns(value) else prefs.updateColumns(value)
+                            }
+                        }
+                        BrowseMenu.Sort -> listOf(
+                            GalleryPhotoMenuItem("排序方式", leadingIcon = {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回更多")
+                            }) { openMenu(BrowseMenu.More) }
+                        ) + path.sortTab.sortModes.map { mode ->
+                            GalleryPhotoMenuItem(mode.label, trailingIcon = if (sort.mode == mode) ({
+                                Icon(if (sort.descending) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,
+                                    if (sort.descending) "降序" else "升序")
+                            }) else null) { prefs.updateLibrarySort(path.sortTab, mode) }
+                        }
+                    }
+                    GalleryPhotoMenu(menuState, items,
+                        WindowInsets.statusBars.union(WindowInsets.displayCutout),
+                        WindowInsets.navigationBars,
+                        onDismiss = { menuState.targetState = false },
+                        onSelect = { action -> menuState.targetState = false; action() },
+                        paneLabel = when (menuPage) {
+                            BrowseMenu.More -> "更多"
+                            BrowseMenu.Columns -> columnLabel
+                            BrowseMenu.Sort -> "排序方式"
+                        },
+                        heading = columnLabel.takeIf { menuPage == BrowseMenu.Columns },
+                        anchorEndOffset = if (menuPage == BrowseMenu.Columns) 48.dp else 0.dp,
+                    )
+                }
             }) {
                 val mediaStart = folderItems.size + if (folderItems.isNotEmpty() && mediaItems.isNotEmpty()) 1 else 0
+                val refreshState = rememberPullToRefreshState()
+                val refreshing = loading && path == location
                 PullToRefreshBox(
-                    isRefreshing = loading && path == location,
+                    isRefreshing = refreshing,
                     onRefresh = { if (!loading && path == location) { titleTick(); onRefresh() } },
-                    modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 56.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    state = refreshState,
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(state = refreshState, isRefreshing = refreshing,
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = headerHeight))
+                    },
                 ) {
                 LazyVerticalGrid(columns = GridCells.Fixed(if (albumIndex) folderColumns else columns), state = gridState,
                     horizontalArrangement = Arrangement.spacedBy(if (albumIndex) 9.dp else 0.dp),
                     verticalArrangement = Arrangement.spacedBy(if (albumIndex) 18.dp else 0.dp),
                     modifier = Modifier.fillMaxSize().pointerInput(path, mediaItems) {
                         fun mediaAt(position: androidx.compose.ui.geometry.Offset): Int? {
+                            val y = position.y - gridState.layoutInfo.beforeContentPadding
                             val cell = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
                                 position.x >= info.offset.x && position.x < info.offset.x + info.size.width &&
-                                    position.y >= info.offset.y && position.y < info.offset.y + info.size.height
+                                    y >= info.offset.y && y < info.offset.y + info.size.height
                             } ?: return null
                             return (cell.index - mediaStart).takeIf { it in mediaItems.indices }
                         }
@@ -771,7 +805,7 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                             }
                         }
                     },
-                    contentPadding = PaddingValues(start = 13.dp, end = 13.dp, top = 13.dp,
+                    contentPadding = PaddingValues(start = 13.dp, end = 13.dp, top = 13.dp + headerHeight,
                         bottom = (if (hasMultipleTabs || selecting) 96.dp else 16.dp) + selectionBarClearance(miniVisible) +
                             WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
                     items(folderItems, key = { it.folder }) { album ->
@@ -863,7 +897,7 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                             LaunchedEffect(artworkBytes) {
                                 if (artworkBytes != null) artwork = withContext(Dispatchers.Default) { decodeMusicArtwork(artworkBytes) }
                             }
-                            LucentCard(Modifier.padding(horizontal = 3.dp, vertical = 3.dp)) {
+                            MusicLibraryCard(musicBackdrop) {
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .combinedClickable(
@@ -886,9 +920,10 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                                         Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Icon(if (selecting) {
-                                        if (item.url in selected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked
-                                    } else Icons.Outlined.PlayArrow, "播放或选择")
+                                    if (selecting) {
+                                        Icon(if (item.url in selected) Icons.Outlined.CheckCircle
+                                            else Icons.Outlined.RadioButtonUnchecked, "播放或选择")
+                                    } else Icon(Icons.Rounded.PlayArrow, "播放", Modifier.size(28.dp))
                                 }
                             }
                         }
@@ -1027,6 +1062,28 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
         }
     }
 }
+
+@Composable
+private fun MusicLibraryCard(backdrop: ReviewBackdrop?, content: @Composable () -> Unit) {
+    val spacing = Modifier.padding(3.dp)
+    if (backdrop == null) {
+        LucentCard(spacing) { content() }
+    } else {
+        val style = LocalLucentStyle.current
+        val shape = RoundedCornerShape(LucentTokens.cardRadius)
+        val color = MaterialTheme.colorScheme.surfaceContainerHigh
+        CompositionLocalProvider(
+            LocalBackdrop provides backdrop,
+            LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+        ) {
+            Box(spacing.fillMaxWidth()
+                .galleryGlassSurface(shape, color, if (style.translucent) .64f else .90f)
+                .clip(shape)) { content() }
+        }
+    }
+}
+
+private enum class BrowseMenu { More, Columns, Sort }
 
 private fun libraryTabIcon(tab: LibraryTab, active: Boolean) = when (tab) {
     LibraryTab.MIXED -> if (active) Icons.Filled.Collections else Icons.Outlined.Collections

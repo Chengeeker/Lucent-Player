@@ -69,7 +69,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
     }
 
     /** Called only by visible list rows and the active track; bounded, deduplicated. */
-    suspend fun warmTags(track: MusicTrack) {
+    suspend fun warmTags(track: MusicTrack, updateQueue: Boolean = true) {
         val key = track.scopeId
         if (metadata.value.containsKey(key)) return
         val (probe, started) = synchronized(pendingTags) {
@@ -94,7 +94,8 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
                 // Update the current card without replacing the active ExoPlayer MediaItem:
                 // replaceMediaItem() would reprepare the audio and interrupt playback.
                 val playing = mutable.value
-                if (playing.songs.any { it.scopeId == track.scopeId }) {
+                // Scrolling a queue should keep artwork in the bounded metadata cache.
+                if (updateQueue && playing.songs.any { it.scopeId == track.scopeId }) {
                     mutable.value = playing.copy(songs = playing.songs.map {
                         if (it.scopeId == track.scopeId) enriched(it) else it
                     })

@@ -34,6 +34,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -51,21 +52,31 @@ import com.kyant.backdrop.highlight.Highlight
 import dev.chengeeker.lucent.LocalLucentStyle
 import dev.chengeeker.lucent.LucentTokens
 
-data class GalleryPhotoMenuItem(val label: String, val enabled: Boolean = true, val action: () -> Unit)
+data class GalleryPhotoMenuItem(
+    val label: String,
+    val enabled: Boolean = true,
+    val leadingIcon: (@Composable () -> Unit)? = null,
+    val trailingIcon: (@Composable () -> Unit)? = null,
+    val action: () -> Unit,
+)
 
-internal fun galleryMenuGlassTint(translucent: Boolean): Color =
-    Color.Black.copy(alpha = if (translucent) .56f else .76f)
+internal fun galleryMenuGlassOpacity(translucent: Boolean): Float = if (translucent) .56f else .76f
+
+internal fun glassBaseColor(surface: Color): Color = if (surface.luminance() < .5f) Color.Black else Color.White
 
 internal fun galleryPhotoMenuWidth(screenWidth: Dp): Dp = (screenWidth * .46f).coerceIn(164.dp, 196.dp)
 
 @Composable
-internal fun BoxScope.GalleryPhotoMenu(
+fun BoxScope.GalleryPhotoMenu(
     state: MutableTransitionState<Boolean>,
     items: List<GalleryPhotoMenuItem>,
     topInsets: WindowInsets,
     bottomInsets: WindowInsets,
     onDismiss: () -> Unit,
     onSelect: (() -> Unit) -> Unit,
+    paneLabel: String = "照片操作",
+    heading: String? = null,
+    anchorEndOffset: Dp = 0.dp,
 ) {
     val style = LocalLucentStyle.current
     val close by rememberUpdatedState(onDismiss)
@@ -82,6 +93,7 @@ internal fun BoxScope.GalleryPhotoMenu(
         modifier = Modifier.align(Alignment.TopEnd)
             .windowInsetsPadding(topInsets.union(bottomInsets))
             .padding(start = 16.dp, end = 16.dp, top = 64.dp, bottom = 8.dp)
+            .padding(end = anchorEndOffset)
             .width(width),
         enter = if (style.motion) {
             scaleIn(tween(145, easing = LinearOutSlowInEasing), initialScale = .62f, transformOrigin = anchor) +
@@ -97,24 +109,32 @@ internal fun BoxScope.GalleryPhotoMenu(
     ) {
         val shape = RoundedCornerShape(LucentTokens.cardRadius)
         val focus = remember { FocusRequester() }
-        val foreground = if (style.glass) Color.White else MaterialTheme.colorScheme.onSurface
-        val colors = MenuDefaults.itemColors(textColor = foreground, disabledTextColor = foreground.copy(alpha = .38f))
+        val colorsScheme = MaterialTheme.colorScheme
+        val glassBase = glassBaseColor(colorsScheme.surface)
+        val foreground = if (!style.glass) colorsScheme.onSurface
+            else if (glassBase == Color.Black) Color.White else Color.Black
+        val colors = MenuDefaults.itemColors(textColor = foreground, leadingIconColor = foreground,
+            trailingIconColor = foreground, disabledTextColor = foreground.copy(alpha = .38f))
         val tap = reviewPulse()
         Column(
             Modifier.fillMaxWidth()
-                .galleryMenuSurface(shape)
+                .galleryGlassSurface(shape, colorsScheme.surfaceContainerHigh, galleryMenuGlassOpacity(style.translucent))
                 .clip(shape)
                 .pointerInput(Unit) { detectTapGestures { } }
-                .then(if (state.targetState) Modifier.semantics { paneTitle = "照片操作" } else Modifier.clearAndSetSemantics { })
+                .then(if (state.targetState) Modifier.semantics { paneTitle = paneLabel } else Modifier.clearAndSetSemantics { })
                 .focusRequester(focus)
                 .focusProperties { onExit = { cancelFocusChange() } }
                 .focusGroup()
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = 4.dp),
         ) {
+            if (heading != null) Text(heading, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                color = foreground, style = MaterialTheme.typography.labelMedium)
             items.forEach { item ->
                 DropdownMenuItem(
                     text = { Text(item.label) },
+                    leadingIcon = item.leadingIcon,
+                    trailingIcon = item.trailingIcon,
                     onClick = {
                         if (state.targetState) {
                             tap()
@@ -134,18 +154,20 @@ internal fun BoxScope.GalleryPhotoMenu(
 }
 
 @Composable
-private fun Modifier.galleryMenuSurface(shape: RoundedCornerShape): Modifier {
+fun Modifier.galleryGlassSurface(shape: RoundedCornerShape, solid: Color, tintAlpha: Float): Modifier {
     val style = LocalLucentStyle.current
-    if (!style.glass) return background(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
+    if (!style.glass) return background(solid, shape)
 
-    val tint = galleryMenuGlassTint(style.translucent)
     val backdrop = LocalBackdrop.current
-    if (backdrop == null) return background(Color(0xFF252525), shape)
+    if (backdrop == null) return background(solid, shape)
+    val colors = MaterialTheme.colorScheme
+    val tint = glassBaseColor(colors.surface).copy(alpha = tintAlpha)
     if (Build.VERSION.SDK_INT < 33) return clip(shape).frostedBackdrop(
         color = tint, panel = true, blur = if (style.translucent) 6.dp else 2.dp,
         panelAlpha = tint.alpha, showBorder = false,
     )
-    val source = remember(backdrop) { NavigationBackdrop(backdrop.layer, { backdrop.origin }, Color.Black) }
+    val sceneColor = colors.background
+    val source = remember(backdrop, sceneColor) { NavigationBackdrop(backdrop.layer, { backdrop.origin }, sceneColor) }
     return drawBackdrop(
         backdrop = source,
         shape = { shape },
