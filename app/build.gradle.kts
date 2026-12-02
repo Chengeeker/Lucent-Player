@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
     namespace = "com.lucent.player"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
-    defaultConfig { applicationId = "com.lucent.player"; minSdk = 26; targetSdk = 36; versionCode = 17; versionName = "1.0.4"; ndk { abiFilters += "arm64-v8a" } }
+    defaultConfig { applicationId = "com.lucent.player"; minSdk = 26; targetSdk = 36; versionCode = 20; versionName = "1.0.7"; ndk { abiFilters += "arm64-v8a" } }
     signingConfigs { create("release") { storeFile = file(providers.environmentVariable("LUCENT_PLAYER_KEYSTORE").getOrElse("missing.p12")); storePassword = providers.environmentVariable("LUCENT_PLAYER_KEY_PASSWORD").orNull; keyAlias = "infinitycm"; keyPassword = providers.environmentVariable("LUCENT_PLAYER_KEY_PASSWORD").orNull; storeType = "PKCS12" } }
     buildTypes { release { signingConfig = signingConfigs.getByName("release"); isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
@@ -15,6 +15,7 @@ dependencies {
     implementation(project(":lucent-ui"))
     implementation("io.github.kyant0:backdrop:1.0.6")
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment:1.5.4")

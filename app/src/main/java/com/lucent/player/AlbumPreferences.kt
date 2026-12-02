@@ -130,6 +130,10 @@ class AlbumPreferences(private val context: Context) {
         prefs.edit().putBoolean("mediaPermissionRequested", true).apply()
     }
 
+    internal var photoLocationPermissionRequested: Boolean
+        get() = prefs.getBoolean("photoLocationPermissionRequested", false)
+        set(value) { prefs.edit().putBoolean("photoLocationPermissionRequested", value).apply() }
+
     internal fun changeFolderListMode(kind: MediaKind, mode: FolderListMode) {
         val current = mediaFolderRules.getValue(kind)
         if (current.mode == mode) return

@@ -12,9 +12,12 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.MotionPhotosOn
 import androidx.compose.material.icons.rounded.PauseCircleOutline
@@ -58,20 +62,26 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.zIndex
 import dev.chengeeker.lucent.LucentVideo
 import dev.chengeeker.lucent.LivePhotoLayer
 import dev.chengeeker.lucent.VideoSource
@@ -90,6 +100,9 @@ import androidx.compose.ui.geometry.isSpecified
 val LocalGalleryOpenFrom = staticCompositionLocalOf<((List<GalleryMedia>, Int, Map<Int, GalleryOrigin>) -> Unit)?> { null }
 internal fun GalleryMedia.galleryPreviewUrl(): String = (if (long || (width > 0 && height.toFloat() / width > 2f)) url else preview.ifBlank { url })
     .let { if (gif) it else it }
+
+internal fun finishPhotoDetailsPull(progress: Float, downwardFling: Boolean): Boolean =
+    progress >= .30f || (progress > .05f && downwardFling)
 internal fun galleryDoubleTapScale(scale: Float, long: Boolean): Float = when {
     scale <= 1.01f -> if (long) 3.5f else 2.5f
     scale <= 3.6f -> 6f
@@ -113,7 +126,10 @@ internal fun galleryReturnVisual(pageReady: Boolean, thumbnailReady: Boolean): G
 fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, GalleryOrigin> = emptyMap(), onClose: () -> Unit, saving: Boolean = false,
     resolveMotion: (suspend (GalleryMedia) -> String?)? = null, originalLoader: GalleryOriginalLoader? = null,
     onPageSettled: (Int) -> Unit = {}, prepareReturn: suspend (Int) -> Unit = {},
-    onSave: ((GalleryMedia) -> Unit)? = null) {
+    onSave: ((GalleryMedia) -> Unit)? = null,
+    photoMenu: ((GalleryMedia) -> List<GalleryPhotoMenuItem>)? = null,
+    photoDetails: (@Composable (GalleryMedia) -> Unit)? = null,
+) {
     require(media.isNotEmpty())
     val initial = start.coerceIn(media.indices)
     val pager = rememberPagerState(initial) { media.size }
@@ -217,6 +233,63 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
         var dragFraction by remember(pager.currentPage) { mutableFloatStateOf(0f) }
 
         var showControls by remember { mutableStateOf(true) }
+        val photoMenuState = remember(item.url) { MutableTransitionState(false) }
+        val menuVisible = !photoMenuState.isIdle || photoMenuState.currentState
+        var nextMenuAction by remember(item.url) { mutableStateOf<(() -> Unit)?>(null) }
+        LaunchedEffect(menuVisible, nextMenuAction) {
+            if (!menuVisible) {
+                val action = nextMenuAction
+                nextMenuAction = null
+                action?.invoke()
+            }
+        }
+        var detailsOpen by remember(item.url) { mutableStateOf(false) }
+        var pulledDetails by remember(item.url) { mutableFloatStateOf(0f) }
+        var pullingDetails by remember(item.url) { mutableStateOf(false) }
+        val moveDetails = dev.chengeeker.lucent.LocalLucentStyle.current.motion
+        val detailProgress by animateFloatAsState(if (detailsOpen) 1f - pulledDetails else 0f,
+            if (pullingDetails || !moveDetails) snap() else tween(240, easing = galleryCurve),
+            label = "photo-details-progress")
+        val detailsVisible = detailsOpen || detailProgress > 0f
+        val photoHeight = 1f - .57f * detailProgress
+        val topInsets = WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+            .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+        val toolbarInset = topInsets.asPaddingValues().calculateTopPadding() + 68.dp
+        val photoTop = toolbarInset * detailProgress
+        val flingThreshold = with(LocalDensity.current) { 650.dp.toPx() }
+        fun pullDetails(delta: Float): Float {
+            if (!detailsOpen || (delta < 0f && pulledDetails == 0f)) return 0f
+            val travel = (viewport.height * .57f).coerceAtLeast(1f)
+            val next = (pulledDetails + delta / travel).coerceIn(0f, 1f)
+            val consumed = (next - pulledDetails) * travel
+            pullingDetails = true
+            pulledDetails = next
+            return consumed
+        }
+        fun releaseDetails(downwardFling: Boolean = false, cancelled: Boolean = false) {
+            if (detailsOpen && !cancelled && finishPhotoDetailsPull(pulledDetails, downwardFling)) detailsOpen = false
+            pulledDetails = 0f
+            pullingDetails = false
+        }
+        val pull by rememberUpdatedState(::pullDetails)
+        val release by rememberUpdatedState(::releaseDetails)
+        val detailsScroll = remember(item.url, flingThreshold) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
+                    if (source == NestedScrollSource.UserInput && available.y < 0f)
+                        Offset(0f, pull(available.y)) else Offset.Zero
+
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                    if (source == NestedScrollSource.UserInput && available.y > 0f)
+                        Offset(0f, pull(available.y)) else Offset.Zero
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (!pullingDetails) return Velocity.Zero
+                    release(available.y > flingThreshold, false)
+                    return Velocity(0f, available.y)
+                }
+            }
+        }
         var currentOriginalState by remember { mutableStateOf<GalleryHiResState?>(null) }
         var playingMotion by remember(item.url) { mutableStateOf(false) }
         var motionError by remember(item.url) { mutableStateOf(false) }
@@ -280,7 +353,15 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
             }
             onDispose { if (changed && original != null) window?.colorMode = original }
         }
-        BackHandler { if (playingMotion) playingMotion = false else close() }
+        fun back() {
+            when {
+                menuVisible -> photoMenuState.targetState = false
+                detailsOpen -> { detailsOpen = false; releaseDetails() }
+                playingMotion -> playingMotion = false
+                else -> close()
+            }
+        }
+        BackHandler { back() }
         val mediaLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
         val mediaBackdrop = remember(mediaLayer) { ReviewBackdrop(mediaLayer) }
         CompositionLocalProvider(LocalBackdrop provides mediaBackdrop) {
@@ -309,8 +390,17 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
             },
         ).graphicsLayer { alpha = if (closing && !morphing) motion.position else 1f }
             .drawBehind { drawRect(Color.Black, alpha = motion.position * (1f - dragFraction).coerceIn(0f, 1f)) }) {
-            HorizontalPager(pager, userScrollEnabled = !zoomed && !videoFullscreen && !closing && !preparingReturn && !morphing,
-                modifier = Modifier.fillMaxSize().graphicsLayer {
+            HorizontalPager(pager, userScrollEnabled = !menuVisible && !detailsVisible && !zoomed && !videoFullscreen && !closing && !preparingReturn && !morphing,
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(photoHeight)
+                    .then(if (menuVisible) Modifier.clearAndSetSemantics { } else Modifier)
+                    .pointerInput(detailsOpen) {
+                        if (detailsOpen) detectVerticalDragGestures(
+                            onDragEnd = { release(false, false) },
+                            onDragCancel = { release(false, true) },
+                            onVerticalDrag = { _, delta -> pull(delta) },
+                        )
+                    }
+                    .padding(top = photoTop).graphicsLayer {
                     alpha = when {
                         morphing -> 0f
                         animateOpening && openingImage == null && !closing -> motion.position
@@ -353,7 +443,10 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                         }
                         onDispose { pagePlanes.remove(page) }
                     }
-                    LaunchedEffect(pager.currentPage) { zoomAnimation?.cancel(); scale = 1f; pan = Offset.Zero; zoomed = false }
+                    LaunchedEffect(pager.currentPage, detailsOpen) {
+                        zoomAnimation?.cancel(); scale = 1f; pan = Offset.Zero; zoomed = false
+                        if (detailsOpen) { playingMotion = false; dragY = 0f; dragFraction = 0f }
+                    }
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                         val density = LocalDensity.current
                         val pageWidth = maxWidth; val pageHeight = maxHeight
@@ -364,8 +457,8 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                             pan = Offset((pan.x + offset.x).coerceIn(-width * (scale - 1) / 2, width * (scale - 1) / 2),
                                 (pan.y + offset.y).coerceIn(-height * (scale - 1) / 2, height * (scale - 1) / 2)); zoomed = scale > 1.01f
                         }
-                        Box(Modifier.fillMaxSize().transformable(gesture, canPan = { scale > 1f })
-                            .pointerInput(page, width, height) { detectTapGestures(onTap = { tap ->
+                        Box(Modifier.fillMaxSize().transformable(gesture, canPan = { scale > 1f }, enabled = !detailsVisible)
+                            .pointerInput(page, width, height, detailsVisible) { if (!detailsVisible) detectTapGestures(onTap = { tap ->
                                 if (tap.x >= width / 3 && tap.x < width * 2 / 3) showControls = !showControls else close()
                             }, onLongPress = { if (page == pager.currentPage && liveUrl != null) { longPressPulse(); playingMotion = true } },
                             onPress = { try { tryAwaitRelease() } finally { if (page == pager.currentPage && liveUrl != null) playingMotion = false } }, onDoubleTap = { tap ->
@@ -389,7 +482,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                                     zoomed = scale > 1.01f
                                 }
                             }) }
-                            .pointerInput(page, zoomed, closing, height) { if (!zoomed && !closing) detectVerticalDragGestures(onDragEnd = {
+                            .pointerInput(page, zoomed, closing, height, detailsVisible) { if (!zoomed && !closing && !detailsVisible) detectVerticalDragGestures(onDragEnd = {
                                 if (abs(dragY) > height * .18f) { pulse(); close() }
                                 else scope.launch { Animatable(dragY).animateTo(0f, tween(200, easing = galleryCurve)) { dragY = value; dragFraction = abs(value) / (height * .5f) } }
                             }, onDragCancel = { dragY = 0f; dragFraction = 0f }) { _, delta ->
@@ -401,8 +494,8 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                                 GalleryHighResolutionLayer(picture, highRes, scale, pan, Size(width, height),
                                     originalLoader = originalLoader,
                                     preserveHdr = picture.hdr || GalleryHdrRegistry.observeHdr(picture.hdrKey),
-                                    active = page == pager.currentPage && !morphing && !closing)
-                                if (page == pager.currentPage && liveUrl != null && !closing && !morphing)
+                                    active = page == pager.currentPage && !detailsOpen && !morphing && !closing)
+                                if (page == pager.currentPage && liveUrl != null && !detailsOpen && !closing && !morphing)
                                     LivePhotoLayer(liveUrl!!, playingMotion, onError = { playingMotion = false; motionError = true },
                                         onStopped = { playingMotion = false }, modifier = Modifier.fillMaxSize())
 
@@ -412,7 +505,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                 }
             }
             if (morphing) flight?.let { GalleryFlightImage(it, viewport.topLeft) { motion.position } }
-            val chrome = showControls && !videoFullscreen && fullyOpen && !closing && dragFraction == 0f
+            val chrome = showControls && !detailsVisible && !videoFullscreen && fullyOpen && !closing && dragFraction == 0f
             val desiredVideoThumbnail = settledItem.video.isNotBlank()
             var videoThumbnail by remember { mutableStateOf(desiredVideoThumbnail) }
             LaunchedEffect(desiredVideoThumbnail, thumbnailScrolling) {
@@ -420,16 +513,29 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
             }
             val bottomInsets = WindowInsets.navigationBarsIgnoringVisibility.union(WindowInsets.displayCutout)
                 .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
-            if (chrome) Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                GalleryGlassButton(Icons.AutoMirrored.Outlined.ArrowBack, "返回", click = ::close)
+            if (detailsVisible && photoDetails != null) {
+                Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(1f - photoHeight),
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Box(Modifier.windowInsetsPadding(bottomInsets).nestedScroll(detailsScroll)) { photoDetails(item) }
+                }
+            }
+            if (chrome || detailsOpen) Row(Modifier.fillMaxWidth().zIndex(if (menuVisible) 1f else 0f)
+                .then(if (menuVisible) Modifier.clearAndSetSemantics { } else Modifier)
+                .windowInsetsPadding(topInsets)
+                .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                GalleryGlassButton(Icons.AutoMirrored.Outlined.ArrowBack, "返回",
+                    click = { if (detailsOpen || menuVisible) back() else close() })
                 Spacer(Modifier.weight(1f))
-                if (liveUrl != null) {
+                if (detailsOpen) Text("照片属性", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                else if (liveUrl != null) {
                     val pill = RoundedCornerShape(20.dp)
                     val textColor = if (playingMotion) Color.Black else Color.White
                     val background by animateColorAsState(if (playingMotion) Color.White else Color.Black.copy(alpha = .54f), tween(250), label = "live-background")
                     val outline by animateColorAsState(if (playingMotion) Color.White else Color.White.copy(alpha = .24f), tween(250), label = "live-outline")
                     Row(Modifier.clip(pill).background(background).border(1.dp, outline, pill)
-                        .reviewClickable { playingMotion = !playingMotion; motionError = false }.padding(horizontal = 15.dp, vertical = 7.dp),
+                        .then(if (menuVisible) Modifier else Modifier.reviewClickable { playingMotion = !playingMotion; motionError = false })
+                        .padding(horizontal = 15.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Icon(if (playingMotion) Icons.Rounded.PauseCircleOutline else Icons.Rounded.PlayCircleOutline, null, Modifier.size(16.dp), tint = textColor)
                         Spacer(Modifier.width(5.dp))
@@ -439,7 +545,12 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                     Modifier.background(Color.Black.copy(alpha = .45f), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 6.dp),
                     color = Color.White, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
-                if (onSave != null) {
+                if (!detailsOpen && item.video.isBlank() && (photoMenu != null || photoDetails != null)) {
+                    GalleryGlassButton(Icons.Rounded.MoreVert, "更多",
+                        enabled = !pager.isScrollInProgress && nextMenuAction == null) {
+                        photoMenuState.targetState = !photoMenuState.targetState
+                    }
+                } else if (!detailsOpen && onSave != null) {
                     GalleryGlassButton(Icons.Rounded.Download, if (item.localSource) "另存副本" else "下载",
                         enabled = !saving, busy = saving) { onSave(item) }
                 } else Spacer(Modifier.width(48.dp))
@@ -465,6 +576,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
             }
             if (chrome && media.size > 1 && !(landscape && videoThumbnail)) GalleryThumbnails(media, pager,
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(bottomInsets)
+                    .then(if (menuVisible) Modifier.clearAndSetSemantics { } else Modifier)
                     .padding(start = 12.dp, end = 12.dp, bottom = if (videoThumbnail && videoControlsHeight > 0)
                         with(density) { videoControlsHeight.toDp() } + 8.dp else 32.dp),
                 onScrolling = { thumbnailScrolling = it }, onUserDrag = { playingMotion = false },
@@ -478,6 +590,19 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                     }
                 })
 
+            if (item.video.isBlank() && (photoMenu != null || photoDetails != null)) {
+                val items = if (menuVisible) buildList {
+                    addAll(photoMenu?.invoke(item).orEmpty())
+                    if (photoDetails != null) add(GalleryPhotoMenuItem("查看属性") { detailsOpen = true })
+                } else emptyList()
+                GalleryPhotoMenu(photoMenuState, items, topInsets, bottomInsets,
+                    onDismiss = { photoMenuState.targetState = false },
+                    onSelect = { action ->
+                        nextMenuAction = action
+                        photoMenuState.targetState = false
+                    },
+                )
+            }
 
         }
         }

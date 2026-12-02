@@ -35,10 +35,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.filled.Photo
@@ -87,6 +85,7 @@ import dev.chengeeker.lucent.*
 import dev.chengeeker.lucent.review.GalleryMedia
 import dev.chengeeker.lucent.review.GalleryOrigin
 import dev.chengeeker.lucent.review.GalleryOpeningMotion
+import dev.chengeeker.lucent.review.GalleryPhotoMenuItem
 import dev.chengeeker.lucent.review.galleryOverlayInput
 import dev.chengeeker.lucent.review.PageStack
 import dev.chengeeker.lucent.review.ReviewGallery
@@ -356,7 +355,9 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     }
     val primaryBarVisible = tabs.size > 1 && readableMedia.isNotEmpty() && !locked && routes.last().name == "root"
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Box(Modifier.fillMaxSize().recordBackdrop(miniBackdrop)) {
+        Box(Modifier.fillMaxSize()
+            .then(if (gallery != null && !locked) Modifier.clearAndSetSemantics { } else Modifier)
+            .recordBackdrop(miniBackdrop)) {
         PageStack(routes.toList()) { route ->
             when (route.name) {
                 "root" -> {
@@ -472,6 +473,14 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             modifier = Modifier.fillMaxSize(),
         )
         }
+    val runPhotoAction = rememberPhotoActions(library.albums, !locked, onChanged = { action ->
+        if (action == PhotoAction.MOVE) {
+            gallery = null
+            galleryCurrentIndex = null
+            galleryPrepareReturn = null
+        }
+        refreshLibrary()
+    }, onMessage = { message = it })
     gallery?.takeIf { !locked }?.let { (media, index) ->
                 ReviewGallery(media, index, origins,
                     onClose = {
@@ -482,32 +491,24 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                     resolveMotion = resolveMotion,
                     onPageSettled = { page -> galleryCurrentIndex = page },
                     prepareReturn = { page -> galleryPrepareReturn?.invoke(page) },
+                    photoMenu = { photo ->
+                        val item = entries.firstOrNull { it.url == photo.url && it.image }
+                        PhotoAction.entries.map { action ->
+                            GalleryPhotoMenuItem(action.label, enabled = item != null) {
+                                item?.let { runPhotoAction(action, it) }
+                            }
+                        }
+                    },
+                    photoDetails = { photo ->
+                        val item = remember(photo.url, entries) { entries.firstOrNull { it.url == photo.url && it.image } }
+                        if (item != null) MediaProperties(item, prefs, Modifier.fillMaxSize(), inPlayer = true)
+                    },
                 )
         }
     }
     message?.takeIf { !locked }?.let { LucentResult("Lucent Player", it) { message = null } }
     properties?.takeIf { !locked }?.let { items ->
-        var dimensions by remember(items) { mutableStateOf<String?>(null) }
-        LaunchedEffect(items) {
-            val item = items.singleOrNull()
-            if (item?.image == true) dimensions = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openInputStream(Uri.parse(item.url))?.use { input ->
-                        val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        android.graphics.BitmapFactory.decodeStream(input, null, opts)
-                        if (opts.outWidth > 0 && opts.outHeight > 0) "${opts.outWidth} × ${opts.outHeight}" else null
-                    }
-                }.getOrNull()
-            }
-        }
-        AlertDialog(onDismissRequest = { properties = null }, title = { Text(if (items.size == 1) "文件属性" else "已选择 ${items.size} 个文件") },
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) { items.forEach { item ->
-                val parts = item.version.split('|'); val size = parts.getOrNull(2)?.toLongOrNull()
-                Text(item.name, style = MaterialTheme.typography.titleSmall)
-                Text("格式：${item.name.substringAfterLast('.', "未知").uppercase()}\n大小：${size?.let { "${it} 字节" } ?: "未知"}\n修改时间：${modifiedTimestamp(item)?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "未知"}" +
-                    if (items.size == 1 && item.image) "\n图片尺寸：${dimensions ?: "无法读取"}" else "", style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(10.dp))
-            } } }, confirmButton = { TextButton(onClick = hapticClick { properties = null }) { Text("关闭") } })
+        FilePropertiesDialog(items, prefs) { properties = null }
     }
 
     if (legacyDeletePreview.isNotEmpty() && !locked) {
