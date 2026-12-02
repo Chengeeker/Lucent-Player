@@ -1,5 +1,6 @@
 package dev.chengeeker.lucent
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -23,37 +24,70 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import dev.chengeeker.lucent.review.*
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+
+const val PHOTO_GRID_IDLE_PARAMETER = "photoGridIdle"
 
 /** Keep this source mounted underneath the gallery until its return flight completes. */
 @Composable
-fun GalleryThumbnail(media: GalleryMedia, source: GalleryOrigin, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, motionPhoto: Boolean = false, onClick: () -> Unit) {
+fun GalleryThumbnail(
+    media: GalleryMedia, source: GalleryOrigin, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null,
+    motionPhoto: Boolean = false, previewUrl: String = "", gridIdle: StateFlow<Boolean>? = null, onClick: () -> Unit,
+) {
     val context = LocalContext.current
-    val thumbnailUrl = media.preview.ifBlank { media.url }
+    val progressive = previewUrl.isNotBlank() && media.preview.isNotBlank() && gridIdle != null
+    val thumbnailUrl = if (progressive) media.preview else previewUrl.ifBlank { media.preview.ifBlank { media.url } }
     // Constraints select a thumbnail-sized decode of the source.
     val request = remember(context, thumbnailUrl, media.sourceVersion) { media.imageRequest(context, thumbnailUrl) }
+    val sharpRequest = remember(context, progressive, previewUrl, media.sourceVersion, gridIdle) {
+        if (progressive) media.imageRequest(context, previewUrl).newBuilder()
+            .setParameter(PHOTO_GRID_IDLE_PARAMETER, gridIdle, memoryCacheKey = null).build()
+        else null
+    }
     var loading by remember(request) { mutableStateOf(true) }
     var failed by remember(request) { mutableStateOf(false) }
-    LaunchedEffect(media.hdrKey, media.localSource, media.video) {
-        if (media.localSource && media.video.isBlank()) GalleryHdrRegistry.inspectLocalImage(context, media)
+    var sharpReady by remember(sharpRequest) { mutableStateOf(false) }
+    DisposableEffect(source) {
+        onDispose {
+            source.coordinates = null
+            source.bitmap = null
+        }
+    }
+    LaunchedEffect(media.hdrKey, media.localSource, media.video, gridIdle) {
+        if (media.localSource && media.video.isBlank()) {
+            if (progressive) gridIdle?.first { it }
+            GalleryHdrRegistry.inspectLocalImage(context, media)
+        }
+    }
+    fun showBitmap(bitmap: Bitmap) {
+        source.bitmap = bitmap
+        if (media.video.isBlank() && bitmapHasHdrGainmap(bitmap)) GalleryHdrRegistry.recordHdr(media.hdrKey)
     }
     Box(modifier.onGloballyPositioned { source.coordinates = it }
         .clip(RoundedCornerShape(source.radius))
         // Hide only the drawing; the source must still consume taps during a fast return/reopen.
         .graphicsLayer { alpha = if (source.covered) 0f else 1f }
         .then(if (onLongClick == null) Modifier.lucentClick(onClick = onClick) else Modifier.combinedClickable(hapticFeedbackEnabled = false, onClick = hapticClick(onClick), onLongClick = hapticClick(onLongClick)))) {
-        if (loading && media.localSource) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow))
-        if (media.url.isNotBlank()) AsyncImage(request, media.description, Modifier.fillMaxSize(),
-            contentScale = if (source.crop) ContentScale.Crop else ContentScale.Fit,
-            onLoading = { loading = true; failed = false; source.bitmap = null },
+        val scale = if (source.crop) ContentScale.Crop else ContentScale.Fit
+        if (!sharpReady && loading && media.localSource) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow))
+        if (!sharpReady && media.url.isNotBlank()) AsyncImage(request, media.description, Modifier.fillMaxSize(),
+            contentScale = scale,
+            onLoading = { loading = true; failed = false; if (!sharpReady) source.bitmap = null },
             onError = { loading = false; failed = true },
             onSuccess = {
                 loading = false; failed = false
-                val bitmap = it.result.drawable.galleryBitmap()
-                source.bitmap = bitmap
-                if (media.video.isBlank() && bitmapHasHdrGainmap(bitmap)) GalleryHdrRegistry.recordHdr(media.hdrKey)
+                if (!sharpReady) showBitmap(it.result.drawable.galleryBitmap())
             })
+        if (sharpRequest != null) {
+            AsyncImage(sharpRequest, if (sharpReady) media.description else null, Modifier.fillMaxSize(),
+                contentScale = scale, onSuccess = {
+                    sharpReady = true
+                    showBitmap(it.result.drawable.galleryBitmap())
+                })
+        }
         if (loading && !media.localSource && media.url.isNotBlank()) CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp)
-        if (failed && media.video.isBlank()) Icon(Icons.Outlined.BrokenImage, "图片加载失败，点击打开后重试", Modifier.align(Alignment.Center).size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (failed && !sharpReady && media.video.isBlank()) Icon(Icons.Outlined.BrokenImage, "图片加载失败，点击打开后重试", Modifier.align(Alignment.Center).size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         if (motionPhoto) Text(
             "实况",
             Modifier.align(Alignment.TopStart).padding(6.dp)

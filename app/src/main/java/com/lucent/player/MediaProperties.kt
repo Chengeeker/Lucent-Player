@@ -213,23 +213,18 @@ private fun formatName(item: LocalMedia): String = when (item.mimeType.lowercase
 }
 
 @Composable
-internal fun FilePropertiesDialog(media: List<LocalMedia>, prefs: AlbumPreferences, onDismiss: () -> Unit) {
+internal fun SelectedFileProperties(media: List<LocalMedia>, prefs: AlbumPreferences) {
     val item = media.singleOrNull()
-    AlertDialog(onDismissRequest = onDismiss,
-        title = { Text(if (item == null) "已选 " + media.size + " 个文件" else "文件属性") },
-        text = {
-            if (item != null) MediaProperties(item, prefs, Modifier.heightIn(max = 500.dp))
-            else LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(media, key = { it.url }) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(it.name, style = MaterialTheme.typography.titleSmall)
-                        FileSummary(it, null)
-                        modifiedTimestamp(it)?.let { time -> PropertyValue("修改时间", dateLabel(time, precise = true)) }
-                    }
-                }
+    if (item != null) MediaProperties(item, prefs)
+    else LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        items(media, key = { it.url }) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(it.name, style = MaterialTheme.typography.titleSmall)
+                FileSummary(it, null)
+                modifiedTimestamp(it)?.let { time -> PropertyValue("修改时间", dateLabel(time, precise = true)) }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } })
+        }
+    }
 }
 
 @Composable

@@ -1,5 +1,9 @@
 package com.lucent.player
 
+import android.net.Uri
+import coil.request.Options
+import coil.size.Size
+import org.robolectric.RuntimeEnvironment
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,15 +18,41 @@ class GalleryItemsTest {
         val media = GalleryItems(listOf(photo)).single()
         assertEquals(photo.url, media.url)
         assertEquals(photo.url + "#photo-thumbnail", media.preview)
+        assertEquals(photo.url + "#photo-grid-preview", photo.gridPreviewUrl)
         assertEquals(photo.version, media.sourceVersion)
     }
 
-    @Test @Config(sdk = [28])
+    @Test @Config(sdk = [27])
     fun legacyPhotosRetainSampledOriginalDecode() {
         val photo = LocalMedia("content://media/external/images/media/8", "photo.jpg", false, "v1")
         val media = GalleryItems(listOf(photo)).single()
         assertEquals(photo.url, media.url)
         assertEquals("", media.preview)
+        assertEquals("", photo.gridPreviewUrl)
+    }
+
+    @Test fun gridDecodeCoversTheTileWithoutUpscalingOrUnboundedAllocation() {
+        assertEquals(android.util.Size(480, 360), photoGridDecodeSize(4000, 3000, 360, 360))
+        assertEquals(android.util.Size(360, 480), photoGridDecodeSize(3000, 4000, 360, 360))
+        assertEquals(android.util.Size(100, 80), photoGridDecodeSize(100, 80, 360, 360))
+        assertEquals(android.util.Size(154, 1536), photoGridDecodeSize(1000, 10000, 360, 360))
+        val gif = LocalMedia("content://media/external/images/media/8", "animated.GIF", false, "v1")
+        assertEquals("", gif.gridPreviewUrl)
+    }
+
+    @Test fun gridCacheSeparatesQualityAndTileSizes() {
+        val photo = LocalMedia("content://media/external/images/media/8", "photo.jpg", false, "v1")
+        val context = RuntimeEnvironment.getApplication()
+        val keyer = LocalPhotoPreviewKeyer()
+        val smallGrid = Options(context, size = Size(240, 240))
+        val largeGrid = Options(context, size = Size(480, 480))
+        val sharp = Uri.parse(photo.gridPreviewUrl)
+        val quick = Uri.parse(photo.thumbnailUrl)
+        assertNotNull(keyer.key(sharp, smallGrid))
+        assertEquals(keyer.key(sharp, smallGrid), keyer.key(sharp, Options(context, size = Size(240, 240))))
+        assertNotEquals(keyer.key(sharp, smallGrid), keyer.key(sharp, largeGrid))
+        assertNotEquals(keyer.key(sharp, smallGrid), keyer.key(quick, smallGrid))
+        assertNull(keyer.key(Uri.parse(photo.url), smallGrid))
     }
 
     @Test fun galleryItemsPreserveOrderIdentityAndVideoPlaybackUrl() {

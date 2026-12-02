@@ -22,6 +22,7 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
 import dev.chengeeker.lucent.review.GalleryPhotoMenu
+import dev.chengeeker.lucent.review.GalleryPropertiesPanel
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -107,6 +108,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
@@ -175,11 +180,12 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     var selecting by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
     var rangeOriginal by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var properties by remember { mutableStateOf<List<LocalMedia>?>(null) }
     val routes = remember { mutableStateListOf(ReviewRoute(0, "root")) }
     var nextKey by remember { mutableLongStateOf(1) }
     var folderError by remember { mutableStateOf<String?>(null) }
     val locked = session.locked
+    var properties by remember(locked, access) { mutableStateOf<List<LocalMedia>?>(null) }
+    val propertiesPanel = remember(locked, access) { MutableTransitionState(false) }
     val motionDetector = remember(context) { MotionPhotoDetector(context) }
     val resolveMotion: suspend (GalleryMedia) -> String? = remember(motionDetector) { { motionDetector.find(it) } }
     LaunchedEffect(tab) {
@@ -365,7 +371,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     val primaryBarVisible = tabs.size > 1 && readableMedia.isNotEmpty() && !locked && routes.last().name == "root"
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Box(Modifier.fillMaxSize()
-            .then(if (gallery != null && !locked) Modifier.clearAndSetSemantics { } else Modifier)
+            .then(if (!locked && (gallery != null || properties != null)) Modifier.clearAndSetSemantics { } else Modifier)
             .recordBackdrop(miniBackdrop)) {
         PageStack(routes.toList()) { route ->
             when (route.name) {
@@ -392,7 +398,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                         onAction = { action ->
                             val items = entries.filter { it.url in selected }
                             if (items.isNotEmpty()) when (action) {
-                                0 -> properties = items
+                                0 -> {
+                                    properties = items
+                                    propertiesPanel.targetState = true
+                                }
                                 1 -> requestDelete(items)
                             }
                         },
@@ -514,11 +523,25 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                     },
                 )
         }
+        LaunchedEffect(propertiesPanel.isIdle, propertiesPanel.targetState) {
+            if (propertiesPanel.isIdle && !propertiesPanel.targetState) properties = null
+        }
+        properties?.takeIf { !locked && gallery == null }?.let { items ->
+            val dismiss = { propertiesPanel.targetState = false }
+            BackHandler(onBack = dismiss)
+            // Sample the browsing page from the same window, excluding the panel and scrim.
+            CompositionLocalProvider(LocalBackdrop provides miniBackdrop) {
+                GalleryPropertiesPanel(
+                    propertiesPanel,
+                    if (items.size == 1) "文件属性" else "已选 ${items.size} 个文件",
+                    bottomInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                    onDismiss = dismiss,
+                ) { SelectedFileProperties(items, prefs) }
+            }
+        }
     }
     message?.takeIf { !locked }?.let { LucentResult("Lucent Player", it) { message = null } }
-    properties?.takeIf { !locked }?.let { items ->
-        FilePropertiesDialog(items, prefs) { properties = null }
-    }
 
     if (legacyDeletePreview.isNotEmpty() && !locked) {
         AlertDialog(onDismissRequest = { legacyDeletePreview = emptyList() },
@@ -616,6 +639,13 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
             }
             val sourceMap = remember(photos) { mutableMapOf<Int, GalleryOrigin>() }
             val gridState = rememberLazyGridState()
+            val gridIdle = remember(gridState) { MutableStateFlow(true) }
+            LaunchedEffect(gridState) {
+                snapshotFlow { gridState.isScrollInProgress }.collectLatest { scrolling ->
+                    if (!scrolling && !gridIdle.value) delay(100)
+                    gridIdle.value = !scrolling
+                }
+            }
             suspend fun revealGalleryImage(index: Int, ensureAnchor: Boolean = false) {
                 val target = galleryGridItemIndex(folderItems.size, photos.size, index)
                     ?: return
@@ -815,13 +845,14 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                             sortedAlbumPage(album.folder, albumMediaSort)
                         }
                         val origin = remember(album.folder) { GalleryOrigin(16.dp) }
-                        FolderCard(album, folderColumns, origin, path == location) { openAlbum(album, origin) }
+                        FolderCard(album, folderColumns, origin, path == location, gridIdle) { openAlbum(album, origin) }
                     }
                     if (folderItems.isNotEmpty() && photos.isNotEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(2.dp)) }
                     items(photos.size, key = { mediaItems[it].url }) { index ->
                         val item = mediaItems[index]
                         val albumOrigin = sourceMap.getOrPut(index) { GalleryOrigin(12.dp) }
                         val motionPhoto by produceState(false, photos[index].url, photos[index].sourceVersion, resolveMotion) {
+                            if (item.gridPreviewUrl.isNotBlank() && photos[index].preview.isNotBlank()) gridIdle.first { it }
                             value = resolveMotion(photos[index]) != null
                         }
                         val namedCard = showMediaNames && columns <= 3
@@ -848,6 +879,8 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                                         .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
                                     onLongClick = null,
                                     motionPhoto = motionPhoto,
+                                    previewUrl = item.gridPreviewUrl,
+                                    gridIdle = gridIdle,
                                     onClick = openOrSelect,
                                 )
                                 if (selecting) Icon(
@@ -1112,7 +1145,9 @@ internal fun albumPageFlightRect(start: Rect, canvas: Size, progress: Float): Re
 }
 
 @Composable
-private fun FolderCard(album: MediaAlbum, columns: Int, origin: GalleryOrigin, enabled: Boolean, onClick: () -> Unit) {
+private fun FolderCard(
+    album: MediaAlbum, columns: Int, origin: GalleryOrigin, enabled: Boolean, gridIdle: StateFlow<Boolean>, onClick: () -> Unit,
+) {
     val cover = album.cover
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
@@ -1125,6 +1160,8 @@ private fun FolderCard(album: MediaAlbum, columns: Int, origin: GalleryOrigin, e
         ) {
             GalleryThumbnail(
                 GalleryItems(listOf(cover)).single(), origin, Modifier.fillMaxSize(),
+                previewUrl = cover.gridPreviewUrl,
+                gridIdle = gridIdle,
                 onClick = { if (enabled) onClick() },
             )
         }

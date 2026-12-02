@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
     namespace = "com.lucent.player"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
-    defaultConfig { applicationId = "com.lucent.player"; minSdk = 26; targetSdk = 36; versionCode = 23; versionName = "1.0.10"; ndk { abiFilters += "arm64-v8a" } }
+    defaultConfig { applicationId = "com.lucent.player"; minSdk = 26; targetSdk = 36; versionCode = 26; versionName = "1.0.13"; ndk { abiFilters += "arm64-v8a" } }
     signingConfigs { create("release") { storeFile = file(providers.environmentVariable("LUCENT_PLAYER_KEYSTORE").getOrElse("missing.p12")); storePassword = providers.environmentVariable("LUCENT_PLAYER_KEY_PASSWORD").orNull; keyAlias = "infinitycm"; keyPassword = providers.environmentVariable("LUCENT_PLAYER_KEY_PASSWORD").orNull; storeType = "PKCS12" } }
     buildTypes { release {
         if (providers.environmentVariable("LUCENT_PLAYER_UNSIGNED_PREVIEW").orNull != "true") {
