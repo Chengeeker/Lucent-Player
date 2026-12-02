@@ -1,0 +1,44 @@
+name: Android preview
+
+on:
+  push:
+    branches:
+      - 'codex/preview-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      LUCENT_PLAYER_UNSIGNED_PREVIEW: 'true'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-37.2 build-tools;37.0.0'
+      - name: Build ARM64 preview
+        run: bash ./gradlew --no-daemon :app:verifyComposeAlignment :app:assembleRelease
+      - name: Stage APK for local signing
+        run: |
+          cp app/build/outputs/apk/release/app-release-unsigned.apk LucentPlayer-preview-unsigned.apk
+          sha256sum LucentPlayer-preview-unsigned.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LucentPlayer-preview-arm64-unsigned
+          path: |
+            LucentPlayer-preview-unsigned.apk
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

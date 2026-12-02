@@ -18,6 +18,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -231,7 +233,10 @@ internal fun FilePropertiesDialog(media: List<LocalMedia>, prefs: AlbumPreferenc
 }
 
 @Composable
-internal fun MediaProperties(item: LocalMedia, prefs: AlbumPreferences, modifier: Modifier = Modifier, inPlayer: Boolean = false) {
+internal fun MediaProperties(
+    item: LocalMedia, prefs: AlbumPreferences, modifier: Modifier = Modifier, inPlayer: Boolean = false,
+    listState: LazyListState = rememberLazyListState(),
+) {
     val context = LocalContext.current
     val location = if (item.image) rememberPhotoLocation(item, prefs) else null
     val details by produceState<MediaDetails?>(null, item) {
@@ -241,9 +246,12 @@ internal fun MediaProperties(item: LocalMedia, prefs: AlbumPreferences, modifier
     val inCameraSection = inPlayer && details?.let {
         it.camera != null || it.lens != null || it.exposure.isNotEmpty()
     } == true
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(Modifier.widthIn(max = 680.dp).fillMaxWidth(),
-            contentPadding = if (inPlayer) PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 22.dp) else PaddingValues(bottom = 4.dp),
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        val sidePadding = 20.dp + (maxWidth - 680.dp).coerceAtLeast(0.dp) / 2
+        // Even a short metadata list must start nested scroll from the empty panel area.
+        val listModifier = if (inPlayer) Modifier.fillMaxSize() else Modifier.widthIn(max = 680.dp).fillMaxWidth()
+        LazyColumn(listModifier, state = listState,
+            contentPadding = if (inPlayer) PaddingValues(start = sidePadding, end = sidePadding, top = 18.dp, bottom = 22.dp) else PaddingValues(bottom = 4.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {

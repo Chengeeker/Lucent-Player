@@ -24,19 +24,25 @@ class GalleryHighResolutionTest {
         assertEquals(196.dp, galleryPhotoMenuWidth(800.dp))
     }
 
-    @Test fun galleryGlassMenuKeepsWhiteLabelsReadableOverABrightPhotoInBothModes() {
-        val classic = galleryMenuGlassTint(translucent = true)
-        val frosted = galleryMenuGlassTint(translucent = false)
-        assertTrue(classic.alpha < frosted.alpha)
-        assertTrue(contrast(Color.White, classic.compositeOver(Color.White)) >= 4.5f)
-        assertTrue(contrast(Color.White, frosted.compositeOver(Color.White)) >= 4.5f)
+    @Test fun galleryGlassMenuKeepsLabelsReadableInBothThemesAndGlassSettings() {
+        assertEquals(Color.Black, glassBaseColor(Color(0xFF201E24)))
+        assertEquals(Color.White, glassBaseColor(Color(0xFFF9F5FC)))
+        val classic = galleryMenuGlassOpacity(translucent = true)
+        val frosted = galleryMenuGlassOpacity(translucent = false)
+        assertTrue(classic < frosted)
+        for (alpha in listOf(classic, frosted)) {
+            assertTrue(contrast(Color.White, Color.Black.copy(alpha = alpha).compositeOver(Color.White)) >= 4.5f)
+            assertTrue(contrast(Color.Black, Color.White.copy(alpha = alpha).compositeOver(Color.Black)) >= 4.5f)
+        }
     }
 
     @Test fun detailsPullDismissesOnlyAfterEnoughTravelOrADownwardFling() {
-        assertFalse(finishPhotoDetailsPull(.10f, downwardFling = false))
-        assertFalse(finishPhotoDetailsPull(.01f, downwardFling = true))
-        assertTrue(finishPhotoDetailsPull(.35f, downwardFling = false))
-        assertTrue(finishPhotoDetailsPull(.10f, downwardFling = true))
+        assertFalse(finishPhotoDetailsPull(.10f, 240f, 96f, downwardFling = false))
+        assertFalse(finishPhotoDetailsPull(.01f, 240f, 96f, downwardFling = true))
+        assertTrue(finishPhotoDetailsPull(.35f, 240f, 96f, downwardFling = false))
+        assertTrue(finishPhotoDetailsPull(.10f, 240f, 96f, downwardFling = true))
+        assertTrue(finishPhotoDetailsPull(.20f, 500f, 96f, downwardFling = false))
+        assertFalse(finishPhotoDetailsPull(1f, 0f, 168f, downwardFling = true))
     }
 
     @Test fun originalAlreadyDecodedWaitsForTheThumbnailHandoff() {

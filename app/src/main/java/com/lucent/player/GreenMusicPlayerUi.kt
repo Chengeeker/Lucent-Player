@@ -299,6 +299,7 @@ internal fun GreenMusicMiniPlayer(
                     ) + fadeOut(tween(140)),
                 ) {
                     InlineMiniMusicQueue(
+                        music = music,
                         songs = state.songs,
                         selectedIndex = state.index,
                         tokens = glassTokens,

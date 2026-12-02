@@ -29,6 +29,9 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -51,6 +54,10 @@ import androidx.compose.material3.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -62,10 +69,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -83,6 +92,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.zIndex
 import dev.chengeeker.lucent.LucentVideo
+import dev.chengeeker.lucent.LocalLucentStyle
+import dev.chengeeker.lucent.LucentTokens
 import dev.chengeeker.lucent.LivePhotoLayer
 import dev.chengeeker.lucent.VideoSource
 import androidx.compose.ui.platform.LocalView
@@ -101,8 +112,8 @@ val LocalGalleryOpenFrom = staticCompositionLocalOf<((List<GalleryMedia>, Int, M
 internal fun GalleryMedia.galleryPreviewUrl(): String = (if (long || (width > 0 && height.toFloat() / width > 2f)) url else preview.ifBlank { url })
     .let { if (gif) it else it }
 
-internal fun finishPhotoDetailsPull(progress: Float, downwardFling: Boolean): Boolean =
-    progress >= .30f || (progress > .05f && downwardFling)
+internal fun finishPhotoDetailsPull(progress: Float, travel: Float, dismissDistance: Float, downwardFling: Boolean): Boolean =
+    travel > 0f && (progress >= minOf(.30f, dismissDistance / travel) || (progress > .05f && downwardFling))
 internal fun galleryDoubleTapScale(scale: Float, long: Boolean): Float = when {
     scale <= 1.01f -> if (long) 3.5f else 2.5f
     scale <= 3.6f -> 6f
@@ -128,7 +139,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
     onPageSettled: (Int) -> Unit = {}, prepareReturn: suspend (Int) -> Unit = {},
     onSave: ((GalleryMedia) -> Unit)? = null,
     photoMenu: ((GalleryMedia) -> List<GalleryPhotoMenuItem>)? = null,
-    photoDetails: (@Composable (GalleryMedia) -> Unit)? = null,
+    photoDetails: (@Composable (GalleryMedia, LazyListState) -> Unit)? = null,
 ) {
     require(media.isNotEmpty())
     val initial = start.coerceIn(media.indices)
@@ -246,28 +257,36 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
         var detailsOpen by remember(item.url) { mutableStateOf(false) }
         var pulledDetails by remember(item.url) { mutableFloatStateOf(0f) }
         var pullingDetails by remember(item.url) { mutableStateOf(false) }
+        var viewerHeight by remember { mutableIntStateOf(0) }
         val moveDetails = dev.chengeeker.lucent.LocalLucentStyle.current.motion
         val detailProgress by animateFloatAsState(if (detailsOpen) 1f - pulledDetails else 0f,
             if (pullingDetails || !moveDetails) snap() else tween(240, easing = galleryCurve),
             label = "photo-details-progress")
         val detailsVisible = detailsOpen || detailProgress > 0f
+        val detailsList = remember(item.url, detailsVisible) { LazyListState() }
+        var directDetailsPull by remember(item.url) { mutableStateOf(false) }
         val photoHeight = 1f - .57f * detailProgress
         val topInsets = WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout)
             .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
         val toolbarInset = topInsets.asPaddingValues().calculateTopPadding() + 68.dp
         val photoTop = toolbarInset * detailProgress
+        val view = LocalView.current
+        val windowHeight = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
         val flingThreshold = with(LocalDensity.current) { 650.dp.toPx() }
+        val dismissDistance = with(LocalDensity.current) { 96.dp.toPx() }
+        fun detailsTravel() = (viewerHeight.takeIf { it > 0 } ?: view.height.takeIf { it > 0 } ?: windowHeight) * .57f
         fun pullDetails(delta: Float): Float {
-            if (!detailsOpen || (delta < 0f && pulledDetails == 0f)) return 0f
-            val travel = (viewport.height * .57f).coerceAtLeast(1f)
-            val next = (pulledDetails + delta / travel).coerceIn(0f, 1f)
-            val consumed = (next - pulledDetails) * travel
+            val detailsTravel = detailsTravel()
+            if (!detailsOpen || detailsTravel <= 0f || (delta < 0f && pulledDetails == 0f)) return 0f
+            val next = (pulledDetails + delta / detailsTravel).coerceIn(0f, 1f)
+            val consumed = (next - pulledDetails) * detailsTravel
             pullingDetails = true
             pulledDetails = next
             return consumed
         }
         fun releaseDetails(downwardFling: Boolean = false, cancelled: Boolean = false) {
-            if (detailsOpen && !cancelled && finishPhotoDetailsPull(pulledDetails, downwardFling)) detailsOpen = false
+            if (detailsOpen && !cancelled &&
+                finishPhotoDetailsPull(pulledDetails, detailsTravel(), dismissDistance, downwardFling)) detailsOpen = false
             pulledDetails = 0f
             pullingDetails = false
         }
@@ -276,15 +295,15 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
         val detailsScroll = remember(item.url, flingThreshold) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
-                    if (source == NestedScrollSource.UserInput && available.y < 0f)
+                    if (!directDetailsPull && source == NestedScrollSource.UserInput && available.y < 0f)
                         Offset(0f, pull(available.y)) else Offset.Zero
 
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
-                    if (source == NestedScrollSource.UserInput && available.y > 0f)
+                    if (!directDetailsPull && source == NestedScrollSource.UserInput && available.y > 0f)
                         Offset(0f, pull(available.y)) else Offset.Zero
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (!pullingDetails) return Velocity.Zero
+                    if (directDetailsPull || !pullingDetails) return Velocity.Zero
                     release(available.y > flingThreshold, false)
                     return Velocity(0f, available.y)
                 }
@@ -308,7 +327,6 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
 
         val density = LocalDensity.current
         val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val view = LocalView.current
         val window = if (inDialog) (view.parent as? DialogWindowProvider)?.window else LocalActivity.current?.window
         DisposableEffect(window, inDialog) {
             if (inDialog) window?.apply {
@@ -365,7 +383,8 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
         val mediaLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
         val mediaBackdrop = remember(mediaLayer) { ReviewBackdrop(mediaLayer) }
         CompositionLocalProvider(LocalBackdrop provides mediaBackdrop) {
-        Box(Modifier.fillMaxSize().onGloballyPositioned { coordinates ->
+        // Local gesture geometry is valid even when positionOnScreen() is unavailable.
+        Box(Modifier.fillMaxSize().onSizeChanged { viewerHeight = it.height }.onGloballyPositioned { coordinates ->
             val position = coordinates.positionOnScreen()
             if (!position.isSpecified) return@onGloballyPositioned
             viewport = Rect(position, Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()))
@@ -390,6 +409,8 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
             },
         ).graphicsLayer { alpha = if (closing && !morphing) motion.position else 1f }
             .drawBehind { drawRect(Color.Black, alpha = motion.position * (1f - dragFraction).coerceIn(0f, 1f)) }) {
+            // Record the padded photo in viewport coordinates so the lens sees the same gap as the screen.
+            Box(Modifier.fillMaxSize().clipToBounds().recordBackdrop(mediaBackdrop)) {
             HorizontalPager(pager, userScrollEnabled = !menuVisible && !detailsVisible && !zoomed && !videoFullscreen && !closing && !preparingReturn && !morphing,
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(photoHeight)
                     .then(if (menuVisible) Modifier.clearAndSetSemantics { } else Modifier)
@@ -406,7 +427,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                         animateOpening && openingImage == null && !closing -> motion.position
                         else -> 1f
                     }
-                }.recordBackdrop(mediaBackdrop), beyondViewportPageCount = 0) { page ->
+                }, beyondViewportPageCount = 0) { page ->
                 val picture = media[page]
                 if (picture.video.isNotBlank()) {
                     if (page == pager.settledPage && !pager.isScrollInProgress && !closing) key(picture.video) {
@@ -504,6 +525,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                     }
                 }
             }
+            }
             if (morphing) flight?.let { GalleryFlightImage(it, viewport.topLeft) { motion.position } }
             val chrome = showControls && !detailsVisible && !videoFullscreen && fullyOpen && !closing && dragFraction == 0f
             val desiredVideoThumbnail = settledItem.video.isNotBlank()
@@ -514,10 +536,58 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
             val bottomInsets = WindowInsets.navigationBarsIgnoringVisibility.union(WindowInsets.displayCutout)
                 .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
             if (detailsVisible && photoDetails != null) {
-                Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(1f - photoHeight),
-                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Box(Modifier.windowInsetsPadding(bottomInsets).nestedScroll(detailsScroll)) { photoDetails(item) }
+                val shape = RoundedCornerShape(topStart = LucentTokens.cardRadius, topEnd = LucentTokens.cardRadius)
+                val style = LocalLucentStyle.current
+                val solid = MaterialTheme.colorScheme.surfaceContainer
+                val overlap = if (style.glass && viewerHeight > 0)
+                    with(density) { 20.dp.toPx() } / viewerHeight else 0f
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .fillMaxHeight((.57f + overlap).coerceAtMost(1f))
+                    .pointerInput(detailsOpen, detailsList) {
+                        if (!detailsOpen) return@pointerInput
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            if (detailsList.canScrollBackward) return@awaitEachGesture
+                            val slop = viewConfiguration.touchSlop
+                            try {
+                                do {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (event.changes.any { it.id != down.id && it.pressed }) break
+                                    if (!directDetailsPull) {
+                                        val offset = change.position - down.position
+                                        if (offset.y < -slop || (abs(offset.x) > slop && abs(offset.x) >= abs(offset.y))) break
+                                        if (offset.y > slop) {
+                                            directDetailsPull = true
+                                            pull(offset.y - slop)
+                                        }
+                                    } else {
+                                        pull(change.position.y - change.previousPosition.y)
+                                    }
+                                    if (directDetailsPull) {
+                                        change.consume()
+                                        if (!change.pressed) {
+                                            release(false, false)
+                                            directDetailsPull = false
+                                        }
+                                    }
+                                } while (change.pressed)
+                            } finally {
+                                if (directDetailsPull) {
+                                    release(false, true)
+                                    directDetailsPull = false
+                                }
+                            }
+                        }
+                    }
+                    // Move the drawing without moving the scroll input's origin during a drag.
+                    .drawWithContent {
+                        val shift = size.height * (1f - detailProgress)
+                        clipRect { translate(top = shift) { this@drawWithContent.drawContent() } }
+                    }
+                    .galleryGlassSurface(shape, solid, if (style.translucent) .76f else .92f)
+                    .clip(shape).windowInsetsPadding(bottomInsets).nestedScroll(detailsScroll)) {
+                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) { photoDetails(item, detailsList) }
                 }
             }
             if (chrome || detailsOpen) Row(Modifier.fillMaxWidth().zIndex(if (menuVisible) 1f else 0f)
