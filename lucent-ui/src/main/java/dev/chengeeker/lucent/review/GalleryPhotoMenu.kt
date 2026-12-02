@@ -64,6 +64,13 @@ internal fun galleryMenuGlassOpacity(translucent: Boolean): Float = if (transluc
 
 internal fun glassBaseColor(surface: Color): Color = if (surface.luminance() < .5f) Color.Black else Color.White
 
+@Composable
+internal fun galleryGlassForeground(): Color {
+    val colors = MaterialTheme.colorScheme
+    if (!LocalLucentStyle.current.glass || LocalBackdrop.current == null) return colors.onSurface
+    return if (glassBaseColor(colors.surface) == Color.Black) Color.White else Color.Black
+}
+
 internal fun galleryPhotoMenuWidth(screenWidth: Dp): Dp = (screenWidth * .46f).coerceIn(164.dp, 196.dp)
 
 @Composable
@@ -110,9 +117,7 @@ fun BoxScope.GalleryPhotoMenu(
         val shape = RoundedCornerShape(LucentTokens.cardRadius)
         val focus = remember { FocusRequester() }
         val colorsScheme = MaterialTheme.colorScheme
-        val glassBase = glassBaseColor(colorsScheme.surface)
-        val foreground = if (!style.glass) colorsScheme.onSurface
-            else if (glassBase == Color.Black) Color.White else Color.Black
+        val foreground = galleryGlassForeground()
         val colors = MenuDefaults.itemColors(textColor = foreground, leadingIconColor = foreground,
             trailingIconColor = foreground, disabledTextColor = foreground.copy(alpha = .38f))
         val tap = reviewPulse()
