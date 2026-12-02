@@ -33,10 +33,12 @@ class GalleryHighResolutionTest {
     }
 
     @Test fun detailsPullDismissesOnlyAfterEnoughTravelOrADownwardFling() {
-        assertFalse(finishPhotoDetailsPull(.10f, downwardFling = false))
-        assertFalse(finishPhotoDetailsPull(.01f, downwardFling = true))
-        assertTrue(finishPhotoDetailsPull(.35f, downwardFling = false))
-        assertTrue(finishPhotoDetailsPull(.10f, downwardFling = true))
+        assertFalse(finishPhotoDetailsPull(.10f, 240f, 96f, downwardFling = false))
+        assertFalse(finishPhotoDetailsPull(.01f, 240f, 96f, downwardFling = true))
+        assertTrue(finishPhotoDetailsPull(.35f, 240f, 96f, downwardFling = false))
+        assertTrue(finishPhotoDetailsPull(.10f, 240f, 96f, downwardFling = true))
+        assertTrue(finishPhotoDetailsPull(.20f, 500f, 96f, downwardFling = false))
+        assertFalse(finishPhotoDetailsPull(1f, 0f, 168f, downwardFling = true))
     }
 
     @Test fun originalAlreadyDecodedWaitsForTheThumbnailHandoff() {

@@ -102,7 +102,7 @@ internal fun BoxScope.GalleryPhotoMenu(
         val tap = reviewPulse()
         Column(
             Modifier.fillMaxWidth()
-                .galleryMenuSurface(shape)
+                .galleryGlassSurface(shape, MaterialTheme.colorScheme.surfaceContainerHigh, galleryMenuGlassTint(style.translucent))
                 .clip(shape)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .then(if (state.targetState) Modifier.semantics { paneTitle = "照片操作" } else Modifier.clearAndSetSemantics { })
@@ -134,13 +134,12 @@ internal fun BoxScope.GalleryPhotoMenu(
 }
 
 @Composable
-private fun Modifier.galleryMenuSurface(shape: RoundedCornerShape): Modifier {
+fun Modifier.galleryGlassSurface(shape: RoundedCornerShape, solid: Color, tint: Color): Modifier {
     val style = LocalLucentStyle.current
-    if (!style.glass) return background(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
+    if (!style.glass) return background(solid, shape)
 
-    val tint = galleryMenuGlassTint(style.translucent)
     val backdrop = LocalBackdrop.current
-    if (backdrop == null) return background(Color(0xFF252525), shape)
+    if (backdrop == null) return background(solid, shape)
     if (Build.VERSION.SDK_INT < 33) return clip(shape).frostedBackdrop(
         color = tint, panel = true, blur = if (style.translucent) 6.dp else 2.dp,
         panelAlpha = tint.alpha, showBorder = false,

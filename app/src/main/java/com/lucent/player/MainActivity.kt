@@ -68,6 +68,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import dev.chengeeker.lucent.review.recordBackdrop
+import dev.chengeeker.lucent.review.galleryGlassSurface
+import dev.chengeeker.lucent.review.LocalBackdrop
+import dev.chengeeker.lucent.review.ReviewBackdrop
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.input.pointer.pointerInput
@@ -499,9 +502,9 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                             }
                         }
                     },
-                    photoDetails = { photo ->
+                    photoDetails = { photo, listState ->
                         val item = remember(photo.url, entries) { entries.firstOrNull { it.url == photo.url && it.image } }
-                        if (item != null) MediaProperties(item, prefs, Modifier.fillMaxSize(), inPlayer = true)
+                        if (item != null) MediaProperties(item, prefs, Modifier.fillMaxSize(), inPlayer = true, listState = listState)
                     },
                 )
         }
@@ -634,7 +637,17 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
             val audioTapTick = reviewHaptic()
             val selectionTick = reviewHaptic(ReviewHapticKind.SELECTION)
             val titleTick = reviewHaptic()
+            val musicGlass = musicPage && LocalLucentStyle.current.glass
+            val musicBackdrop = if (musicGlass) {
+                val layer = rememberGraphicsLayer()
+                remember(layer) { ReviewBackdrop(layer) }
+            } else null
             Box(Modifier.fillMaxSize().then(pageMotion)) {
+            if (musicBackdrop != null) {
+                // Sample the page behind the cards without recording the scrolling list.
+                Box(Modifier.matchParentSize().recordBackdrop(musicBackdrop)
+                    .background(MaterialTheme.colorScheme.background))
+            }
             BackdropHost(overlay = {
                 LucentHeader(if (selecting) "已选择 ${selected.size} 项" else title,
                     onBack = if (path.album != null) ({ if (path == location) closeAlbum() }) else null,
@@ -863,7 +876,7 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                             LaunchedEffect(artworkBytes) {
                                 if (artworkBytes != null) artwork = withContext(Dispatchers.Default) { decodeMusicArtwork(artworkBytes) }
                             }
-                            LucentCard(Modifier.padding(horizontal = 3.dp, vertical = 3.dp)) {
+                            MusicLibraryCard(musicBackdrop) {
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .combinedClickable(
@@ -1024,6 +1037,26 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                     renderPage(detail, detailMotion, ::closeAlbum) { _, _ -> }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MusicLibraryCard(backdrop: ReviewBackdrop?, content: @Composable () -> Unit) {
+    val spacing = Modifier.padding(3.dp)
+    if (backdrop == null) {
+        LucentCard(spacing) { content() }
+    } else {
+        val style = LocalLucentStyle.current
+        val shape = RoundedCornerShape(LucentTokens.cardRadius)
+        val color = MaterialTheme.colorScheme.surfaceContainerHigh
+        CompositionLocalProvider(
+            LocalBackdrop provides backdrop,
+            LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+        ) {
+            Box(spacing.fillMaxWidth()
+                .galleryGlassSurface(shape, color, color.copy(alpha = if (style.translucent) .64f else .90f))
+                .clip(shape)) { content() }
         }
     }
 }
