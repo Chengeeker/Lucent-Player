@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.RecoverableSecurityException
 import android.content.Intent
+import android.content.ClipData
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +23,7 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
 import dev.chengeeker.lucent.review.GalleryPhotoMenu
+import dev.chengeeker.lucent.review.GalleryPhotoActions
 import dev.chengeeker.lucent.review.GalleryPropertiesPanel
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -288,7 +290,18 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     var legacyDeleteRetried by rememberSaveable { mutableStateOf(false) }
     var legacyDeleted by rememberSaveable { mutableIntStateOf(0) }
     var legacyDeleteIndex by rememberSaveable { mutableIntStateOf(0) }
-    fun finishDelete(text: String? = null) {
+    var deletingGalleryPhoto by rememberSaveable { mutableStateOf<String?>(null) }
+    fun closeGallery() {
+        gallery = null
+        galleryCurrentIndex = null
+        galleryPrepareReturn = null
+    }
+    fun finishDelete(text: String? = null, deleted: Boolean = legacyDeleted > 0) {
+        deletingGalleryPhoto?.takeIf { deleted }?.let {
+            prefs.setFavoritePhoto(it, false)
+            closeGallery()
+        }
+        deletingGalleryPhoto = null
         legacyDeleteReady = false
         legacyDeleteQueue = arrayListOf()
         legacyDeleteRetried = false
@@ -299,7 +312,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     }
     val deleteMedia = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (Build.VERSION.SDK_INT >= 30) {
-            if (result.resultCode == Activity.RESULT_OK) finishDelete()
+            if (result.resultCode == Activity.RESULT_OK) finishDelete(deleted = true)
+            else deletingGalleryPhoto = null
         } else if (result.resultCode == Activity.RESULT_OK) {
             legacyDeleteRetried = true
             legacyDeleteReady = true
@@ -330,12 +344,13 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         }
         finishDelete("已删除 $legacyDeleted 个文件，${legacyDeleteQueue.size - legacyDeleted} 个未能删除。")
     }
-    fun requestDelete(items: List<LocalMedia>) {
+    fun requestDelete(items: List<LocalMedia>, fromGallery: Boolean = false) {
         if (legacyDeleteQueue.isNotEmpty()) return
         if (items.size > 2000) {
             message = "每次最多删除 2000 个文件。"
             return
         }
+        deletingGalleryPhoto = if (fromGallery) items.single().url else null
         if (Build.VERSION.SDK_INT < 30) {
             legacyDeletePreview = items
             return
@@ -344,7 +359,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             val uris = items.map { Uri.parse(it.url).also { uri -> check(isMediaItem(uri)) } }
             val request = MediaStore.createDeleteRequest(context.contentResolver, uris)
             deleteMedia.launch(IntentSenderRequest.Builder(request.intentSender).build())
-        }.onFailure { message = "无法发起删除，请检查媒体权限。" }
+        }.onFailure {
+            deletingGalleryPhoto = null
+            message = "无法发起删除，请检查媒体权限。"
+        }
     }
     val predictive = Build.VERSION.SDK_INT >= 34 && prefs.predictive && LocalLucentStyle.current.motion
     BackHandler(enabled = selecting && gallery == null && routes.size == 1) { selecting = false; selected.clear() }
@@ -394,7 +412,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                             selected.clear()
                             selected.addAll(updated)
                         },
-                        onSelectAll = { selected.clear(); selected.addAll(entries.filter { it.image || it.video || it.audio }.map { it.url }) },
+                        onSelectAll = { filtered ->
+                            selected.clear()
+                            selected.addAll((filtered ?: entries).filter { it.image || it.video || it.audio }.map { it.url })
+                        },
                         onAction = { action ->
                             val items = entries.filter { it.url in selected }
                             if (items.isNotEmpty()) when (action) {
@@ -492,20 +513,12 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         )
         }
     val runPhotoAction = rememberPhotoActions(library.albums, !locked, onChanged = { action ->
-        if (action == PhotoAction.MOVE) {
-            gallery = null
-            galleryCurrentIndex = null
-            galleryPrepareReturn = null
-        }
+        if (action == PhotoAction.MOVE) closeGallery()
         refreshLibrary()
     }, onMessage = { message = it })
     gallery?.takeIf { !locked }?.let { (media, index) ->
                 ReviewGallery(media, index, origins,
-                    onClose = {
-                        gallery = null
-                        galleryCurrentIndex = null
-                        galleryPrepareReturn = null
-                    },
+                    onClose = ::closeGallery,
                     resolveMotion = resolveMotion,
                     onPageSettled = { page -> galleryCurrentIndex = page },
                     prepareReturn = { page -> galleryPrepareReturn?.invoke(page) },
@@ -520,6 +533,28 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                     photoDetails = { photo, listState ->
                         val item = remember(photo.url, entries) { entries.firstOrNull { it.url == photo.url && it.image } }
                         if (item != null) MediaProperties(item, prefs, Modifier.fillMaxSize(), inPlayer = true, listState = listState)
+                    },
+                    photoActions = { photo ->
+                        entries.firstOrNull { it.url == photo.url && it.image }?.let { item ->
+                            val favorite = item.url in prefs.favoritePhotos
+                            GalleryPhotoActions(favorite,
+                                share = {
+                                    runCatching {
+                                        val uri = Uri.parse(item.url)
+                                        check(isMediaItem(uri, "images"))
+                                        val send = Intent(Intent.ACTION_SEND).apply {
+                                            type = item.mimeType.takeIf { it.startsWith("image/") } ?: "image/*"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            clipData = ClipData.newUri(context.contentResolver, item.name, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        activity.startActivity(Intent.createChooser(send, null))
+                                    }.onFailure { message = "无法分享这张照片。" }
+                                },
+                                toggleFavorite = { prefs.setFavoritePhoto(item.url, !favorite) },
+                                delete = { requestDelete(listOf(item), fromGallery = true) },
+                            )
+                        }
                     },
                 )
         }
@@ -544,7 +579,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     message?.takeIf { !locked }?.let { LucentResult("Lucent Player", it) { message = null } }
 
     if (legacyDeletePreview.isNotEmpty() && !locked) {
-        AlertDialog(onDismissRequest = { legacyDeletePreview = emptyList() },
+        val cancel = { legacyDeletePreview = emptyList(); deletingGalleryPhoto = null }
+        AlertDialog(onDismissRequest = cancel,
             title = { Text("删除本地文件？") },
             text = { Text("将永久删除选中的 ${legacyDeletePreview.size} 个文件，此操作无法撤销。") },
             confirmButton = {
@@ -559,7 +595,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                     else legacyDeleteReady = true
                 }) { Text("删除") }
             },
-            dismissButton = { TextButton(onClick = hapticClick { legacyDeletePreview = emptyList() }) { Text("取消") } })
+            dismissButton = { TextButton(onClick = hapticClick(cancel)) { Text("取消") } })
     }
 
 }
@@ -569,7 +605,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
 private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: AlbumPreferences,
     showMediaNames: Boolean, compactMediaNames: Boolean, resolveMotion: suspend (GalleryMedia) -> String?,
     miniVisible: Boolean, music: LucentPlayerMusicPlayback, loading: Boolean, folderError: String?, selecting: Boolean, selected: List<String>, canHandleAlbumBack: Boolean, albumBackRequest: Int, onBack: () -> Unit, onFolder: (MediaAlbum) -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit,
-    onSelection: (LocalMedia) -> Unit, onSelectMode: () -> Unit, onSelectAll: () -> Unit, onAction: (Int) -> Unit,
+    onSelection: (LocalMedia) -> Unit, onSelectMode: () -> Unit, onSelectAll: (List<LocalMedia>?) -> Unit, onAction: (Int) -> Unit,
     onRangeSelection: (List<LocalMedia>, Int, Int, Boolean) -> Unit,
     hasMultipleTabs: Boolean, readableMedia: Set<MediaKind>, onAuthorize: (Set<MediaKind>) -> Unit,
     galleryCurrentIndex: Int?,
@@ -580,6 +616,11 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     val motion = LocalLucentStyle.current.motion
     val visibleMusicTags by music.discoveredTags.collectAsState()
+    var favoritesOnly by rememberSaveable { mutableStateOf(false) }
+    var visibleFavorites by remember { mutableStateOf(prefs.favoritePhotos) }
+    LaunchedEffect(galleryCurrentIndex == null, prefs.favoritePhotos) {
+        if (galleryCurrentIndex == null) visibleFavorites = prefs.favoritePhotos
+    }
     val saveableGrid = rememberSaveableStateHolder()
     val albumSort = prefs.librarySort(LibraryTab.ALBUMS)
     var sortedAlbums by remember(library.albums) { mutableStateOf(emptyList<MediaAlbum>()) }
@@ -611,7 +652,12 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                 path.album?.let { folder -> library.albums.firstOrNull { it.folder == folder }?.name } ?: path.title
             }
             val musicPage = path.tab == LibraryTab.MUSIC
-            val list = library.pages[path.page].orEmpty()
+            val canFilterFavorites = path.tab == LibraryTab.PHOTOS || path.tab == LibraryTab.MIXED
+            val filterFavorites = canFilterFavorites && favoritesOnly
+            val pageItems = library.pages[path.page].orEmpty()
+            val list = remember(pageItems, filterFavorites, visibleFavorites) {
+                if (filterFavorites) pageItems.filter { it.url in visibleFavorites } else pageItems
+            }
             val sort = prefs.librarySort(path.sortTab)
             val columns = prefs.columns
             val folderColumns = prefs.folderColumns
@@ -694,12 +740,12 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                     .background(MaterialTheme.colorScheme.background))
             }
             BackdropHost(overlay = {
-                LucentHeader(if (selecting) "已选择 ${selected.size} 项" else title, glass = true,
+                LucentHeader(if (selecting) "已选择 ${selected.size} 项" else if (filterFavorites) "收藏照片" else title, glass = true,
                     onBack = if (path.album != null) ({ if (path == location) closeAlbum() }) else null,
                     onTitleDoubleTap = { titleTick(); scope.launch { gridState.animateScrollToItem(0) } },
                     actions = {
                         if (selecting) {
-                            LucentIcon(Icons.Outlined.SelectAll, "全选", onClick = onSelectAll)
+                            LucentIcon(Icons.Outlined.SelectAll, "全选", onClick = { onSelectAll(list.takeIf { filterFavorites }) })
                             LucentIcon(Icons.Outlined.Close, "取消选择", onClick = onSelectMode)
                         } else {
                             if (musicDismissed) {
@@ -740,6 +786,9 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                     val items = when (menuPage) {
                         BrowseMenu.More -> buildList {
                             if (!albumIndex) add(GalleryPhotoMenuItem("多选", action = onSelectMode))
+                            if (canFilterFavorites) add(GalleryPhotoMenuItem(if (filterFavorites) "显示全部" else "仅显示收藏") {
+                                favoritesOnly = !filterFavorites
+                            })
                             add(GalleryPhotoMenuItem("刷新", action = onRefresh))
                             add(GalleryPhotoMenuItem("排序方式", trailingIcon = { Icon(Icons.Outlined.ChevronRight, null) }) {
                                 openMenu(BrowseMenu.Sort)
@@ -966,6 +1015,7 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                     }
                     if (!loading && folderError == null && list.isEmpty() && (!albumIndex || library.albums.isEmpty())) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                         val emptyTitle = when {
+                            filterFavorites -> "暂无收藏照片"
                             albumIndex -> "暂无图集"
                             musicPage -> "暂无音乐"
                             path.album == null && path.tab == LibraryTab.PHOTOS -> "暂无照片"

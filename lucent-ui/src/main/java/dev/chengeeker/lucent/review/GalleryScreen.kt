@@ -15,6 +15,15 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -60,6 +69,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -81,6 +91,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -140,6 +152,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
     onSave: ((GalleryMedia) -> Unit)? = null,
     photoMenu: ((GalleryMedia) -> List<GalleryPhotoMenuItem>)? = null,
     photoDetails: (@Composable (GalleryMedia, LazyListState) -> Unit)? = null,
+    photoActions: ((GalleryMedia) -> GalleryPhotoActions?)? = null,
 ) {
     require(media.isNotEmpty())
     val initial = start.coerceIn(media.indices)
@@ -535,6 +548,18 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
             }
             val bottomInsets = WindowInsets.navigationBarsIgnoringVisibility.union(WindowInsets.displayCutout)
                 .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+            var actionsExpanded by rememberSaveable { mutableStateOf(true) }
+            val quickActions = if (item.video.isBlank() && !videoThumbnail) photoActions?.invoke(item) else null
+            val compactStrip = quickActions != null && (actionsExpanded || media.size == 1)
+            val stripBottom = if (videoThumbnail && videoControlsHeight > 0)
+                with(density) { videoControlsHeight.toDp() } + 8.dp else if (compactStrip) 12.dp else 32.dp
+            val stripPresent = media.size > 1 && !(landscape && videoThumbnail)
+            fun toggleActions(expanded: Boolean) {
+                if (actionsExpanded != expanded) {
+                    actionsExpanded = expanded
+                    pulse()
+                }
+            }
             if (detailsVisible && photoDetails != null) {
                 val shape = RoundedCornerShape(topStart = LucentTokens.cardRadius, topEnd = LucentTokens.cardRadius)
                 val style = LocalLucentStyle.current
@@ -626,15 +651,15 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                 } else Spacer(Modifier.width(48.dp))
             }
             if (chrome && hasHdr && item.video.isBlank()) HdrBadge(Modifier.align(Alignment.BottomEnd).windowInsetsPadding(bottomInsets)
-                .padding(end = 16.dp, bottom = if (media.size > 1) 110.dp else 24.dp))
+                .padding(end = 16.dp, bottom = if (compactStrip) {
+                    if (stripPresent) 124.dp else 76.dp
+                } else if (media.size > 1) 110.dp else 24.dp))
             if (motionError && chrome) Text("动态照片播放失败", Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = .7f), RoundedCornerShape(12.dp)).padding(12.dp), color = Color.White)
             // The original-file action follows the same glass preference as the top buttons.
             // Center it just above the 64dp filmstrip (or above the bottom inset when alone).
             if (chrome && item.showOriginalControl) {
                 val highResState = currentOriginalState?.takeIf { it.url == item.url }
                 val stripVisible = media.size > 1 && !(landscape && videoThumbnail)
-                val stripBottom = if (videoThumbnail && videoControlsHeight > 0)
-                    with(density) { videoControlsHeight.toDp() } + 8.dp else 32.dp
                 Box(
                     Modifier.align(Alignment.BottomCenter)
                         .windowInsetsPadding(bottomInsets)
@@ -644,21 +669,39 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                     GalleryOriginalPill(highResState, hasHdr)
                 }
             }
-            if (chrome && media.size > 1 && !(landscape && videoThumbnail)) GalleryThumbnails(media, pager,
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(bottomInsets)
+            if (chrome && (stripPresent || quickActions != null)) {
+                val bottomPadding by androidx.compose.animation.core.animateDpAsState(stripBottom,
+                    animationSpec = if (moveDetails) tween(180) else snap(), label = "gallery-bottom-inset")
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(bottomInsets)
                     .then(if (menuVisible) Modifier.clearAndSetSemantics { } else Modifier)
-                    .padding(start = 12.dp, end = 12.dp, bottom = if (videoThumbnail && videoControlsHeight > 0)
-                        with(density) { videoControlsHeight.toDp() } + 8.dp else 32.dp),
-                onScrolling = { thumbnailScrolling = it }, onUserDrag = { playingMotion = false },
-                onThumbnailReady = { index, bitmap ->
-                    if (!bitmap.isRecycled) {
-                        filmstripBitmaps[index] = bitmap
-                        if (filmstripBitmaps.size > 16) {
-                            filmstripBitmaps.keys.sortedBy { abs(it - pager.currentPage) }
-                                .drop(16).forEach { filmstripBitmaps.remove(it) }
+                    .padding(bottom = bottomPadding)) {
+                    if (stripPresent) GalleryThumbnails(media, pager, Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        compact = compactStrip,
+                        onExpandActions = if (quickActions != null && !menuVisible) ::toggleActions else null,
+                        onScrolling = { thumbnailScrolling = it }, onUserDrag = { playingMotion = false },
+                        onThumbnailReady = { index, bitmap ->
+                            if (!bitmap.isRecycled) {
+                                filmstripBitmaps[index] = bitmap
+                                if (filmstripBitmaps.size > 16) {
+                                    filmstripBitmaps.keys.sortedBy { abs(it - pager.currentPage) }
+                                        .drop(16).forEach { filmstripBitmaps.remove(it) }
+                                }
+                            }
+                        })
+                    if (quickActions != null) AnimatedVisibility(visible = compactStrip,
+                        enter = if (moveDetails) slideInVertically(tween(180)) { it } +
+                            expandVertically(tween(180), expandFrom = Alignment.Top, clip = false) + fadeIn(tween(120)) else EnterTransition.None,
+                        exit = if (moveDetails) slideOutVertically(tween(160)) { it } +
+                            shrinkVertically(tween(160), shrinkTowards = Alignment.Top, clip = false) + fadeOut(tween(115)) else ExitTransition.None,
+                    ) {
+                        Box(Modifier.padding(top = if (stripPresent) 8.dp else 0.dp)) {
+                            GalleryQuickActions(quickActions,
+                                enabled = compactStrip && !menuVisible && !pager.isScrollInProgress,
+                                onDetails = if (photoDetails != null) ({ detailsOpen = true }) else null)
                         }
                     }
-                })
+                }
+            }
 
             if (item.video.isBlank() && (photoMenu != null || photoDetails != null)) {
                 val items = if (menuVisible) buildList {
@@ -684,14 +727,27 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
 
 private fun galleryRatio(media: GalleryMedia): Float = if (media.width > 0 && media.height > 0) media.width.toFloat() / media.height else 1f
 
+internal fun galleryThumbnailOffsetToRequest(
+    thumbnailOffset: Float,
+    pagerOffset: Float,
+    samePage: Boolean,
+    moving: Boolean,
+): Float? = when {
+    // Replace even a fractional request that the pager has not measured yet.
+    !moving -> 0f
+    !samePage || abs(pagerOffset - thumbnailOffset) > .001f -> thumbnailOffset
+    else -> null
+}
+
 @Composable
 internal fun GalleryThumbnails(media: List<GalleryMedia>, pager: androidx.compose.foundation.pager.PagerState, modifier: Modifier,
+    compact: Boolean = false, onExpandActions: ((Boolean) -> Unit)? = null,
     onScrolling: (Boolean) -> Unit, onUserDrag: () -> Unit = {},
     onThumbnailReady: (Int, Bitmap) -> Unit = { _, _ -> }) {
     val thumbnails = rememberLazyListState(pager.currentPage)
     val dragged by thumbnails.interactionSource.collectIsDraggedAsState()
     val mainDragged by pager.interactionSource.collectIsDraggedAsState()
-    var scrollOwner by remember { mutableIntStateOf(1) }
+    var scrollOwner by remember(compact) { mutableIntStateOf(1) }
     val scope = rememberCoroutineScope()
     val tick = reviewPulse()
     val userDrag by rememberUpdatedState(onUserDrag)
@@ -704,8 +760,25 @@ internal fun GalleryThumbnails(media: List<GalleryMedia>, pager: androidx.compos
         if (dragged) { scrollOwner = 2; pager.stopScroll() }
         else if (mainDragged) { scrollOwner = 1; thumbnails.stopScroll() }
     }
-    BoxWithConstraints(modifier) {
-        val cell = maxWidth * .16f
+    val changeActions by rememberUpdatedState(onExpandActions)
+    val stripModifier = if (onExpandActions == null) modifier else modifier
+        .semantics {
+            customActions = listOf(CustomAccessibilityAction(if (compact) "收起快捷操作" else "展开快捷操作") {
+                changeActions?.invoke(!compact); true
+            })
+        }
+        .pointerInput(compact) {
+            val threshold = 24.dp.toPx()
+            var distance = 0f
+            detectVerticalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
+                if (abs(distance) >= threshold) changeActions?.invoke(galleryActionsAfterSwipe(compact, distance, threshold))
+            }) { change, dy ->
+                change.consume()
+                distance += dy
+            }
+        }
+    BoxWithConstraints(stripModifier) {
+        val cell = (maxWidth * if (compact) .12f else .16f).coerceAtLeast(1.dp)
         val density = LocalDensity.current
         val cellPixels = with(density) { cell.toPx() }
         val decay = rememberSplineBasedDecay<Float>()
@@ -753,28 +826,33 @@ internal fun GalleryThumbnails(media: List<GalleryMedia>, pager: androidx.compos
                 snapshotFlow {
                     val layout = thumbnails.layoutInfo
                     val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
-                    layout.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2f - center) }
+                    val position = layout.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2f - center) }
                         ?.let { it.index + (center - it.offset - it.size / 2f) / cellPixels }
-                }.collect { rawPosition ->
-                    if (rawPosition != null) {
-                        val position = rawPosition.coerceIn(0f, media.lastIndex.toFloat())
-                        val page = position.roundToInt()
-                        val fraction = position - page
-                        if (page != previousPage) {
-                            val now = android.os.SystemClock.uptimeMillis()
-                            if (now - lastTick >= 12L) { tick(); lastTick = now }
-                            previousPage = page
-                        }
-                        if (pager.currentPage != page || abs(pager.currentPageOffsetFraction - fraction) > .001f) {
-                            pager.requestScrollToPage(page, fraction)
-                        }
+                    position to (dragged || thumbnails.isScrollInProgress)
+                }.collect { (rawPosition, moving) ->
+                    if (rawPosition == null || scrollOwner != 2 || mainDragged) return@collect
+                    if (!moving) {
+                        // Drag release can briefly report idle before the fling starts.
+                        withFrameNanos {}
+                        if (scrollOwner != 2 || mainDragged || dragged || thumbnails.isScrollInProgress) return@collect
+                    }
+                    val position = rawPosition.coerceIn(0f, media.lastIndex.toFloat())
+                    val page = position.roundToInt()
+                    if (page != previousPage) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (now - lastTick >= 12L) { tick(); lastTick = now }
+                        previousPage = page
+                    }
+                    galleryThumbnailOffsetToRequest(position - page, pager.currentPageOffsetFraction,
+                        samePage = pager.currentPage == page, moving = moving)?.let { fraction ->
+                        pager.requestScrollToPage(page, fraction)
                     }
                 }
             }
         }
         LazyRow(state = thumbnails, flingBehavior = fling, overscrollEffect = null,
             contentPadding = PaddingValues(horizontal = (maxWidth - cell) / 2),
-            modifier = Modifier.height(64.dp)) {
+            modifier = Modifier.height(if (compact) 40.dp else 64.dp)) {
             items(media.size) { index ->
                 val item = media[index]
                 val selected = pager.currentPage == index
