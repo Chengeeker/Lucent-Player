@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.MotionPhotosOn
 import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material3.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
@@ -80,6 +81,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -111,6 +113,8 @@ import dev.chengeeker.lucent.VideoSource
 import androidx.compose.ui.platform.LocalView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -250,7 +254,6 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
         val pulse = reviewPulse()
         val longPressPulse = reviewHaptic(ReviewHapticKind.LONG_PRESS)
         val item = media[pager.currentPage]
-        val settledItem = media[pager.settledPage]
         val context = LocalContext.current
         var zoomed by remember { mutableStateOf(false) }
         var dragY by remember(pager.currentPage) { mutableFloatStateOf(0f) }
@@ -303,8 +306,55 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
             pulledDetails = 0f
             pullingDetails = false
         }
+        fun openDetails() {
+            pulledDetails = 0f
+            pullingDetails = false
+            directDetailsPull = false
+            detailsOpen = true
+        }
         val pull by rememberUpdatedState(::pullDetails)
         val release by rememberUpdatedState(::releaseDetails)
+        val detailsGlass = dev.chengeeker.lucent.LocalLucentStyle.current.glass
+        val detailsPullInput = if (!detailsOpen) Modifier else Modifier.pointerInput(detailsList, detailsGlass) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val panelTop = size.height * .43f - if (detailsGlass) 20.dp.toPx() else 0f
+                if (down.position.y >= panelTop && detailsList.canScrollBackward) return@awaitEachGesture
+                val slop = viewConfiguration.touchSlop
+                val velocity = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+                try {
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (event.changes.any { it.id != down.id && it.pressed }) break
+                        velocity.addPosition(change.uptimeMillis, change.position)
+                        if (!directDetailsPull) {
+                            if (!change.pressed) break
+                            val offset = change.position - down.position
+                            if (offset.y < -slop || (abs(offset.x) > slop && abs(offset.x) >= abs(offset.y))) break
+                            if (offset.y > slop) {
+                                directDetailsPull = true
+                                pull(offset.y - slop)
+                            }
+                        } else {
+                            pull(change.position.y - change.previousPosition.y)
+                        }
+                        if (directDetailsPull) {
+                            change.consume()
+                            if (!change.pressed) {
+                                release(velocity.calculateVelocity().y > flingThreshold, false)
+                                directDetailsPull = false
+                            }
+                        }
+                    } while (change.pressed)
+                } finally {
+                    if (directDetailsPull) {
+                        release(false, true)
+                        directDetailsPull = false
+                    }
+                }
+            }
+        }
         val detailsScroll = remember(item.url, flingThreshold) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
@@ -325,18 +375,38 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
         var currentOriginalState by remember { mutableStateOf<GalleryHiResState?>(null) }
         var playingMotion by remember(item.url) { mutableStateOf(false) }
         var motionError by remember(item.url) { mutableStateOf(false) }
-        val liveUrl by produceState<String?>(null, item.url, resolveMotion, pager.settledPage) {
-            value = if (item.video.isBlank() && pager.currentPage == pager.settledPage) resolveMotion?.invoke(item) else null
-        }
         var videoControlsHeight by remember { mutableIntStateOf(0) }
         var videoFullscreen by remember { mutableStateOf(false) }
-        var thumbnailScrolling by remember { mutableStateOf(false) }
-
-
-
-
+        val thumbnails = rememberLazyListState(pager.currentPage)
         val mainDragging by pager.interactionSource.collectIsDraggedAsState()
-        LaunchedEffect(mainDragging) { if (mainDragging) playingMotion = false }
+        val thumbnailsDragging by thumbnails.interactionSource.collectIsDraggedAsState()
+        var committedPage by remember { mutableIntStateOf(pager.currentPage) }
+        var readyPage by remember { mutableStateOf<Int?>(null) }
+        fun centeredPage() = galleryPlaybackCandidate(
+            pager.currentPage, pager.settledPage, pager.currentPageOffsetFraction,
+            moving = mainDragging || pager.isScrollInProgress || thumbnailsDragging || thumbnails.isScrollInProgress,
+        )
+        val center by remember(pager, thumbnails) { derivedStateOf { centeredPage() } }
+        LaunchedEffect(pager, thumbnails) {
+            snapshotFlow { centeredPage() }.collectLatest { candidate ->
+                readyPage = null
+                if (candidate != null) {
+                    // A strip request can reach the pager before the next fling frame.
+                    delay(120)
+                    if (centeredPage() == candidate) {
+                        committedPage = candidate
+                        readyPage = candidate
+                    }
+                }
+            }
+        }
+        val pageReady = readyPage != null && readyPage == center
+        val liveUrl by produceState<String?>(null, item.url, resolveMotion, pageReady) {
+            value = if (pageReady && item.video.isBlank()) resolveMotion?.invoke(item) else null
+        }
+        LaunchedEffect(mainDragging, thumbnailsDragging) {
+            if (mainDragging || thumbnailsDragging) playingMotion = false
+        }
 
         val density = LocalDensity.current
         val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -408,7 +478,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                 }
                 motion.open()
             }
-        }.galleryOverlayInput(
+        }.then(detailsPullInput).galleryOverlayInput(
             target = { if (motion.returning) flight?.anchor?.visible?.translate(-viewport.topLeft) else null },
             canSwipe = { flight != null && media.size > 1 && !motion.returning },
             hold = { motion.holdingGesture = it },
@@ -427,13 +497,6 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
             HorizontalPager(pager, userScrollEnabled = !menuVisible && !detailsVisible && !zoomed && !videoFullscreen && !closing && !preparingReturn && !morphing,
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(photoHeight)
                     .then(if (menuVisible) Modifier.clearAndSetSemantics { } else Modifier)
-                    .pointerInput(detailsOpen) {
-                        if (detailsOpen) detectVerticalDragGestures(
-                            onDragEnd = { release(false, false) },
-                            onDragCancel = { release(false, true) },
-                            onVerticalDrag = { _, delta -> pull(delta) },
-                        )
-                    }
                     .padding(top = photoTop).graphicsLayer {
                     alpha = when {
                         morphing -> 0f
@@ -443,7 +506,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                 }, beyondViewportPageCount = 0) { page ->
                 val picture = media[page]
                 if (picture.video.isNotBlank()) {
-                    if (page == pager.settledPage && !pager.isScrollInProgress && !closing) key(picture.video) {
+                    if (pageReady && page == readyPage && fullyOpen && !closing) key(picture.video) {
                         LucentVideo(listOf(VideoSource("自动", picture.video)), Modifier.fillMaxSize(), autoplay = true, title = picture.description,
                             onControlsHeight = { videoControlsHeight = it }, onControlsVisibilityChanged = { showControls = it },
                             onFullscreenChanged = { videoFullscreen = it },
@@ -541,15 +604,12 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
             }
             if (morphing) flight?.let { GalleryFlightImage(it, viewport.topLeft) { motion.position } }
             val chrome = showControls && !detailsVisible && !videoFullscreen && fullyOpen && !closing && dragFraction == 0f
-            val desiredVideoThumbnail = settledItem.video.isNotBlank()
-            var videoThumbnail by remember { mutableStateOf(desiredVideoThumbnail) }
-            LaunchedEffect(desiredVideoThumbnail, thumbnailScrolling) {
-                if (!thumbnailScrolling) videoThumbnail = desiredVideoThumbnail
-            }
+            val layoutItem = media[committedPage.coerceIn(media.indices)]
+            val videoThumbnail = layoutItem.video.isNotBlank()
             val bottomInsets = WindowInsets.navigationBarsIgnoringVisibility.union(WindowInsets.displayCutout)
                 .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
             var actionsExpanded by rememberSaveable { mutableStateOf(true) }
-            val quickActions = if (item.video.isBlank() && !videoThumbnail) photoActions?.invoke(item) else null
+            val quickActions = if (!videoThumbnail) photoActions?.invoke(layoutItem) else null
             val compactStrip = quickActions != null && (actionsExpanded || media.size == 1)
             val stripBottom = if (videoThumbnail && videoControlsHeight > 0)
                 with(density) { videoControlsHeight.toDp() } + 8.dp else if (compactStrip) 12.dp else 32.dp
@@ -568,43 +628,6 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                     with(density) { 20.dp.toPx() } / viewerHeight else 0f
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .fillMaxHeight((.57f + overlap).coerceAtMost(1f))
-                    .pointerInput(detailsOpen, detailsList) {
-                        if (!detailsOpen) return@pointerInput
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            if (detailsList.canScrollBackward) return@awaitEachGesture
-                            val slop = viewConfiguration.touchSlop
-                            try {
-                                do {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (event.changes.any { it.id != down.id && it.pressed }) break
-                                    if (!directDetailsPull) {
-                                        val offset = change.position - down.position
-                                        if (offset.y < -slop || (abs(offset.x) > slop && abs(offset.x) >= abs(offset.y))) break
-                                        if (offset.y > slop) {
-                                            directDetailsPull = true
-                                            pull(offset.y - slop)
-                                        }
-                                    } else {
-                                        pull(change.position.y - change.previousPosition.y)
-                                    }
-                                    if (directDetailsPull) {
-                                        change.consume()
-                                        if (!change.pressed) {
-                                            release(false, false)
-                                            directDetailsPull = false
-                                        }
-                                    }
-                                } while (change.pressed)
-                            } finally {
-                                if (directDetailsPull) {
-                                    release(false, true)
-                                    directDetailsPull = false
-                                }
-                            }
-                        }
-                    }
                     // Move the drawing without moving the scroll input's origin during a drag.
                     .drawWithContent {
                         val shift = size.height * (1f - detailProgress)
@@ -676,9 +699,10 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                     .then(if (menuVisible) Modifier.clearAndSetSemantics { } else Modifier)
                     .padding(bottom = bottomPadding)) {
                     if (stripPresent) GalleryThumbnails(media, pager, Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        thumbnails = thumbnails,
                         compact = compactStrip,
-                        onExpandActions = if (quickActions != null && !menuVisible) ::toggleActions else null,
-                        onScrolling = { thumbnailScrolling = it }, onUserDrag = { playingMotion = false },
+                        resolveMotion = resolveMotion,
+                        onExpandActions = if (quickActions != null && !menuVisible && pageReady) ::toggleActions else null,
                         onThumbnailReady = { index, bitmap ->
                             if (!bitmap.isRecycled) {
                                 filmstripBitmaps[index] = bitmap
@@ -696,8 +720,8 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                     ) {
                         Box(Modifier.padding(top = if (stripPresent) 8.dp else 0.dp)) {
                             GalleryQuickActions(quickActions,
-                                enabled = compactStrip && !menuVisible && !pager.isScrollInProgress,
-                                onDetails = if (photoDetails != null) ({ detailsOpen = true }) else null)
+                                enabled = compactStrip && !menuVisible && pageReady,
+                                onDetails = if (photoDetails != null) ::openDetails else null)
                         }
                     }
                 }
@@ -706,7 +730,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
             if (item.video.isBlank() && (photoMenu != null || photoDetails != null)) {
                 val items = if (menuVisible) buildList {
                     addAll(photoMenu?.invoke(item).orEmpty())
-                    if (photoDetails != null) add(GalleryPhotoMenuItem("查看属性") { detailsOpen = true })
+                    if (photoDetails != null) add(GalleryPhotoMenuItem("查看属性", action = ::openDetails))
                 } else emptyList()
                 GalleryPhotoMenu(photoMenuState, items, topInsets, bottomInsets,
                     onDismiss = { photoMenuState.targetState = false },
@@ -727,6 +751,15 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
 
 private fun galleryRatio(media: GalleryMedia): Float = if (media.width > 0 && media.height > 0) media.width.toFloat() / media.height else 1f
 
+internal fun galleryPlaybackCandidate(page: Int, settledPage: Int, offset: Float, moving: Boolean): Int? =
+    page.takeIf { !moving && page == settledPage && offset == 0f }
+
+internal fun galleryFilmstripVerticalGesture(x: Float, y: Float, slop: Float): Boolean? = when {
+    abs(y) >= slop && abs(y) > abs(x) * 1.25f -> true
+    abs(x) >= slop -> false
+    else -> null
+}
+
 internal fun galleryThumbnailOffsetToRequest(
     thumbnailOffset: Float,
     pagerOffset: Float,
@@ -741,40 +774,54 @@ internal fun galleryThumbnailOffsetToRequest(
 
 @Composable
 internal fun GalleryThumbnails(media: List<GalleryMedia>, pager: androidx.compose.foundation.pager.PagerState, modifier: Modifier,
+    thumbnails: LazyListState,
     compact: Boolean = false, onExpandActions: ((Boolean) -> Unit)? = null,
-    onScrolling: (Boolean) -> Unit, onUserDrag: () -> Unit = {},
+    resolveMotion: (suspend (GalleryMedia) -> String?)? = null,
     onThumbnailReady: (Int, Bitmap) -> Unit = { _, _ -> }) {
-    val thumbnails = rememberLazyListState(pager.currentPage)
     val dragged by thumbnails.interactionSource.collectIsDraggedAsState()
     val mainDragged by pager.interactionSource.collectIsDraggedAsState()
     var scrollOwner by remember(compact) { mutableIntStateOf(1) }
+    var stripPressed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val tick = reviewPulse()
-    val userDrag by rememberUpdatedState(onUserDrag)
-    LaunchedEffect(dragged) { if (dragged) userDrag() }
-    LaunchedEffect(dragged, thumbnails.isScrollInProgress, scrollOwner) {
-        onScrolling(scrollOwner == 2 && (dragged || thumbnails.isScrollInProgress))
-    }
-    DisposableEffect(Unit) { onDispose { onScrolling(false) } }
-    LaunchedEffect(dragged, mainDragged) {
+    LaunchedEffect(dragged, mainDragged, compact) {
         if (dragged) { scrollOwner = 2; pager.stopScroll() }
-        else if (mainDragged) { scrollOwner = 1; thumbnails.stopScroll() }
+        else if (mainDragged && !stripPressed) { scrollOwner = 1; thumbnails.stopScroll() }
     }
     val changeActions by rememberUpdatedState(onExpandActions)
-    val stripModifier = if (onExpandActions == null) modifier else modifier
-        .semantics {
-            customActions = listOf(CustomAccessibilityAction(if (compact) "收起快捷操作" else "展开快捷操作") {
-                changeActions?.invoke(!compact); true
-            })
-        }
-        .pointerInput(compact) {
-            val threshold = 24.dp.toPx()
-            var distance = 0f
-            detectVerticalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
-                if (abs(distance) >= threshold) changeActions?.invoke(galleryActionsAfterSwipe(compact, distance, threshold))
-            }) { change, dy ->
-                change.consume()
-                distance += dy
+    val currentCompact by rememberUpdatedState(compact)
+    val stripModifier = modifier.then(if (onExpandActions == null) Modifier else Modifier.semantics {
+        customActions = listOf(CustomAccessibilityAction(if (compact) "收起快捷操作" else "展开快捷操作") {
+            changeActions?.invoke(!compact); true
+        })
+    }).pointerInput(Unit) {
+            val slop = viewConfiguration.touchSlop
+            val threshold = slop + 24.dp.toPx()
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (down.isConsumed) return@awaitEachGesture
+                stripPressed = true
+                var vertical: Boolean? = null
+                try {
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (event.changes.any { it.id != down.id && it.pressed }) break
+                        val delta = change.position - down.position
+                        if (vertical == null && change.pressed) {
+                            vertical = galleryFilmstripVerticalGesture(delta.x, delta.y, slop)
+                            if (vertical == false) scrollOwner = 2
+                            if (vertical == true && changeActions == null) vertical = false
+                        }
+                        if (vertical == true) {
+                            change.consume()
+                            if (!change.pressed && abs(delta.y) >= threshold)
+                                changeActions?.invoke(galleryActionsAfterSwipe(currentCompact, delta.y, threshold))
+                        }
+                    } while (change.pressed)
+                } finally {
+                    stripPressed = false
+                }
             }
         }
     BoxWithConstraints(stripModifier) {
@@ -818,8 +865,14 @@ internal fun GalleryThumbnails(media: List<GalleryMedia>, pager: androidx.compos
         }
         LaunchedEffect(scrollOwner, cellPixels) {
             if (scrollOwner == 1) {
-                snapshotFlow { pager.currentPage to pager.currentPageOffsetFraction }
-                    .collect { (page, fraction) -> thumbnails.requestScrollToItem(page, (fraction * cellPixels).roundToInt()) }
+                snapshotFlow {
+                    if (stripPressed || dragged) null else pager.currentPage to pager.currentPageOffsetFraction
+                }.collectLatest { position ->
+                    val (page, fraction) = position ?: return@collectLatest
+                    // The default scroll priority yields to a new thumbnail drag.
+                    if (scrollOwner == 1 && !stripPressed && !dragged)
+                        thumbnails.scrollToItem(page, (fraction * cellPixels).roundToInt())
+                }
             } else {
                 var previousPage = -1
                 var lastTick = 0L
@@ -828,13 +881,15 @@ internal fun GalleryThumbnails(media: List<GalleryMedia>, pager: androidx.compos
                     val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
                     val position = layout.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2f - center) }
                         ?.let { it.index + (center - it.offset - it.size / 2f) / cellPixels }
-                    position to (dragged || thumbnails.isScrollInProgress)
-                }.collect { (rawPosition, moving) ->
-                    if (rawPosition == null || scrollOwner != 2 || mainDragged) return@collect
+                    Triple(position, dragged || thumbnails.isScrollInProgress, stripPressed)
+                }.collectLatest { (rawPosition, moving, pressed) ->
+                    if (rawPosition == null || scrollOwner != 2 || mainDragged) return@collectLatest
                     if (!moving) {
+                        if (pressed) return@collectLatest
                         // Drag release can briefly report idle before the fling starts.
                         withFrameNanos {}
-                        if (scrollOwner != 2 || mainDragged || dragged || thumbnails.isScrollInProgress) return@collect
+                        if (scrollOwner != 2 || mainDragged || stripPressed || dragged || thumbnails.isScrollInProgress)
+                            return@collectLatest
                     }
                     val position = rawPosition.coerceIn(0f, media.lastIndex.toFloat())
                     val page = position.roundToInt()
@@ -845,7 +900,7 @@ internal fun GalleryThumbnails(media: List<GalleryMedia>, pager: androidx.compos
                     }
                     galleryThumbnailOffsetToRequest(position - page, pager.currentPageOffsetFraction,
                         samePage = pager.currentPage == page, moving = moving)?.let { fraction ->
-                        pager.requestScrollToPage(page, fraction)
+                        pager.scrollToPage(page, fraction)
                     }
                 }
             }
@@ -862,6 +917,14 @@ internal fun GalleryThumbnails(media: List<GalleryMedia>, pager: androidx.compos
                     .semantics { this.selected = selected }
                     .reviewClickable { scrollOwner = 1; scope.launch { pager.scrollToPage(index) } }) {
                     Box(Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(6.dp))) {
+                        val isHdr = item.hdr || GalleryHdrRegistry.observeHdr(item.hdrKey)
+                        val isLive = if (compact && item.video.isBlank() && resolveMotion != null) {
+                            produceState(false, item.url, item.sourceVersion, resolveMotion) {
+                                value = false
+                                snapshotFlow { !thumbnails.isScrollInProgress && !pager.isScrollInProgress }.first { it }
+                                value = resolveMotion(item) != null
+                            }.value
+                        } else false
                         val image = Modifier.fillMaxSize()
                         GalleryMediaImage(item.copy(url = item.preview.ifBlank { item.url }),
                             if (item.video.isNotBlank()) "第 ${index + 1} 个视频封面" else "第 ${index + 1} 张图片", image, onBitmap = { bitmap -> onThumbnailReady(index, bitmap) })
@@ -869,13 +932,34 @@ internal fun GalleryThumbnails(media: List<GalleryMedia>, pager: androidx.compos
                             Modifier.align(Alignment.Center).size(20.dp), tint = Color.White)
                         if (item.duration.isNotBlank()) Text(item.duration,
                             Modifier.align(Alignment.BottomEnd).padding(2.dp)
+                                .padding(end = if (compact && isHdr) 7.dp else 0.dp)
                                 .background(Color.Black.copy(alpha = .7f), RoundedCornerShape(3.dp))
                                 .padding(horizontal = 3.dp, vertical = 1.dp),
                             color = Color.White, fontSize = 8.sp)
                         if (!selected) Box(Modifier.matchParentSize().background(Color.White.copy(alpha = .5f)))
-                        if (item.hdr || GalleryHdrRegistry.observeHdr(item.hdrKey)) HdrBadge(
-                            Modifier.align(if (item.video.isNotBlank()) Alignment.TopEnd else Alignment.BottomEnd).padding(3.dp),
-                            description = if (item.video.isNotBlank()) "第 ${index + 1} 个 HDR 视频" else "第 ${index + 1} 张 HDR 图片", compact = true)
+                        if (compact && (isHdr || isLive)) {
+                            val label = when {
+                                isLive && isHdr -> "第 ${index + 1} 张 HDR 实况照片"
+                                isLive -> "第 ${index + 1} 张实况照片"
+                                item.video.isNotBlank() -> "第 ${index + 1} 个 HDR 视频"
+                                else -> "第 ${index + 1} 张 HDR 图片"
+                            }
+                            Box(Modifier.align(Alignment.BottomEnd).padding(3.dp).size(5.dp)
+                                .drawBehind {
+                                    val orange = Color(0xFFFF9B38)
+                                    if (isHdr && isLive) {
+                                        drawArc(Color.White, 90f, 180f, useCenter = true)
+                                        drawArc(orange, 270f, 180f, useCenter = true)
+                                    } else drawCircle(if (isHdr) Color.White else orange)
+                                }
+                                .border(.5.dp, Color.Black.copy(alpha = .45f), CircleShape)
+                                .semantics { contentDescription = label })
+                        } else if (isHdr) {
+                            val label = if (item.video.isNotBlank()) "第 ${index + 1} 个 HDR 视频" else "第 ${index + 1} 张 HDR 图片"
+                            HdrBadge(
+                                Modifier.align(if (item.video.isNotBlank()) Alignment.TopEnd else Alignment.BottomEnd).padding(3.dp),
+                                description = label, compact = true)
+                        }
                     }
                 }
             }
