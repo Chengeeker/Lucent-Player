@@ -10,6 +10,15 @@ import dev.chengeeker.lucent.LucentStyle
 
 class AlbumPreferences(private val context: Context) {
     private val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+    internal var favoritePhotos by mutableStateOf(prefs.getStringSet("favoritePhotos", emptySet()).orEmpty().toSet())
+        private set
+
+    internal fun setFavoritePhoto(url: String, favorite: Boolean) {
+        val updated = if (favorite) favoritePhotos + url else favoritePhotos - url
+        if (updated == favoritePhotos) return
+        prefs.edit().putStringSet("favoritePhotos", updated).apply()
+        favoritePhotos = updated
+    }
     internal var defaultTab by mutableStateOf(LibraryTab.entries.firstOrNull {
         it.page == prefs.getString("defaultTab", "photos")
     } ?: LibraryTab.PHOTOS)

@@ -3,6 +3,7 @@ package com.lucent.player
 import android.app.KeyguardManager
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -45,6 +46,7 @@ import kotlinx.coroutines.withContext
 class LockSession : ViewModel() { var initialized = false; var locked by mutableStateOf(false) }
 
 class MainActivity : FragmentActivity() {
+    private var externalViewIntent by mutableStateOf<Intent?>(null)
     lateinit var lock: AppLock
         private set
     private lateinit var session: LockSession
@@ -58,6 +60,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        externalViewIntent = intent.takeIf { it.action == Intent.ACTION_VIEW }
         lock = AppLock(this)
         session = ViewModelProvider(this)[LockSession::class.java]
         if (!session.initialized) { session.locked = lock.enabled; session.initialized = true }
@@ -86,7 +89,11 @@ class MainActivity : FragmentActivity() {
                 }
                 Box(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize().then(if (session.locked) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier)) {
-                        AlbumScreen(application as AlbumApplication, prefs, lock, this@MainActivity, session)
+                        val external = externalViewIntent
+                        if (external == null) AlbumScreen(application as AlbumApplication, prefs, lock, this@MainActivity, session)
+                        else if (!session.locked) key(external) {
+                            ExternalMediaScreen(external, ::finish)
+                        }
                     }
                     if (session.locked) {
                         BackHandler { moveTaskToBack(true) }
@@ -95,6 +102,12 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        externalViewIntent = intent.takeIf { it.action == Intent.ACTION_VIEW }
     }
 
     override fun onStop() {
