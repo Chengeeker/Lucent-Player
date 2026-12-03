@@ -5,6 +5,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -37,19 +39,23 @@ internal fun GalleryQuickActions(
     val style = LocalLucentStyle.current
     val shape = RoundedCornerShape(50)
     val tint = if (style.glass) galleryGlassForeground() else Color.White
+    val darkSurface = tint == Color.White
+    val favoriteTint = if (darkSurface) Color(0xFFFFAC57) else Color(0xFF924500)
+    val deleteTint = if (darkSurface) Color(0xFFFFA5A5) else Color(0xFFA0252D)
     val material = Modifier.galleryGlassSurface(shape, Color(0xAA202025),
         if (style.translucent) .56f else .76f).clip(shape)
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(material) { GalleryQuickButton(Icons.Outlined.Share, "分享", enabled, tint, actions.share) }
+        Box(material) { GalleryQuickButton(Icons.Rounded.IosShare, "分享", enabled, tint, actions.share) }
         Spacer(Modifier.weight(1f))
         Row(material.padding(horizontal = 4.dp)) {
             GalleryQuickButton(if (actions.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                if (actions.favorite) "取消收藏" else "收藏", enabled, tint, actions.toggleFavorite)
-            GalleryQuickButton(Icons.Outlined.DeleteOutline, "删除", enabled, tint, actions.delete)
+                if (actions.favorite) "取消收藏" else "收藏", enabled,
+                if (actions.favorite) favoriteTint else tint, actions.toggleFavorite)
+            GalleryQuickButton(Icons.Outlined.DeleteOutline, "删除", enabled, deleteTint, actions.delete)
         }
         Spacer(Modifier.weight(1f))
         Box(material) {
-            GalleryQuickButton(Icons.Outlined.Info, "查看属性", enabled && onDetails != null, tint) { onDetails?.invoke() }
+            GalleryQuickButton(Icons.Rounded.Info, "查看属性", enabled && onDetails != null, tint) { onDetails?.invoke() }
         }
     }
 }

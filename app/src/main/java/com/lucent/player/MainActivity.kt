@@ -47,7 +47,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.filled.Photo
-import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -126,8 +126,12 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     val scope = rememberCoroutineScope()
     var access by remember { mutableStateOf(readMediaAccess(context)) }
     var revision by remember { mutableIntStateOf(0) }
+    var forceScan by remember { mutableStateOf(false) }
     var index by remember { mutableStateOf<List<IndexedMedia>?>(null) }
+    var indexStamp by remember { mutableStateOf<String?>(null) }
+    val indexCache = remember(context) { MediaIndexCache(context.applicationContext) }
     var library by remember { mutableStateOf(MediaLibrary()) }
+    var libraryReady by remember { mutableStateOf(false) }
     val enabledMedia = prefs.enabledMedia
     val tabs = remember(enabledMedia, prefs.tabLayout) { prefs.visibleTabs }
     val readableMedia = remember(access, enabledMedia) { enabledMedia.filterTo(mutableSetOf<MediaKind>(), access::canRead) }
@@ -197,22 +201,29 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     LaunchedEffect(location) { selecting = false; selected.clear() }
     fun open(name: String) { if (routes.last().name != name) routes.add(ReviewRoute(nextKey++, name)) }
     fun back() { if (routes.size > 1) routes.removeAt(routes.lastIndex) }
-    fun refreshLibrary() {
+    fun refreshLibrary(force: Boolean = false, recheckSelection: Boolean = false) {
         val next = readMediaAccess(context)
-        if (next != access) {
+        if (next != access || (recheckSelection && next.hasPartialVisualAccess(prefs.enabledMedia))) {
             access = next
             index = null
+            indexStamp = null
             library = MediaLibrary()
+            libraryReady = false
             selectedAlbum = null
             gallery = null; galleryCurrentIndex = null; galleryPrepareReturn = null
             properties = null; selected.clear(); selecting = false
             Coil.imageLoader(context).memoryCache?.clear()
         }
+        if (force) forceScan = true
         revision++
     }
     DisposableEffect(activity) {
+        var firstResume = true
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refreshLibrary()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (!firstResume) refreshLibrary(recheckSelection = true)
+                firstResume = false
+            }
         }
         activity.lifecycle.addObserver(observer)
         onDispose { activity.lifecycle.removeObserver(observer) }
@@ -227,18 +238,41 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     }
     LaunchedEffect(access, enabledMedia, revision, locked) {
         if (!locked && readableMedia.isNotEmpty()) {
-            loading = true
-            folderError = null
+            val scanAccess = access
             try {
-                if (index != null) delay(120)
-                val scanned = readMediaIndex(context, access, enabledMedia)
-                if (readMediaAccess(context) != access) refreshLibrary() else index = scanned
+                val stamp = mediaIndexStamp(context, scanAccess, enabledMedia)
+                if (!forceScan && stamp != null && stamp == indexStamp && index != null) return@LaunchedEffect
+                loading = true
+                folderError = null
+                val cached = if (!forceScan && index == null && stamp != null) indexCache.read(stamp) else null
+                if (cached != null && stamp == mediaIndexStamp(context, scanAccess, enabledMedia) &&
+                    readMediaAccess(context) == scanAccess) {
+                    index = cached
+                    indexStamp = stamp
+                } else {
+                    if (index != null) delay(120)
+                    val scanStamp = if (cached == null) stamp else mediaIndexStamp(context, scanAccess, enabledMedia)
+                    val scanned = readMediaIndex(context, scanAccess, enabledMedia)
+                    if (readMediaAccess(context) != scanAccess) refreshLibrary()
+                    else {
+                        index = scanned
+                        indexStamp = null
+                        forceScan = false
+                        if (scanStamp != null && scanStamp == mediaIndexStamp(context, scanAccess, enabledMedia) &&
+                            readMediaAccess(context) == scanAccess) {
+                            indexStamp = scanStamp
+                            indexCache.write(scanStamp, scanned)
+                        }
+                    }
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { folderError = "暂时无法读取媒体库，请下拉重试或检查媒体权限。" }
             finally { loading = false }
         } else if (readableMedia.isEmpty()) {
             index = null
+            indexStamp = null
             library = MediaLibrary()
+            libraryReady = false
         }
     }
     LaunchedEffect(index, prefs.mediaFolderRules, enabledMedia) {
@@ -246,6 +280,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         val rules = prefs.mediaFolderRules
         val view = withContext(Dispatchers.Default) { buildMediaLibrary(currentIndex, rules, enabledMedia) }
         library = view
+        libraryReady = true
         if (selectedAlbum?.let { it !in view.pages } == true) selectedAlbum = null
         val currentPage = view.pages[selectedAlbum.takeIf { currentTab == LibraryTab.ALBUMS } ?: currentTab.page].orEmpty()
         if (selected.isNotEmpty()) selected.retainAll(currentPage.asSequence().map { it.url }.toSet())
@@ -270,7 +305,9 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             context.cacheDir.resolve("gallery-originals").deleteRecursively()
         }
     }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshLibrary() }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refreshLibrary(force = true, recheckSelection = true)
+    }
     fun requestMediaAccess(kinds: Set<MediaKind>) {
         prefs.markMediaPermissionRequested()
         permission.launch(mediaReadPermissions(kinds))
@@ -397,12 +434,12 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                     if (readableMedia.isEmpty()) MediaPermissionPage(requestEnabledAccess, ::openPermissionSettings) { open("settings") }
                     else BrowsePage(location, library, prefs, prefs.showMediaNames, prefs.compactMediaNames,
                         resolveMotion, canPlayMusic && musicState.current != null && prefs.musicMiniPlayer && !miniDismissed && !musicExpanded,
-                        music, loading, folderError, selecting, selected,
+                        music, loading || (!libraryReady && folderError == null), folderError, selecting, selected,
                         hasMultipleTabs = tabs.size > 1, readableMedia = readableMedia, onAuthorize = ::requestMediaAccess,
                         canHandleAlbumBack = !locked && routes.size == 1 && gallery == null && !musicExpanded && !selecting,
                         albumBackRequest = albumBackRequest,
                         onBack = { selectedAlbum = null }, onFolder = { selectedAlbum = it.folder },
-                        onRefresh = ::refreshLibrary, onSettings = { open("settings") },
+                        onRefresh = { refreshLibrary(force = true) }, onSettings = { open("settings") },
                         onSelection = { item -> selecting = true; if (item.url in selected) selected.remove(item.url) else selected.add(item.url) },
                         onSelectMode = { selecting = !selecting; selected.clear() },
                         onRangeSelection = { media, start, end, fresh ->
@@ -1172,7 +1209,7 @@ private fun libraryTabIcon(tab: LibraryTab, active: Boolean) = when (tab) {
     LibraryTab.MIXED -> if (active) Icons.Filled.Collections else Icons.Outlined.Collections
     LibraryTab.PHOTOS -> if (active) Icons.Filled.Photo else Icons.Outlined.Photo
     LibraryTab.VIDEOS -> if (active) Icons.Filled.VideoLibrary else Icons.Outlined.VideoLibrary
-    LibraryTab.ALBUMS -> if (active) Icons.Filled.PhotoLibrary else Icons.Outlined.PhotoLibrary
+    LibraryTab.ALBUMS -> if (active) Icons.Filled.Folder else Icons.Outlined.FolderOpen
     LibraryTab.MUSIC -> if (active) Icons.Filled.LibraryMusic else Icons.Outlined.LibraryMusic
 }
 
