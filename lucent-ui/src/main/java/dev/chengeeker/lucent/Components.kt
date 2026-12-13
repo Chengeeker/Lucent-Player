@@ -86,9 +86,9 @@ fun LucentIcon(
 fun LucentHeader(title:String,onBack:(()->Unit)?=null,actions:@Composable RowScope.()->Unit={},onTitleDoubleTap:(()->Unit)?=null,glass:Boolean=false) {
  val background = MaterialTheme.colorScheme.background
  val style = LocalLucentStyle.current
- val surface = if (glass && style.glass) {
-     Modifier.galleryGlassSurface(RoundedCornerShape(0.dp), background, if (style.translucent) .70f else .92f)
- } else Modifier.frostedBackdrop(background)
+ val surface = if (glass && style.glass && android.os.Build.VERSION.SDK_INT >= 33) {
+     Modifier.glassHeaderBackdrop(background, style.translucent)
+ } else Modifier.frostedBackdrop(background, showBorder = false)
  Box(surface.statusBarsPadding()) {
  TopAppBar(title={Text(title,Modifier.fillMaxWidth().padding(start=16.dp).then(if (onTitleDoubleTap != null) Modifier.pointerInput(onTitleDoubleTap) { detectTapGestures(onDoubleTap = { onTitleDoubleTap() }) } else Modifier),fontSize=18.sp,fontWeight=reviewWeight(FontWeight.Bold))},
  navigationIcon={if(onBack!=null)IconButton(onClick=hapticClick(onBack)){Icon(Icons.AutoMirrored.Rounded.ArrowBack,"返回")}},
