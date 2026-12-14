@@ -145,6 +145,7 @@ internal fun GreenMusicPlayerTransition(
     available: Boolean,
     miniDismissed: Boolean,
     bottomBarVisible: Boolean,
+    bottomBar: @Composable () -> Unit,
     revealFromBottom: Boolean,
     onExpand: () -> Unit,
     onCollapse: () -> Unit,
@@ -220,6 +221,14 @@ internal fun GreenMusicPlayerTransition(
         val height = constraints.maxHeight.toFloat()
         val travel = playerCapsule(width, height, pixelDensity, navPx, liftPx, 0f).top
         SideEffect { player.travelPx = travel }
+        // Fade before the moving lower edge can bisect the navigation icons.
+        // Mount on the reverse drag too, even before the page change commits.
+        if (!fullTarget || moving) {
+            Box(Modifier.align(Alignment.BottomCenter)
+                .then(if (moving) Modifier.clearAndSetSemantics { } else Modifier)
+                .graphicsLayer { alpha = miniContentAlpha(player.progress) }
+            ) { bottomBar() }
+        }
         // Draw one outline over a fixed full-size layout. Only drawing and layer
         // transforms read per-frame progress, never the artwork decoder or GPU lens.
         if (fullTarget || moving) {

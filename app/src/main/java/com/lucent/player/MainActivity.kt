@@ -510,28 +510,28 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         CompositionLocalProvider(
             dev.chengeeker.lucent.review.LocalBackdrop provides miniBackdrop,
         ) {
-        if (primaryBarVisible && gallery == null && !musicExpanded && !selecting) {
-            Box(Modifier.align(Alignment.BottomCenter)) {
-                val style = LocalLucentStyle.current
-                ReviewBottomBar(tabs.indexOf(tab), floating = true, glass = style.glass, translucent = style.translucent,
-                    names = tabs.map { it.label },
-                    inactive = tabs.map { libraryTabIcon(it, active = false) },
-                    active = tabs.map { libraryTabIcon(it, active = true) },
-                ) { target ->
-                    val nextTab = tabs.getOrNull(target) ?: return@ReviewBottomBar
-                    if (nextTab == tab && selectedAlbum != null) albumBackRequest++
-                    else {
-                        requestedTab = nextTab
-                        selectedAlbum = null
-                    }
-                }
-            }
-        }
         GreenMusicPlayerTransition(
             music = music, prefs = prefs, expanded = musicExpanded,
             available = canPlayMusic && !locked && gallery == null,
             miniDismissed = miniDismissed,
             bottomBarVisible = primaryBarVisible,
+            bottomBar = {
+                if (primaryBarVisible && gallery == null && !selecting) {
+                    val style = LocalLucentStyle.current
+                    ReviewBottomBar(tabs.indexOf(tab), floating = true, glass = style.glass, translucent = style.translucent,
+                        names = tabs.map { it.label },
+                        inactive = tabs.map { libraryTabIcon(it, active = false) },
+                        active = tabs.map { libraryTabIcon(it, active = true) },
+                    ) { target ->
+                        val nextTab = tabs.getOrNull(target) ?: return@ReviewBottomBar
+                        if (nextTab == tab && selectedAlbum != null) albumBackRequest++
+                        else {
+                            requestedTab = nextTab
+                            selectedAlbum = null
+                        }
+                    }
+                }
+            },
             revealFromBottom = miniRevealFromBottom,
             onExpand = {
                 miniRevealFromBottom = false

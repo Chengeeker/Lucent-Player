@@ -833,7 +833,10 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
             return@Box
         }
         Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-            Row(Modifier.fillMaxWidth().height(56.dp).then(pullDown).then(header),
+            Row(Modifier.fillMaxWidth().height(56.dp).then(pullDown).graphicsLayer {
+                translationY = player.headerOffset
+                alpha = player.toolbarAlpha
+            },
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = hapticClick(onBack)) { Icon(Icons.Rounded.KeyboardArrowDown, "收起播放器") }
                 Spacer(Modifier.weight(1f))
