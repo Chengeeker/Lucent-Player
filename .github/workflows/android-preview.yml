@@ -29,7 +29,7 @@ jobs:
         with:
           packages: 'platforms;android-37.2 build-tools;37.0.0'
       - name: Build ARM64 preview
-        run: bash ./gradlew --no-daemon :app:verifyComposeAlignment :app:assembleRelease
+        run: bash ./gradlew --no-daemon :app:verifyComposeAlignment :lucent-ui:testDebugUnitTest --tests '*LucentChoicesTest' --tests '*ContractsTest' :app:assembleRelease
       - name: Stage APK for local signing
         run: |
           cp app/build/outputs/apk/release/app-release-unsigned.apk LucentPlayer-preview-unsigned.apk
