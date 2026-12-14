@@ -1,5 +1,6 @@
 package dev.chengeeker.lucent.review
 
+import dev.chengeeker.glass.currentGlass
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,7 +44,7 @@ internal fun GalleryQuickActions(
     val favoriteTint = if (darkSurface) Color(0xFFFFAC57) else Color(0xFF924500)
     val deleteTint = if (darkSurface) Color(0xFFFFA5A5) else Color(0xFFA0252D)
     val material = Modifier.galleryGlassSurface(shape, Color(0xAA202025),
-        if (style.translucent) .56f else .76f).clip(shape)
+        if (style.translucent || (style.glass && currentGlass() != null)) .56f else .76f).clip(shape)
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(material) { GalleryQuickButton(Icons.Rounded.IosShare, "分享", enabled, tint, actions.share) }
         Spacer(Modifier.weight(1f))

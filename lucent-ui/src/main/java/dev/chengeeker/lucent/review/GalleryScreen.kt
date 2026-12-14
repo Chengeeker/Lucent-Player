@@ -2,6 +2,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package dev.chengeeker.lucent.review
 
+import dev.chengeeker.glass.currentGlass
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.os.Build
@@ -633,7 +634,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                         val shift = size.height * (1f - detailProgress)
                         clipRect { translate(top = shift) { this@drawWithContent.drawContent() } }
                     }
-                    .galleryGlassSurface(shape, solid, if (style.translucent) .76f else .92f)
+                    .galleryGlassSurface(shape, solid, if (style.translucent || (style.glass && currentGlass() != null)) .76f else .92f)
                     .clip(shape).windowInsetsPadding(bottomInsets).nestedScroll(detailsScroll)) {
                     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) { photoDetails(item, detailsList) }
                 }
