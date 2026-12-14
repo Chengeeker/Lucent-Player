@@ -82,7 +82,7 @@ fun LucentIcon(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LucentHeader(title:String,onBack:(()->Unit)?=null,actions:@Composable RowScope.()->Unit={},onTitleDoubleTap:(()->Unit)?=null,glass:Boolean=false) {
  val background = MaterialTheme.colorScheme.background
@@ -91,7 +91,8 @@ fun LucentHeader(title:String,onBack:(()->Unit)?=null,actions:@Composable RowSco
      Modifier.glassHeaderBackdrop(background, style.translucent)
  } else Modifier.frostedBackdrop(background,
          blur = if (glass && style.glass) currentGlass()?.blur?.dp ?: 20.dp else 20.dp, showBorder = false)
- Box(surface.galleryHeader().statusBarsPadding()) {
+ val insets = if (glass) WindowInsets.statusBarsIgnoringVisibility else WindowInsets.statusBars
+ Box(surface.galleryHeader().windowInsetsPadding(insets)) {
  TopAppBar(title={Text(title,Modifier.fillMaxWidth().padding(start=16.dp).then(if (onTitleDoubleTap != null) Modifier.pointerInput(onTitleDoubleTap) { detectTapGestures(onDoubleTap = { onTitleDoubleTap() }) } else Modifier),fontSize=18.sp,fontWeight=reviewWeight(FontWeight.Bold))},
  navigationIcon={if(onBack!=null)IconButton(onClick=hapticClick(onBack)){Icon(Icons.AutoMirrored.Rounded.ArrowBack,"返回")}},
  actions=actions,expandedHeight=56.dp,windowInsets=WindowInsets(0),colors=TopAppBarDefaults.topAppBarColors(containerColor=Color.Transparent))

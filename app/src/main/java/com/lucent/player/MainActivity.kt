@@ -766,7 +766,9 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
             val titleTick = reviewHaptic()
             val glass = LocalLucentStyle.current.glass
             val musicGlass = musicPage && glass
-            val headerHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 56.dp
+            // The fullscreen gallery can hide the status bar in this same window.
+            @OptIn(ExperimentalLayoutApi::class)
+            val headerHeight = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + 56.dp
             val musicBackdrop = if (musicGlass) {
                 val layer = rememberGraphicsLayer()
                 remember(layer) { ReviewBackdrop(layer) }
