@@ -48,6 +48,22 @@ class MusicPlayerTransitionTest {
         assertEquals(1f, player.progress, .001f)
     }
 
+    @Test fun halfOpenCardHidesNavigationAndClippedToolbarIcons() = runBlocking {
+        val player = PlayerExpansion(false, true, 1.75f, this) {}
+        player.miniArtwork = Rect(39f, 1351f, 106f, 1418f)
+        player.fullArtwork = Rect(80f, 357f, 640f, 917f)
+        player.travelPx = 1334f
+        assertTrue(player.start())
+        player.move(-478f)
+        assertEquals(0f, miniContentAlpha(player.progress), 0f)
+        player.move(-344f)
+        assertTrue(fullContentAlpha(player.progress) > 0f)
+        assertEquals(0f, player.toolbarAlpha, 0f)
+        player.move(-512f)
+        player.end(0f)
+        assertEquals(1f, player.toolbarAlpha, .001f)
+    }
+
     @Test fun slowReleaseUsesDistanceFlickUsesDirectionAndCancellationKeepsOrigin() {
         assertFalse(playerReleaseTarget(.48f, -80f, false))
         assertTrue(playerReleaseTarget(.51f, 120f, true))

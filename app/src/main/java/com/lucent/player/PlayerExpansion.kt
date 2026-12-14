@@ -71,6 +71,10 @@ internal class PlayerExpansion(
     val artworkFrame get() = playerArtworkFrame(miniArtwork, fullArtwork, progress)
     val headerOffset get() = if (moving && fullArtwork.width > 0f && miniArtwork.width > 0f)
         minOf(top, artworkFrame.top - fullArtwork.top) else top
+    // The title follows the cover. Reveal the toolbar only once its icons
+    // clear the rounded upper edge, independently of the title's opacity.
+    val toolbarAlpha get() = fullContentAlpha(progress) *
+        (1f - (top - headerOffset) / (16f * density)).coerceIn(0f, 1f)
     val miniTextOffset get() = if (moving && fullArtwork.width > 0f && miniArtwork.width > 0f)
         artworkFrame.right - miniArtwork.right else 0f
 
