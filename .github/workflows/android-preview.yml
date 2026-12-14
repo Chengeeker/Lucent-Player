@@ -28,8 +28,17 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-37.2 build-tools;37.0.0'
-      - name: Build ARM64 preview
-        run: bash ./gradlew --no-daemon :app:verifyComposeAlignment :app:testDebugUnitTest --tests '*AppBrandAndSettings150Test.releaseVersionMatchesCurrentSource' :lucent-ui:testDebugUnitTest --tests '*LucentChoicesTest' --tests '*ContractsTest' :app:assembleRelease
+      - name: Test and build ARM64 preview
+        run: |
+          bash ./gradlew --no-daemon :app:verifyComposeAlignment :app:testDebugUnitTest :lucent-ui:testDebugUnitTest :app:assembleRelease
+          python3 - <<'PY'
+          from glob import glob
+          from xml.etree import ElementTree
+          for module in ("app", "lucent-ui"):
+              suites = [ElementTree.parse(f).getroot() for f in glob(f"{module}/build/test-results/testDebugUnitTest/TEST-*.xml")]
+              counts = {k: sum(int(s.get(k, 0)) for s in suites) for k in ("tests", "failures", "errors", "skipped")}
+              print(module, counts)
+          PY
       - name: Stage APK for local signing
         run: |
           cp app/build/outputs/apk/release/app-release-unsigned.apk LucentPlayer-preview-unsigned.apk
