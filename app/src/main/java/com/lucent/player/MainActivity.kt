@@ -877,7 +877,7 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                     topInset = headerHeight,
                     failed = folderError != null,
                     enabled = !selecting && path == location && menuState.isIdle && !menuState.targetState,
-                    resetKey = path,
+                    resetKey = path to (path == location),
                 ) {
                 LazyVerticalGrid(columns = GridCells.Fixed(if (albumIndex) folderColumns else columns), state = gridState,
                     horizontalArrangement = Arrangement.spacedBy(if (albumIndex) 9.dp else 0.dp),
