@@ -1,5 +1,7 @@
 package dev.chengeeker.lucent.review
 
+import dev.chengeeker.glass.currentGlass
+import dev.chengeeker.glass.customOptics
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -123,7 +125,7 @@ fun BoxScope.GalleryPhotoMenu(
         val tap = reviewPulse()
         Column(
             Modifier.fillMaxWidth()
-                .galleryGlassSurface(shape, colorsScheme.surfaceContainerHigh, galleryMenuGlassOpacity(style.translucent))
+                .galleryGlassSurface(shape, colorsScheme.surfaceContainerHigh, galleryMenuGlassOpacity(style.translucent || currentGlass() != null))
                 .clip(shape)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .then(if (state.targetState) Modifier.semantics { paneTitle = paneLabel } else Modifier.clearAndSetSemantics { })
@@ -167,8 +169,9 @@ fun Modifier.galleryGlassSurface(shape: RoundedCornerShape, solid: Color, tintAl
     if (backdrop == null) return background(solid, shape)
     val colors = MaterialTheme.colorScheme
     val tint = glassBaseColor(colors.surface).copy(alpha = tintAlpha)
+    val custom = currentGlass()
     if (Build.VERSION.SDK_INT < 33) return clip(shape).frostedBackdrop(
-        color = tint, panel = true, blur = if (style.translucent) 6.dp else 2.dp,
+        color = tint, panel = true, blur = custom?.blur?.dp ?: if (style.translucent) 6.dp else 2.dp,
         panelAlpha = tint.alpha, showBorder = false,
     )
     val sceneColor = colors.background
@@ -177,10 +180,11 @@ fun Modifier.galleryGlassSurface(shape: RoundedCornerShape, solid: Color, tintAl
         backdrop = source,
         shape = { shape },
         effects = {
+            if (custom != null) return@drawBackdrop customOptics(custom)
             blur((if (style.translucent) 6.dp else 2.dp).toPx())
             lens(24.dp.toPx(), 24.dp.toPx())
         },
-        highlight = { Highlight.Default.copy(alpha = .35f) },
+        highlight = if (custom != null) null else ({ Highlight.Default.copy(alpha = .35f) }),
         shadow = null,
         onDrawSurface = { drawRect(tint) },
     )

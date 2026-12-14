@@ -1,5 +1,6 @@
 package com.lucent.player
 
+import dev.chengeeker.glass.currentGlass
 import android.Manifest
 import android.app.Activity
 import android.app.RecoverableSecurityException
@@ -1197,7 +1198,7 @@ private fun MusicLibraryCard(backdrop: ReviewBackdrop?, content: @Composable () 
             LocalContentColor provides MaterialTheme.colorScheme.onSurface,
         ) {
             Box(spacing.fillMaxWidth()
-                .galleryGlassSurface(shape, color, if (style.translucent) .64f else .90f)
+                .galleryGlassSurface(shape, color, if (style.translucent || (style.glass && currentGlass() != null)) .64f else .90f)
                 .clip(shape)) { content() }
         }
     }

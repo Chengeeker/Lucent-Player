@@ -3,6 +3,7 @@ name: Android preview
 on:
   push:
     branches:
+      - main
       - 'codex/preview-*'
   workflow_dispatch:
 
