@@ -85,9 +85,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -215,7 +212,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             properties = null; selected.clear(); selecting = false
             Coil.imageLoader(context).memoryCache?.clear()
         }
-        if (force) forceScan = true
+        if (force) {
+            forceScan = true
+            if (readableMedia.isNotEmpty() && !locked) loading = true
+        }
         revision++
     }
     DisposableEffect(activity) {
@@ -870,17 +870,14 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                 }
             }) {
                 val mediaStart = folderItems.size + if (folderItems.isNotEmpty() && mediaItems.isNotEmpty()) 1 else 0
-                val refreshState = rememberPullToRefreshState()
-                val refreshing = loading && path == location
-                PullToRefreshBox(
-                    isRefreshing = refreshing,
+                dev.chengeeker.refresh.ReadingRefresh(
+                    isRefreshing = loading && path == location,
                     onRefresh = { if (!loading && path == location) { titleTick(); onRefresh() } },
                     modifier = Modifier.fillMaxSize(),
-                    state = refreshState,
-                    indicator = {
-                        PullToRefreshDefaults.Indicator(state = refreshState, isRefreshing = refreshing,
-                            modifier = Modifier.align(Alignment.TopCenter).padding(top = headerHeight))
-                    },
+                    topInset = headerHeight,
+                    failed = folderError != null,
+                    enabled = !selecting && path == location && menuState.isIdle && !menuState.targetState,
+                    resetKey = path,
                 ) {
                 LazyVerticalGrid(columns = GridCells.Fixed(if (albumIndex) folderColumns else columns), state = gridState,
                     horizontalArrangement = Arrangement.spacedBy(if (albumIndex) 9.dp else 0.dp),
@@ -1049,6 +1046,9 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                                 }
                             }
                         }
+                    }
+                    if (loading && list.isEmpty() && (!albumIndex || library.albums.isEmpty()) && path == location) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        Text("正在读取媒体库", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (!loading && folderError != null && path == location) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                         LucentCard { Column(Modifier.padding(16.dp)) { Text("无法读取媒体库", style = MaterialTheme.typography.titleMedium); Text(folderError, color = MaterialTheme.colorScheme.error); LucentAction("重试", onClick = onRefresh) } }
