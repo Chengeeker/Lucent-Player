@@ -192,9 +192,13 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
     val closing = motion.returning
     val preparingFlight = openingAnchor != null && openingImage != null && atStart && !closing
     val morphing = preparingFlight || (flight != null && (!fullyOpen || closing))
-    DisposableEffect(flight?.source) {
-        val source = flight?.source
-        source?.covered = true
+    DisposableEffect(flight) {
+        val active = flight
+        val source = active?.source
+        if (active != null) {
+            active.source.retainedHeight = active.anchor.retainedHeight
+            active.source.covered = true
+        }
         onDispose { source?.covered = false }
     }
     LaunchedEffect(fullyOpen, closing) {
@@ -603,7 +607,10 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
                 }
             }
             }
-            if (morphing) flight?.let { GalleryFlightImage(it, viewport.topLeft) { motion.position } }
+            // Keep input attached until the handoff. Sample position only inside the draw phase.
+            if (morphing) flight?.let {
+                if (!atStart || it.source.covered) GalleryFlightImage(it, viewport.topLeft) { motion.position }
+            }
             val chrome = showControls && !detailsVisible && !videoFullscreen && fullyOpen && !closing && dragFraction == 0f
             val layoutItem = media[committedPage.coerceIn(media.indices)]
             val videoThumbnail = layoutItem.video.isNotBlank()
