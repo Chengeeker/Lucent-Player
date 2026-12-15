@@ -21,7 +21,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 
-class ReviewBackdrop(val layer: GraphicsLayer) {
+// The viewer paints its scrim outside the recorded photo layer. Only the glass
+// sample needs that underlay, so dragging the viewer away still fades it once.
+internal enum class BackdropScene {
+    Page, Gallery;
+
+    fun background(page: Color): Color = when (this) {
+        Page -> page
+        Gallery -> Color.Black
+    }
+}
+
+class ReviewBackdrop internal constructor(val layer: GraphicsLayer, internal val scene: BackdropScene) {
+    constructor(layer: GraphicsLayer) : this(layer, BackdropScene.Page)
+
     var origin = Offset.Zero
     var revision = 0L
     internal var galleryHeader: androidx.compose.ui.layout.LayoutCoordinates? = null

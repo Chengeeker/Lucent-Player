@@ -469,7 +469,7 @@ fun ReviewGallery(media: List<GalleryMedia>, start: Int, sources: Map<Int, Galle
         }
         BackHandler { back() }
         val mediaLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
-        val mediaBackdrop = remember(mediaLayer) { ReviewBackdrop(mediaLayer) }
+        val mediaBackdrop = remember(mediaLayer) { ReviewBackdrop(mediaLayer, BackdropScene.Gallery) }
         CompositionLocalProvider(LocalBackdrop provides mediaBackdrop) {
         // Local gesture geometry is valid even when positionOnScreen() is unavailable.
         Box(Modifier.fillMaxSize().onSizeChanged { viewerHeight = it.height }.onGloballyPositioned { coordinates ->

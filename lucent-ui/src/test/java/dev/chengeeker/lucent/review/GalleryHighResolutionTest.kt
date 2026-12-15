@@ -24,6 +24,28 @@ class GalleryHighResolutionTest {
         assertEquals(196.dp, galleryPhotoMenuWidth(800.dp))
     }
 
+    @Test fun letterboxUsesTheViewerScrimButLibraryAndMusicKeepThePageColor() {
+        for (page in listOf(Color(0xFFFFF8F6), Color(0xFF1B1C20))) {
+            assertEquals(page, BackdropScene.Page.background(page))
+            val underlay = BackdropScene.Gallery.background(page)
+            assertEquals(Color.Black, Color.Transparent.compositeOver(underlay))
+            val photo = Color(0xFFEF6530)
+            assertEquals(photo, photo.compositeOver(underlay))
+        }
+    }
+
+    @Test fun lightGlassOverTheLetterboxKeepsTheScrimVisibleAndControlsLegible() {
+        val page = Color(0xFFFFF8F6)
+        val tint = glassBaseColor(page).copy(alpha = galleryMenuGlassOpacity(translucent = true))
+        val gap = tint.compositeOver(BackdropScene.Gallery.background(page))
+        assertEquals(.56f, gap.red, .005f)
+        assertEquals(gap.red, gap.green, .005f)
+        assertEquals(gap.red, gap.blue, .005f)
+        assertTrue(contrast(Color.Black, gap) >= 4.5f)
+        assertTrue(contrast(galleryFavoriteOnThinGlass, gap) >= 3f)
+        assertTrue(contrast(galleryDeleteOnThinGlass, gap) >= 3f)
+    }
+
     @Test fun galleryGlassMenuKeepsLabelsReadableInBothThemesAndGlassSettings() {
         assertEquals(Color.Black, glassBaseColor(Color(0xFF201E24)))
         assertEquals(Color.White, glassBaseColor(Color(0xFFF9F5FC)))

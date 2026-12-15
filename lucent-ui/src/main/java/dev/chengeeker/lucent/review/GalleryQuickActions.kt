@@ -33,6 +33,10 @@ internal fun galleryActionsAfterSwipe(expanded: Boolean, dy: Float, threshold: F
         else -> expanded
     }
 
+// The light 56% glass surface can sit directly over the black letterbox.
+internal val galleryFavoriteOnThinGlass = Color(0xFF702E00)
+internal val galleryDeleteOnThinGlass = Color(0xFF7E1622)
+
 @Composable
 internal fun GalleryQuickActions(
     actions: GalleryPhotoActions, enabled: Boolean, onDetails: (() -> Unit)?,
@@ -41,10 +45,19 @@ internal fun GalleryQuickActions(
     val shape = RoundedCornerShape(50)
     val tint = if (style.glass) galleryGlassForeground() else Color.White
     val darkSurface = tint == Color.White
-    val favoriteTint = if (darkSurface) Color(0xFFFFAC57) else Color(0xFF924500)
-    val deleteTint = if (darkSurface) Color(0xFFFFA5A5) else Color(0xFFA0252D)
+    val thinGlass = style.translucent || (style.glass && currentGlass() != null)
+    val favoriteTint = when {
+        darkSurface -> Color(0xFFFFAC57)
+        thinGlass -> galleryFavoriteOnThinGlass
+        else -> Color(0xFF924500)
+    }
+    val deleteTint = when {
+        darkSurface -> Color(0xFFFFA5A5)
+        thinGlass -> galleryDeleteOnThinGlass
+        else -> Color(0xFFA0252D)
+    }
     val material = Modifier.galleryGlassSurface(shape, Color(0xAA202025),
-        if (style.translucent || (style.glass && currentGlass() != null)) .56f else .76f).clip(shape)
+        galleryMenuGlassOpacity(thinGlass)).clip(shape)
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(material) { GalleryQuickButton(Icons.Rounded.IosShare, "分享", enabled, tint, actions.share) }
         Spacer(Modifier.weight(1f))
