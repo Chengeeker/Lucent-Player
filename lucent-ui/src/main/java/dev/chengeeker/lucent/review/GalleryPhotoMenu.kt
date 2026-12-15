@@ -174,7 +174,7 @@ fun Modifier.galleryGlassSurface(shape: RoundedCornerShape, solid: Color, tintAl
         color = tint, panel = true, blur = custom?.blur?.dp ?: if (style.translucent) 6.dp else 2.dp,
         panelAlpha = tint.alpha, showBorder = false,
     )
-    val sceneColor = colors.background
+    val sceneColor = backdrop.scene.background(colors.background)
     val source = remember(backdrop, sceneColor) { NavigationBackdrop(backdrop.layer, { backdrop.origin }, sceneColor) }
     return drawBackdrop(
         backdrop = source,

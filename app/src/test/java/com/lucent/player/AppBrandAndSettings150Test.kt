@@ -88,6 +88,6 @@ class AppBrandAndSettings150Test {
             it.isFile && it.readText().contains("applicationId = \"com.lucent.player\"")
         }
         val build = path.readText()
-        assertTrue(build.contains("versionCode = 41; versionName = \"1.4.0\""))
+        assertTrue(build.contains("versionCode = 42; versionName = \"1.4.1\""))
     }
 }
