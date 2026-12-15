@@ -16,9 +16,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chengeeker.lucent.review.hapticClick
 
-internal val miniQueueHeaderHeight = 42.dp
+internal val miniQueueHeaderHeight = 48.dp
 internal val miniQueueRowHeight = 52.dp
 
 /**
@@ -61,7 +58,6 @@ internal fun InlineMiniMusicQueue(
     onClose: () -> Unit,
 ) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex.coerceAtLeast(0))
-    val tags by music.discoveredTags.collectAsState()
     Column(Modifier.fillMaxWidth().height(height)) {
         Row(
             Modifier.fillMaxWidth().height(miniQueueHeaderHeight)
@@ -74,7 +70,8 @@ internal fun InlineMiniMusicQueue(
             Text("${songs.size} 首", fontSize = 11.sp,
                 color = tokens.secondary, maxLines = 1)
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = hapticClick(onClose), modifier = Modifier.size(38.dp)) {
+            if (selectedIndex in songs.indices) LocateQueueSong(music, list, tokens.secondary, 19.dp)
+            IconButton(onClick = hapticClick(onClose), modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.Close, "收起播放队列",
                     Modifier.size(19.dp), tint = tokens.secondary)
             }
@@ -94,12 +91,9 @@ internal fun InlineMiniMusicQueue(
                 state = list,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
             ) {
-                itemsIndexed(songs, key = { index, song -> song.scopeId + "#" + index }) { index, song ->
+                itemsIndexed(songs, key = { _, song -> song.scopeId }) { index, item ->
                     val playing = index == selectedIndex
-                    LaunchedEffect(song.scopeId) {
-                        music.warmTags(song, updateQueue = false)
-                    }
-                    val artwork = tags[song.scopeId]?.cover ?: song.artwork
+                    val song = rememberMusicRow(music, item)
                     Row(
                         Modifier.fillMaxWidth().height(miniQueueRowHeight)
                             .clip(RoundedCornerShape(13.dp))
@@ -109,7 +103,7 @@ internal fun InlineMiniMusicQueue(
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        GreenMusicCover(song.copy(artwork = artwork), Modifier.size(34.dp), 9.dp)
+                        GreenMusicCover(song, Modifier.size(34.dp), 9.dp)
                         Spacer(Modifier.width(9.dp))
                         Column(Modifier.weight(1f)) {
                             Text(song.title, fontSize = 13.sp, lineHeight = 17.sp,
