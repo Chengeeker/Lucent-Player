@@ -465,11 +465,11 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                             }
                         },
                          galleryCurrentIndex = galleryCurrentIndex,
-                        musicDismissed = canPlayMusic && miniDismissed && musicState.current != null && prefs.musicMiniPlayer,
+                        musicDismissed = canPlayMusic && musicState.current != null && (miniDismissed || !prefs.musicMiniPlayer),
                         onRestoreMusic = {
-                            miniRevealFromBottom = true
+                            miniRevealFromBottom = prefs.musicMiniPlayer
                             miniDismissed = false
-                            musicExpanded = false // restore the mini card, not fullscreen
+                            musicExpanded = !prefs.musicMiniPlayer
                         },
                         onGallery = { media, index, source, prepare ->
                              origins = source
@@ -483,7 +483,13 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                             if (!locked && canPlayMusic) {
                                 playRequest?.cancel()
                                 playRequest = scope.launch {
-                                    try { music.playQueue(tracks, index) }
+                                    try {
+                                        music.playQueue(tracks, index)
+                                        if ((!prefs.musicMiniPlayer || prefs.musicOpenPlayer) &&
+                                            music.state.value.current?.scopeId == tracks.getOrNull(index)?.scopeId) {
+                                            musicExpanded = true
+                                        }
+                                    }
                                     catch (cancelled: CancellationException) { throw cancelled }
                                     catch (error: Exception) { message = error.message ?: "播放失败，请检查音频格式或文件访问权限" }
                                 }
@@ -1034,7 +1040,8 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                                     GreenMusicCover(track, Modifier.size(48.dp), 14.dp, decodedForList = artwork, listArtworkReady = true)
                                     Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                                        Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        Text(if (prefs.musicListFilename) track.filename.ifBlank { track.title } else track.title,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.bodyLarge)
                                         Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

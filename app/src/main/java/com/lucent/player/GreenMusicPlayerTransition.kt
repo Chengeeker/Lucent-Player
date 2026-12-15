@@ -174,9 +174,15 @@ internal fun GreenMusicPlayerTransition(
     val expand by rememberUpdatedState(onExpand)
     val collapse by rememberUpdatedState(onCollapse)
     val enabled = available && hasTrack && prefs.musicMiniPlayer && !miniDismissed
-    val player = remember(enabled, motion, density.density) {
-        PlayerExpansion(fullTarget, motion, density.density, scope) { open ->
+    val player = remember(enabled, motion, density.density, !enabled && fullTarget) {
+        PlayerExpansion(fullTarget, motion && enabled, density.density, scope) { open ->
             if (open) expand() else collapse()
+        }
+    }
+    // A list tap may open the full player without a gesture on the existing mini card.
+    LaunchedEffect(player, fullTarget) {
+        if (fullTarget && !player.moving && !player.isDragging && player.progress == 0f) {
+            player.request(true)
         }
     }
     // The same instance owns the pointer stream even as the other endpoint mounts.
@@ -268,7 +274,7 @@ internal fun GreenMusicPlayerTransition(
             exit = exitMini,
         ) {
             GreenMusicMiniPlayer(
-                music, { player.request(true) }, onDismissMini,
+                music, { player.request(true) }, onDismissMini, prefs,
                 modifier = Modifier.fillMaxWidth()
                     .then(if (moving) Modifier.clearAndSetSemantics { } else Modifier)
                     .drawWithContent {
