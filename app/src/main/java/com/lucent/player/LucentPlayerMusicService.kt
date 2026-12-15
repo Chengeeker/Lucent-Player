@@ -2,9 +2,11 @@ package com.lucent.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.SharedPreferences
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -19,6 +21,15 @@ import com.google.common.util.concurrent.Futures
 @UnstableApi
 class LucentPlayerMusicService : MediaSessionService() {
     private var musicSession: MediaSession? = null
+    private val music get() = (application as AlbumApplication).music
+    private val preferences by lazy { getSharedPreferences("appearance", MODE_PRIVATE) }
+    private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        if (key == null || key == "musicSkipSilence") {
+            (musicSession?.player as? ExoPlayer)?.setSkipSilenceEnabled(
+                prefs.getBoolean("musicSkipSilence", false)
+            )
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -29,6 +40,7 @@ class LucentPlayerMusicService : MediaSessionService() {
                 )
                 setHandleAudioBecomingNoisy(true)
                 setWakeMode(C.WAKE_MODE_LOCAL)
+                setSkipSilenceEnabled(preferences.getBoolean("musicSkipSilence", false))
             }
         val activity = PendingIntent.getActivity(this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -44,6 +56,8 @@ class LucentPlayerMusicService : MediaSessionService() {
                     super.onAddMediaItems(mediaSession, controller, mediaItems)
                 else Futures.immediateFuture(emptyList())
             }).build()
+        music.timer.attach(player)
+        preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this)
                 .setChannelId("com.lucent.player.music")
@@ -55,10 +69,17 @@ class LucentPlayerMusicService : MediaSessionService() {
         musicSession?.takeIf { controllerInfo.uid == applicationInfo.uid || controllerInfo.isTrusted }
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = musicSession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0 ||
+            player.playbackState == Player.STATE_ENDED || player.playbackState == Player.STATE_IDLE
+        ) stopSelf()
     }
     override fun onDestroy() {
-        musicSession?.let { it.player.release(); it.release() }
+        preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        musicSession?.let {
+            music.timer.detach(it.player)
+            it.player.release()
+            it.release()
+        }
         musicSession = null
         super.onDestroy()
     }

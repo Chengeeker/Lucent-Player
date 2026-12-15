@@ -46,6 +46,20 @@ class AlbumPreferences(private val context: Context) {
         private set
     var musicKeepBackground by mutableStateOf(prefs.getBoolean("musicKeepBackground", true))
         private set
+    var musicOpenPlayer by mutableStateOf(prefs.getBoolean("musicOpenPlayer", false))
+        private set
+    var musicSkipSilence by mutableStateOf(prefs.getBoolean("musicSkipSilence", false))
+        private set
+    var musicKeepScreenOn by mutableStateOf(prefs.getBoolean("musicKeepScreenOn", false))
+        private set
+    var musicListFilename by mutableStateOf(prefs.getBoolean("musicListFilename", false))
+        private set
+    var musicRoundCover by mutableStateOf(prefs.getBoolean("musicRoundCover", false))
+        private set
+    var musicShowTranslation by mutableStateOf(prefs.getBoolean("musicShowTranslation", true))
+        private set
+    var musicLyricOffsetMs by mutableIntStateOf(prefs.getInt("musicLyricOffsetMs", 0).coerceIn(-5000, 5000))
+        private set
     var musicProgressWavy by mutableStateOf(prefs.getBoolean("musicProgressWavy", false))
         private set
     var musicLyricsFontSize by mutableIntStateOf(prefs.getInt("musicLyricsFontSize", 24).coerceIn(16, 40))
@@ -199,6 +213,16 @@ class AlbumPreferences(private val context: Context) {
         musicMiniRecovery = value
     }
     fun updateMusicKeepBackground(value: Boolean) { check(prefs.edit().putBoolean("musicKeepBackground", value).commit()); musicKeepBackground = value }
+    fun updateMusicOpenPlayer(value: Boolean) { prefs.edit().putBoolean("musicOpenPlayer", value).apply(); musicOpenPlayer = value }
+    fun updateMusicSkipSilence(value: Boolean) { prefs.edit().putBoolean("musicSkipSilence", value).apply(); musicSkipSilence = value }
+    fun updateMusicKeepScreenOn(value: Boolean) { prefs.edit().putBoolean("musicKeepScreenOn", value).apply(); musicKeepScreenOn = value }
+    fun updateMusicListFilename(value: Boolean) { prefs.edit().putBoolean("musicListFilename", value).apply(); musicListFilename = value }
+    fun updateMusicRoundCover(value: Boolean) { prefs.edit().putBoolean("musicRoundCover", value).apply(); musicRoundCover = value }
+    fun updateMusicShowTranslation(value: Boolean) { prefs.edit().putBoolean("musicShowTranslation", value).apply(); musicShowTranslation = value }
+    fun updateMusicLyricOffsetMs(value: Int) {
+        musicLyricOffsetMs = value.coerceIn(-5000, 5000)
+        prefs.edit().putInt("musicLyricOffsetMs", musicLyricOffsetMs).apply()
+    }
     fun updateMusicProgressWavy(value: Boolean) { check(prefs.edit().putBoolean("musicProgressWavy", value).commit()); musicProgressWavy = value }
     fun updateMusicLyricsFontSize(value: Int) { val n = value.coerceIn(16, 40); check(prefs.edit().putInt("musicLyricsFontSize", n).commit()); musicLyricsFontSize = n }
     fun updateMusicLyricsWeight(value: Int) { val n = value.coerceIn(100, 900); check(prefs.edit().putInt("musicLyricsWeight", n).commit()); musicLyricsWeight = n }

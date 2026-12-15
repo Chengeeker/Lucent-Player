@@ -99,6 +99,36 @@ class PreferencesAndLockTest {
         assertEquals(5, reloaded.columns)
     }
 
+    @Test fun musicOptionsMigrateAndPersistWithoutChangingPlaybackDefaults() {
+        val p = AlbumPreferences(app)
+        assertFalse(p.musicOpenPlayer)
+        assertFalse(p.musicSkipSilence)
+        assertFalse(p.musicKeepScreenOn)
+        assertFalse(p.musicListFilename)
+        assertFalse(p.musicRoundCover)
+        assertTrue(p.musicShowTranslation)
+        assertEquals(0, p.musicLyricOffsetMs)
+        p.updateMusicOpenPlayer(true)
+        p.updateMusicSkipSilence(true)
+        p.updateMusicKeepScreenOn(true)
+        p.updateMusicListFilename(true)
+        p.updateMusicRoundCover(true)
+        p.updateMusicShowTranslation(false)
+        p.updateMusicLyricOffsetMs(-350)
+        val restored = AlbumPreferences(app)
+        assertTrue(restored.musicOpenPlayer)
+        assertTrue(restored.musicSkipSilence)
+        assertTrue(restored.musicKeepScreenOn)
+        assertTrue(restored.musicListFilename)
+        assertTrue(restored.musicRoundCover)
+        assertFalse(restored.musicShowTranslation)
+        assertEquals(-350, restored.musicLyricOffsetMs)
+        p.updateMusicLyricOffsetMs(9999)
+        assertEquals(5000, AlbumPreferences(app).musicLyricOffsetMs)
+        p.updateMusicLyricOffsetMs(-9999)
+        assertEquals(-5000, AlbumPreferences(app).musicLyricOffsetMs)
+    }
+
     @Test fun musicPreferencesPersistAndHaveSensibleDefaults() {
         val p = AlbumPreferences(app)
         assertTrue(p.musicMiniPlayer)
