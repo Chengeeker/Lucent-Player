@@ -46,6 +46,8 @@ class AlbumPreferences(private val context: Context) {
         private set
     var musicKeepBackground by mutableStateOf(prefs.getBoolean("musicKeepBackground", true))
         private set
+    var musicStopOnTaskRemoved by mutableStateOf(prefs.getBoolean("musicStopOnTaskRemoved", false))
+        private set
     var musicOpenPlayer by mutableStateOf(prefs.getBoolean("musicOpenPlayer", false))
         private set
     var musicSkipSilence by mutableStateOf(prefs.getBoolean("musicSkipSilence", false))
@@ -54,7 +56,11 @@ class AlbumPreferences(private val context: Context) {
         private set
     var musicListFilename by mutableStateOf(prefs.getBoolean("musicListFilename", false))
         private set
+    var musicShowPlayNext by mutableStateOf(prefs.getBoolean("musicShowPlayNext", true))
+        private set
     var musicRoundCover by mutableStateOf(prefs.getBoolean("musicRoundCover", false))
+        private set
+    var musicCoverLyrics by mutableStateOf(prefs.getBoolean("musicCoverLyrics", true))
         private set
     var musicShowTranslation by mutableStateOf(prefs.getBoolean("musicShowTranslation", true))
         private set
@@ -213,11 +219,14 @@ class AlbumPreferences(private val context: Context) {
         musicMiniRecovery = value
     }
     fun updateMusicKeepBackground(value: Boolean) { check(prefs.edit().putBoolean("musicKeepBackground", value).commit()); musicKeepBackground = value }
+    fun updateMusicStopOnTaskRemoved(value: Boolean) { prefs.edit().putBoolean("musicStopOnTaskRemoved", value).apply(); musicStopOnTaskRemoved = value }
     fun updateMusicOpenPlayer(value: Boolean) { prefs.edit().putBoolean("musicOpenPlayer", value).apply(); musicOpenPlayer = value }
     fun updateMusicSkipSilence(value: Boolean) { prefs.edit().putBoolean("musicSkipSilence", value).apply(); musicSkipSilence = value }
     fun updateMusicKeepScreenOn(value: Boolean) { prefs.edit().putBoolean("musicKeepScreenOn", value).apply(); musicKeepScreenOn = value }
     fun updateMusicListFilename(value: Boolean) { prefs.edit().putBoolean("musicListFilename", value).apply(); musicListFilename = value }
+    fun updateMusicShowPlayNext(value: Boolean) { prefs.edit().putBoolean("musicShowPlayNext", value).apply(); musicShowPlayNext = value }
     fun updateMusicRoundCover(value: Boolean) { prefs.edit().putBoolean("musicRoundCover", value).apply(); musicRoundCover = value }
+    fun updateMusicCoverLyrics(value: Boolean) { prefs.edit().putBoolean("musicCoverLyrics", value).apply(); musicCoverLyrics = value }
     fun updateMusicShowTranslation(value: Boolean) { prefs.edit().putBoolean("musicShowTranslation", value).apply(); musicShowTranslation = value }
     fun updateMusicLyricOffsetMs(value: Int) {
         musicLyricOffsetMs = value.coerceIn(-5000, 5000)

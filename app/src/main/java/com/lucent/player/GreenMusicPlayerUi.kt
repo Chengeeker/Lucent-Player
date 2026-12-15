@@ -876,17 +876,15 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                 album = {
                     // Keep this node mounted even while lyrics are displayed.
                     // Decoding the cover again on return caused a brief placeholder flash.
-                    // Album and bilingual subtitle occupy two independent fixed
-                    // zones.  A 320dp cover plus the former verticalScroll used
-                    // to push the translated line offscreen until a manual swipe.
+                    // Reserve the bilingual subtitle area only when it is visible.
                     Column(Modifier.fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center) {
                             BoxWithConstraints(Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center) {
-                                val coverSize = minOf(maxWidth, maxHeight, 320.dp)
-                                    .coerceAtLeast(1.dp)
+                                val available = minOf(maxWidth, maxHeight).coerceAtLeast(1.dp)
+                                val coverSize = if (prefs.musicCoverLyrics) minOf(available, 320.dp) else available
                                 // The outer box is never transformed. Scaling its child leaves
                                 // the measured destination stable even during a reversal.
                                 Box(Modifier.size(coverSize).onGloballyPositioned {
@@ -904,7 +902,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                         }
                         // Exactly the same position for monolingual and bilingual
                         // lyrics: reserve enough height for two lines of each.
-                        Box(Modifier.fillMaxWidth().height(112.dp),
+                        if (prefs.musicCoverLyrics) Box(Modifier.fillMaxWidth().height(112.dp),
                             contentAlignment = Alignment.Center) {
                             Column(Modifier.fillMaxWidth().then(controls)
                                 .clickable(onClick = hapticClick { showLyrics = true })

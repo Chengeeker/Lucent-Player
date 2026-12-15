@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.result.IntentSenderRequest
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -22,6 +23,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.rounded.PlayArrow
 import dev.chengeeker.lucent.review.GalleryPhotoMenu
 import dev.chengeeker.lucent.review.GalleryPhotoActions
@@ -425,6 +427,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         dev.chengeeker.lucent.review.ReviewBackdrop(miniBackdropLayer)
     }
     val primaryBarVisible = tabs.size > 1 && readableMedia.isNotEmpty() && !locked && routes.last().name == "root"
+    val miniVisible = shouldShowMiniPlayer(canPlayMusic,
+        musicState.current != null, prefs.musicMiniPlayer, musicExpanded, miniDismissed)
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Box(Modifier.fillMaxSize()
             .then(if (!locked && (gallery != null || properties != null)) Modifier.clearAndSetSemantics { } else Modifier)
@@ -434,7 +438,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                 "root" -> {
                     if (readableMedia.isEmpty()) MediaPermissionPage(requestEnabledAccess, ::openPermissionSettings) { open("settings") }
                     else BrowsePage(location, library, prefs, prefs.showMediaNames, prefs.compactMediaNames,
-                        resolveMotion, canPlayMusic && musicState.current != null && prefs.musicMiniPlayer && !miniDismissed && !musicExpanded,
+                        resolveMotion, miniVisible,
                         music, loading || (!libraryReady && folderError == null), folderError, selecting, selected,
                         hasMultipleTabs = tabs.size > 1, readableMedia = readableMedia, onAuthorize = ::requestMediaAccess,
                         canHandleAlbumBack = !locked && routes.size == 1 && gallery == null && !musicExpanded && !selecting,
@@ -466,6 +470,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                         },
                          galleryCurrentIndex = galleryCurrentIndex,
                         musicDismissed = canPlayMusic && musicState.current != null && (miniDismissed || !prefs.musicMiniPlayer),
+                        showPlayNext = !locked && canPlayMusic && prefs.musicShowPlayNext && musicState.current != null,
                         onRestoreMusic = {
                             miniRevealFromBottom = prefs.musicMiniPlayer
                             miniDismissed = false
@@ -501,7 +506,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                     requestEnabledAccess, ::openPermissionSettings, { open("mediaTypes") }) { kind -> open("folders:${kind.key}") }
                 "mediaTypes" -> MediaTypesPage(prefs, ::back) { message = it }
                 "about" -> AboutLucentPlayerPage(::back)
-                "musicSettings" -> MusicSettingsPage(prefs, ::back)
+                "musicSettings" -> MusicSettingsPage(prefs, miniVisible, ::back)
                 "appearance" -> AppearancePage(prefs, locked, ::back, ::open)
                 "columns" -> ColumnsPage(prefs, false, ::back)
                 "folderColumns" -> ColumnsPage(prefs, true, ::back)
@@ -653,10 +658,11 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
     onRangeSelection: (List<LocalMedia>, Int, Int, Boolean) -> Unit,
     hasMultipleTabs: Boolean, readableMedia: Set<MediaKind>, onAuthorize: (Set<MediaKind>) -> Unit,
     galleryCurrentIndex: Int?,
-    musicDismissed: Boolean,
+    musicDismissed: Boolean, showPlayNext: Boolean,
     onRestoreMusic: () -> Unit,
     onGallery: (List<GalleryMedia>, Int, Map<Int, GalleryOrigin>, suspend (Int) -> Unit) -> Unit,
     onAudio: (List<MusicTrack>, Int) -> Unit) {
+    val context = LocalContext.current
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     val motion = LocalLucentStyle.current.motion
     val visibleMusicTags by music.discoveredTags.collectAsState()
@@ -1049,6 +1055,16 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                                     if (selecting) {
                                         Icon(if (item.url in selected) Icons.Outlined.CheckCircle
                                             else Icons.Outlined.RadioButtonUnchecked, "播放或选择")
+                                    } else if (showPlayNext) {
+                                        IconButton(onClick = {
+                                            if (path == location) {
+                                                audioTapTick()
+                                                Toast.makeText(context, music.playNext(track), Toast.LENGTH_SHORT).show()
+                                            }
+                                        }) {
+                                            Icon(Icons.AutoMirrored.Outlined.PlaylistPlay,
+                                                "下一首播放，${track.title}", Modifier.size(28.dp))
+                                        }
                                     } else Icon(Icons.Rounded.PlayArrow, "播放", Modifier.size(28.dp))
                                 }
                             }

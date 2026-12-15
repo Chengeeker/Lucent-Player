@@ -10,6 +10,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -64,6 +65,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
     // rather than treating a second caller as already loaded.
     private val pendingTags = mutableMapOf<String, CompletableDeferred<Unit>>()
     private var controller: MediaController? = null
+    private var insertingTrack: MusicTrack? = null
     private var positionJob: Job? = null
     private var connecting: Deferred<MediaController>? = null
     private var metadataJob: Job? = null
@@ -159,9 +161,15 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
                 val player = future.get()
                 controller = player
                 player.addListener(object : Player.Listener {
+                    private var playlistChanged = false
+                    override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                        if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) playlistChanged = true
+                    }
                     override fun onEvents(player: Player, events: Player.Events) {
+                        if (player !== controller) return
                         try {
-                            refresh()
+                            refresh(syncOrder = playlistChanged)
+                            playlistChanged = false
                             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                                 updateMetadata()
                             }
@@ -176,7 +184,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
                         mutable.value = mutable.value.copy(error = error.localizedMessage ?: "无法播放此音频")
                     }
                 })
-                refresh()
+                refresh(syncOrder = true)
                 positionJob?.cancel()
                 positionJob = scope.launch {
                     while (isActive) {
@@ -220,23 +228,12 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
         position.value = p.currentPosition.coerceAtLeast(0)
         duration.value = p.duration.takeIf { it > 0 } ?: 0
     }
-    private fun refresh() {
+    private fun refresh(syncOrder: Boolean = false) {
         val p = controller ?: return
         val previous = mutable.value
-        val recovered = if (p.mediaItemCount != previous.songs.size ||
+        val recovered = if (syncOrder || p.mediaItemCount != previous.songs.size ||
             (p.mediaItemCount > 0 && previous.songs.getOrNull(p.currentMediaItemIndex)?.scopeId != p.currentMediaItem?.mediaId)) {
-            (0 until p.mediaItemCount).map { n ->
-                val item = p.getMediaItemAt(n)
-                val url = item.localConfiguration?.uri?.toString().orEmpty()
-                val rawName = item.mediaMetadata.extras?.getString("filename")
-                    ?: android.net.Uri.decode(url.substringAfterLast('/'))
-                val version = item.mediaId.removePrefix(url + "|")
-                MusicTrack(url, version, rawName,
-                    item.mediaMetadata.title?.toString()?.ifBlank { rawName } ?: rawName,
-                    item.mediaMetadata.artist?.toString().orEmpty(),
-                    item.mediaMetadata.albumTitle?.toString().orEmpty(),
-                    lyricsUrl = item.mediaMetadata.extras?.getString("lyricsUrl"))
-            }
+            p.recoverMusicQueue(previous.songs, insertingTrack)
         } else previous.songs
         val index = if (p.mediaItemCount == 0) -1 else p.currentMediaItemIndex
         pitchSemitones = musicPitchSemitones(p.playbackParameters.pitch)
@@ -249,13 +246,35 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
         refreshPosition()
     }
 
+    private fun playable(track: MusicTrack) = isMediaItem(Uri.parse(track.url), "audio") &&
+        (track.lyricsUrl == null || isMediaItem(Uri.parse(track.lyricsUrl), "file"))
+
+    fun playNext(track: MusicTrack): String {
+        val p = controller ?: return "请先播放一首歌曲"
+        return try {
+            if (!p.isConnected || !readMediaAccess(app).audio || !playable(track)) return queueChangedMessage
+            val before = mutable.value
+            val result = p.playNextInQueue(before, track, sleepTimer?.waitingForEnd == true) {
+                // addMediaItem may synchronously dispatch a timeline event.
+                insertingTrack = track
+                media(track)
+            }
+            // onEvents may be deferred until the end of this looper iteration.
+            if (result == queueChangedMessage || (result == queuedNextMessage && mutable.value.songs === before.songs))
+                refresh(syncOrder = true)
+            result
+        } catch (error: RuntimeException) {
+            android.util.Log.w("LucentPlayerMusic", "Could not edit playback queue", error)
+            queueChangedMessage
+        } finally {
+            insertingTrack = null
+        }
+    }
+
     suspend fun playQueue(tracks: List<MusicTrack>, start: Int) {
         if (start !in tracks.indices) return
         if (!readMediaAccess(app).audio) return
-        require(tracks.all { track ->
-            isMediaItem(Uri.parse(track.url), "audio") &&
-                (track.lyricsUrl == null || isMediaItem(Uri.parse(track.lyricsUrl), "file"))
-        })
+        require(tracks.all(::playable))
         val p = ready()
         if (!readMediaAccess(app).audio) return
         lastMetadataKey = null

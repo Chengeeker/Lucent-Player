@@ -1,0 +1,75 @@
+package com.lucent.player
+
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+
+internal const val queueChangedMessage = "队列已变化，请重试"
+internal const val queuedNextMessage = "已设为下一首"
+
+/** Edit the queue in place so playback, focus and the current position are left alone. */
+internal fun Player.playNextInQueue(
+    state: MusicPlaybackState,
+    target: MusicTrack,
+    waitingForEnd: Boolean,
+    newItem: () -> MediaItem,
+): String {
+    val current = state.current ?: return "请先播放一首歌曲"
+    if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) return "请先播放一首歌曲"
+    if (waitingForEnd) return "定时将在本曲结束时暂停"
+    if (shuffleModeEnabled) return "请先关闭随机播放"
+    if (repeatMode == Player.REPEAT_MODE_ONE) return "请先关闭单曲循环"
+    val index = currentMediaItemIndex
+    val count = mediaItemCount
+    if (index != state.index || count != state.songs.size || currentMediaItem?.mediaId != current.scopeId ||
+        !isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+    ) return queueChangedMessage
+
+    // A MediaStore row may have a new version since the queue was assembled.
+    // Never add a second copy of that URI or move a stale row by index.
+    val from = state.songs.indexOfFirst { it.url == target.url }
+    if (from >= 0 && (state.songs[from].scopeId != target.scopeId ||
+            getMediaItemAt(from).mediaId != target.scopeId)) return queueChangedMessage
+    if (from == index) return "这首歌正在播放"
+    if (from == index + 1 ||
+        (repeatMode == Player.REPEAT_MODE_ALL && index == count - 1 && from == 0)
+    ) return "已经是下一首"
+
+    when {
+        from < 0 -> {
+            if ((0 until count).any { getMediaItemAt(it).mediaId == target.scopeId }) return queueChangedMessage
+            addMediaItem(index + 1, newItem())
+        }
+        from < index -> {
+            // Media3 1.9.2 masks a single move to the old current index without
+            // shifting that index. Move the intervening range forward instead.
+            moveMediaItems(from + 1, index + 1, from)
+        }
+        else -> moveMediaItem(from, index + 1)
+    }
+    val next = currentMediaItemIndex + 1
+    return if (currentMediaItem?.mediaId == current.scopeId && next in 1 until mediaItemCount &&
+        getMediaItemAt(next).mediaId == target.scopeId) queuedNextMessage else queueChangedMessage
+}
+
+/** MediaController can report a new order with the same size and current item.
+ * Preserve enriched tags and covers that never travel across MediaSession. */
+internal fun Player.recoverMusicQueue(previous: List<MusicTrack>, adding: MusicTrack?): List<MusicTrack> {
+    val count = mediaItemCount
+    if (count == 0) return emptyList()
+    if (count == previous.size && previous.indices.all { getMediaItemAt(it).mediaId == previous[it].scopeId })
+        return previous
+    val known = previous.associateBy { it.scopeId }
+    return List(count) { n ->
+        val item = getMediaItemAt(n)
+        known[item.mediaId] ?: adding?.takeIf { it.scopeId == item.mediaId } ?: run {
+            val url = item.localConfiguration?.uri?.toString() ?: item.mediaId.substringBefore('|')
+            val rawName = item.mediaMetadata.extras?.getString("filename")
+                ?: android.net.Uri.decode(url.substringAfterLast('/'))
+            MusicTrack(url, item.mediaId.removePrefix(url + "|"), rawName,
+                item.mediaMetadata.title?.toString()?.ifBlank { rawName } ?: rawName,
+                item.mediaMetadata.artist?.toString().orEmpty(),
+                item.mediaMetadata.albumTitle?.toString().orEmpty(),
+                lyricsUrl = item.mediaMetadata.extras?.getString("lyricsUrl"))
+        }
+    }
+}
