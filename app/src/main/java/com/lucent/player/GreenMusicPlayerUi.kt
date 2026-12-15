@@ -301,8 +301,9 @@ internal fun GreenMusicMiniPlayer(
                     },
                     modifier = Modifier.weight(1f).height(miniPlayerCompactRowHeight)
                 ) { step ->
-                    val song = state.songs.getOrNull(if (step == 0) state.index else
+                    val item = state.songs.getOrNull(if (step == 0) state.index else
                         (state.index + step + state.songs.size) % state.songs.size) ?: track
+                    val song = if (step == 0) item else rememberMusicRow(music, item)
                     Row(Modifier.fillMaxSize().clickable(onClick = hapticClick(onOpen))
                         .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         GreenMusicCover(
@@ -1039,6 +1040,7 @@ internal fun GreenMusicQueueSheet(music: LucentPlayerMusicPlayback, onDismiss: (
     val list = rememberLazyListState(state.index.coerceAtLeast(0))
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
@@ -1047,6 +1049,7 @@ internal fun GreenMusicQueueSheet(music: LucentPlayerMusicPlayback, onDismiss: (
         ) {
             Text("播放队列 · " + state.songs.size + " 首",
                 Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            if (state.current != null) LocateQueueSong(music, list)
             IconButton(onClick = hapticClick(onDismiss)) {
                 Icon(Icons.Rounded.Close, "关闭队列")
             }
@@ -1057,7 +1060,8 @@ internal fun GreenMusicQueueSheet(music: LucentPlayerMusicPlayback, onDismiss: (
         } else LazyColumn(
             Modifier.fillMaxWidth().heightIn(max = 520.dp).navigationBarsPadding(), state = list
         ) {
-            itemsIndexed(state.songs, key = { i, song -> song.scopeId + "#" + i }) { index, song ->
+            itemsIndexed(state.songs, key = { _, song -> song.scopeId }) { index, item ->
+                val song = rememberMusicRow(music, item)
                 ListItem(
                     headlineContent = {
                         Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)

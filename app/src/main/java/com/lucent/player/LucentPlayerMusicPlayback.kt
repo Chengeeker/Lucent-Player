@@ -17,8 +17,6 @@ import androidx.media3.session.SessionToken
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import android.net.Uri
 import android.os.Bundle
 import kotlin.math.log2
@@ -57,13 +55,6 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
     val duration = MutableStateFlow(0L)
     val lyrics = MutableStateFlow(MusicLyrics())
     val lyricsLoading = MutableStateFlow(false)
-    // Cache small metadata/artwork for rows before the user starts playback.
-    private val metadata = MutableStateFlow<Map<String, EmbeddedMusicTags>>(emptyMap())
-    val discoveredTags = metadata.asStateFlow()
-    private val metadataSlots = Semaphore(2)
-    // Concurrent list rows and player callbacks must await the SAME probe,
-    // rather than treating a second caller as already loaded.
-    private val pendingTags = mutableMapOf<String, CompletableDeferred<Unit>>()
     private var controller: MediaController? = null
     private var insertingTrack: MusicTrack? = null
     private var positionJob: Job? = null
@@ -80,61 +71,21 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
                 putString("lyricsUrl", track.lyricsUrl)
             }).build()).build()
 
-    private fun cachedTags(track: MusicTrack): EmbeddedMusicTags? = metadata.value[track.scopeId]
+    private val tags = MusicTagCache(musicReader::read)
 
-    private fun enriched(track: MusicTrack): MusicTrack {
-        val tag = cachedTags(track) ?: return track
-        return track.copy(
-            title = tag.title.ifBlank { track.title },
-            artist = tag.artist.ifBlank { track.artist },
-            album = tag.album.ifBlank { track.album },
-            artwork = tag.cover ?: track.artwork,
-        )
-    }
+    internal fun cachedTags(track: MusicTrack) = tags.peek(track)
 
-    /** Called only by visible list rows and the active track; bounded, deduplicated. */
-    suspend fun warmTags(track: MusicTrack, updateQueue: Boolean = true) {
-        val key = track.scopeId
-        if (metadata.value.containsKey(key)) return
-        val (probe, started) = synchronized(pendingTags) {
-            val existing = pendingTags[key]
-            if (existing != null) existing to false else {
-                val created = CompletableDeferred<Unit>()
-                pendingTags[key] = created
-                created to true
-            }
-        }
-        if (!started) {
-            probe.await() // The display row must not reveal raw filenames too early.
-            return
-        }
-        try {
-            metadataSlots.withPermit {
-                val tags = musicReader.read(track)
-                val previous = metadata.value
-                val updated = previous + (key to tags)
-                metadata.value = if (updated.size > 64) updated.entries.toList().takeLast(64)
-                    .associate { it.key to it.value } else updated
-                // Update the current card without replacing the active ExoPlayer MediaItem:
-                // replaceMediaItem() would reprepare the audio and interrupt playback.
-                val playing = mutable.value
-                // Scrolling a queue should keep artwork in the bounded metadata cache.
-                if (updateQueue && playing.songs.any { it.scopeId == track.scopeId }) {
-                    mutable.value = playing.copy(songs = playing.songs.map {
-                        if (it.scopeId == track.scopeId) enriched(it) else it
-                    })
-                }
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            // Artwork/tag probes also run from visible list-row LaunchedEffects.
-            // Optional metadata failures must not become uncaught UI crashes.
-            android.util.Log.w("LucentPlayerMusic", "Optional tag probe failed", error)
-        } finally {
-            probe.complete(Unit)
-            synchronized(pendingTags) { pendingTags.remove(key) }
-        }
+    private fun enriched(track: MusicTrack): MusicTrack =
+        cachedTags(track)?.let { musicListTrack(track, it) } ?: track
+
+    /** Only visible rows and the active track request tags. Never replace a Media3 item. */
+    internal suspend fun warmTags(track: MusicTrack): EmbeddedMusicTags? = try {
+        tags.load(track)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        android.util.Log.w("LucentPlayerMusic", "Optional tag probe failed", error)
+        null
     }
 
     fun connect() {
@@ -410,12 +361,11 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
         metadataJob = scope.launch {
             lyricsLoading.value = true
             try {
-                warmTags(track)
-                val tags = cachedTags(track) ?: EmbeddedMusicTags()
+                val tags = warmTags(track) ?: EmbeddedMusicTags()
                 if (mutable.value.current?.scopeId != track.scopeId) return@launch
                 val updated = track.copy(title = tags.title.ifBlank { track.title },
                     artist = tags.artist.ifBlank { track.artist }, album = tags.album.ifBlank { track.album },
-                    artwork = tags.cover)
+                    artwork = tags.cover ?: track.artwork)
                 val index = mutable.value.index
                 mutable.value = mutable.value.copy(songs = mutable.value.songs.toMutableList().apply {
                     if (index in indices) set(index, updated)

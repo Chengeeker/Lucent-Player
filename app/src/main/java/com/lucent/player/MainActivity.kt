@@ -25,6 +25,7 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.GraphicEq
 import dev.chengeeker.lucent.review.GalleryPhotoMenu
 import dev.chengeeker.lucent.review.GalleryPhotoActions
 import dev.chengeeker.lucent.review.GalleryPropertiesPanel
@@ -482,6 +483,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                         },
                          galleryCurrentIndex = galleryCurrentIndex,
                         musicDismissed = canPlayMusic && musicState.current != null && (miniDismissed || !prefs.musicMiniPlayer),
+                        currentMusicId = if (canPlayMusic && !locked) musicState.current?.scopeId else null,
                         showPlayNext = !locked && canPlayMusic && prefs.musicShowPlayNext && musicState.current != null,
                         onRestoreMusic = {
                             miniRevealFromBottom = prefs.musicMiniPlayer
@@ -675,14 +677,13 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
     onRangeSelection: (List<LocalMedia>, Int, Int, Boolean) -> Unit,
     hasMultipleTabs: Boolean, readableMedia: Set<MediaKind>, onAuthorize: (Set<MediaKind>) -> Unit,
     galleryCurrentIndex: Int?,
-    musicDismissed: Boolean, showPlayNext: Boolean,
+    musicDismissed: Boolean, currentMusicId: String?, showPlayNext: Boolean,
     onRestoreMusic: () -> Unit,
     onGallery: (List<GalleryMedia>, Int, Map<Int, GalleryOrigin>, suspend (Int) -> Unit) -> Unit,
     onAudio: (List<MusicTrack>, Int) -> Unit) {
     val context = LocalContext.current
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     val motion = LocalLucentStyle.current.motion
-    val visibleMusicTags by music.discoveredTags.collectAsState()
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
     var visibleFavorites by remember { mutableStateOf(prefs.favoritePhotos) }
     LaunchedEffect(galleryCurrentIndex == null, prefs.favoritePhotos) {
@@ -829,6 +830,19 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                             LucentIcon(Icons.Outlined.SelectAll, "全选", onClick = { onSelectAll(list.takeIf { filterFavorites }) })
                             LucentIcon(Icons.Outlined.Close, "取消选择", onClick = onSelectMode)
                         } else {
+                            if (musicPage && currentMusicId != null) {
+                                LucentIcon(Icons.Outlined.MyLocation, locateSongLabel) {
+                                    if (path == latestLocation) scope.launch {
+                                        val target = musicGridIndex(audioRows, music.state.value.current)
+                                        if (target == null) {
+                                            Toast.makeText(context, "当前歌曲不在音乐列表中", Toast.LENGTH_SHORT).show()
+                                        } else if (animateMusicLocate(motion, gridState.firstVisibleItemIndex,
+                                                target, gridState.layoutInfo.visibleItemsInfo.size)) {
+                                            gridState.animateScrollToItem(target)
+                                        } else gridState.scrollToItem(target)
+                                    }
+                                }
+                            }
                             if (musicDismissed) {
                                 LucentIcon(Icons.Outlined.LibraryMusic, "重新打开音乐播放器", onClick = onRestoreMusic)
                             }
@@ -1052,10 +1066,8 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                         items(audioRows, key = { (_, item) -> item.url },
                             span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { (index, item) ->
                             val musicTrack = audioQueue[index]
-                            val mediaTags = visibleMusicTags[musicTrack.scopeId]
-                            LaunchedEffect(musicTrack.scopeId) { music.warmTags(musicTrack) }
-                            val track = remember(musicTrack, mediaTags) { musicListTrack(musicTrack, mediaTags) }
-                            val artworkBytes = mediaTags?.cover
+                            val track = rememberMusicRow(music, musicTrack)
+                            val artworkBytes = track.artwork
                             var artwork by remember(artworkBytes) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
                             LaunchedEffect(artworkBytes) {
                                 if (artworkBytes != null) artwork = withContext(Dispatchers.Default) { decodeMusicArtwork(artworkBytes) }
@@ -1077,6 +1089,11 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                                 ) {
                                     GreenMusicCover(track, Modifier.size(48.dp), 14.dp, decodedForList = artwork, listArtworkReady = true)
                                     Spacer(Modifier.width(12.dp))
+                                    if (!selecting && musicTrack.scopeId == currentMusicId) {
+                                        Icon(Icons.Rounded.GraphicEq, "当前歌曲", Modifier.size(19.dp),
+                                            tint = MaterialTheme.colorScheme.primary)
+                                        Spacer(Modifier.width(6.dp))
+                                    }
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                                         Text(if (prefs.musicListFilename) track.filename.ifBlank { track.title } else track.title,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,
