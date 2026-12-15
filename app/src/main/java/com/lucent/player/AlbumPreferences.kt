@@ -32,9 +32,9 @@ class AlbumPreferences(private val context: Context) {
         haptics = prefs.getBoolean("haptics", true),
     ))
         private set
-    var columns by mutableIntStateOf(prefs.getInt("columns", 3).coerceIn(1, 5))
+    var columns by mutableIntStateOf(prefs.getInt("columns", 0).coerceIn(0, 5))
         private set
-    var folderColumns by mutableIntStateOf(prefs.getInt("folderColumns", 2).coerceIn(1, 5))
+    var folderColumns by mutableIntStateOf(prefs.getInt("folderColumns", 0).coerceIn(0, 5))
         private set
     var showMediaNames by mutableStateOf(prefs.getBoolean("showMediaNames", false))
         private set
@@ -205,8 +205,8 @@ class AlbumPreferences(private val context: Context) {
             .putBoolean("motion", value.motion).putBoolean("haptics", value.haptics).commit())
         style = value
     }
-    fun updateColumns(value: Int) { val v = value.coerceIn(1, 5); check(prefs.edit().putInt("columns", v).commit()); columns = v }
-    fun updateFolderColumns(value: Int) { val v = value.coerceIn(1, 5); check(prefs.edit().putInt("folderColumns", v).commit()); folderColumns = v }
+    fun updateColumns(value: Int) { val v = value.coerceIn(0, 5); check(prefs.edit().putInt("columns", v).commit()); columns = v }
+    fun updateFolderColumns(value: Int) { val v = value.coerceIn(0, 5); check(prefs.edit().putInt("folderColumns", v).commit()); folderColumns = v }
     internal fun updateDefaultTab(value: LibraryTab) {
         check(prefs.edit().putString("defaultTab", value.page).commit())
         defaultTab = value
