@@ -33,8 +33,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -76,6 +78,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import dev.chengeeker.lucent.review.recordBackdrop
 import dev.chengeeker.lucent.review.galleryGlassSurface
@@ -429,7 +433,15 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     val primaryBarVisible = tabs.size > 1 && readableMedia.isNotEmpty() && !locked && routes.last().name == "root"
     val miniVisible = shouldShowMiniPlayer(canPlayMusic,
         musicState.current != null, prefs.musicMiniPlayer, musicExpanded, miniDismissed)
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val paneWidth = maxWidth
+        val wide = supportsMediaPanes(paneWidth, maxHeight)
+        val split = wide && location.album != null
+        val albumWidth by animateFloatAsState(
+            if (split) .4f else 1f,
+            tween(if (wide && LocalLucentStyle.current.motion) 260 else 0, easing = FastOutSlowInEasing),
+            label = "album-index-width",
+        )
         Box(Modifier.fillMaxSize()
             .then(if (!locked && (gallery != null || properties != null)) Modifier.clearAndSetSemantics { } else Modifier)
             .recordBackdrop(miniBackdrop)) {
@@ -438,7 +450,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                 "root" -> {
                     if (readableMedia.isEmpty()) MediaPermissionPage(requestEnabledAccess, ::openPermissionSettings) { open("settings") }
                     else BrowsePage(location, library, prefs, prefs.showMediaNames, prefs.compactMediaNames,
-                        resolveMotion, miniVisible,
+                        resolveMotion, miniVisible, wide, albumWidth, paneWidth,
                         music, loading || (!libraryReady && folderError == null), folderError, selecting, selected,
                         hasMultipleTabs = tabs.size > 1, readableMedia = readableMedia, onAuthorize = ::requestMediaAccess,
                         canHandleAlbumBack = !locked && routes.size == 1 && gallery == null && !musicExpanded && !selecting,
@@ -530,16 +542,20 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             bottomBar = {
                 if (primaryBarVisible && gallery == null && !selecting) {
                     val style = LocalLucentStyle.current
-                    ReviewBottomBar(tabs.indexOf(tab), floating = true, glass = style.glass, translucent = style.translucent,
-                        names = tabs.map { it.label },
-                        inactive = tabs.map { libraryTabIcon(it, active = false) },
-                        active = tabs.map { libraryTabIcon(it, active = true) },
-                    ) { target ->
-                        val nextTab = tabs.getOrNull(target) ?: return@ReviewBottomBar
-                        if (nextTab == tab && selectedAlbum != null) albumBackRequest++
-                        else {
-                            requestedTab = nextTab
-                            selectedAlbum = null
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.fillMaxWidth(if (wide) albumWidth else 1f)) {
+                            ReviewBottomBar(tabs.indexOf(tab), floating = true, glass = style.glass, translucent = style.translucent,
+                                names = tabs.map { it.label },
+                                inactive = tabs.map { libraryTabIcon(it, active = false) },
+                                active = tabs.map { libraryTabIcon(it, active = true) },
+                            ) { target ->
+                                val nextTab = tabs.getOrNull(target) ?: return@ReviewBottomBar
+                                if (nextTab == tab && selectedAlbum != null) albumBackRequest++
+                                else {
+                                    requestedTab = nextTab
+                                    selectedAlbum = null
+                                }
+                            }
                         }
                     }
                 }
@@ -653,7 +669,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
 @Composable
 private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: AlbumPreferences,
     showMediaNames: Boolean, compactMediaNames: Boolean, resolveMotion: suspend (GalleryMedia) -> String?,
-    miniVisible: Boolean, music: LucentPlayerMusicPlayback, loading: Boolean, folderError: String?, selecting: Boolean, selected: List<String>, canHandleAlbumBack: Boolean, albumBackRequest: Int, onBack: () -> Unit, onFolder: (MediaAlbum) -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit,
+    miniVisible: Boolean, wide: Boolean, albumWidth: Float, paneWidth: androidx.compose.ui.unit.Dp,
+    music: LucentPlayerMusicPlayback, loading: Boolean, folderError: String?, selecting: Boolean, selected: List<String>, canHandleAlbumBack: Boolean, albumBackRequest: Int, onBack: () -> Unit, onFolder: (MediaAlbum) -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit,
     onSelection: (LocalMedia) -> Unit, onSelectMode: () -> Unit, onSelectAll: (List<LocalMedia>?) -> Unit, onAction: (Int) -> Unit,
     onRangeSelection: (List<LocalMedia>, Int, Int, Boolean) -> Unit,
     hasMultipleTabs: Boolean, readableMedia: Set<MediaKind>, onAuthorize: (Set<MediaKind>) -> Unit,
@@ -697,6 +714,7 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
         { path, pageMotion, closeAlbum, openAlbum ->
         saveableGrid.SaveableStateProvider(path.page) {
             val albumIndex = path.tab == LibraryTab.ALBUMS && path.album == null
+            val sidebar = wide && albumIndex && location.album != null
             val visualPage = !albumIndex && path.tab != LibraryTab.MUSIC
             val title = remember(library.albums, path) {
                 path.album?.let { folder -> library.albums.firstOrNull { it.folder == folder }?.name } ?: path.title
@@ -709,8 +727,10 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                 if (filterFavorites) pageItems.filter { it.url in visibleFavorites } else pageItems
             }
             val sort = prefs.librarySort(path.sortTab)
-            val columns = prefs.columns
-            val folderColumns = prefs.folderColumns
+            val columns = mediaColumns(prefs.columns,
+                if (wide && path.album != null) paneWidth * .6f else paneWidth, folders = false)
+            val folderColumns = mediaColumns(prefs.folderColumns,
+                if (sidebar) paneWidth * .4f else paneWidth, folders = true)
             val folderItems = if (albumIndex) sortedAlbums else emptyList()
             var mediaItems by remember(list, visualPage) {
                 val cached = path.album?.let { albumPageSortCache[it] }
@@ -735,6 +755,14 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
             }
             val sourceMap = remember(photos) { mutableMapOf<Int, GalleryOrigin>() }
             val gridState = rememberLazyGridState()
+            LaunchedEffect(sidebar, location.album, folderItems) {
+                if (sidebar) {
+                    val position = folderItems.indexOfFirst { it.folder == location.album }
+                    if (position >= 0 && gridState.layoutInfo.visibleItemsInfo.none { it.index == position }) {
+                        gridState.scrollToItem(position)
+                    }
+                }
+            }
             val gridIdle = remember(gridState) { MutableStateFlow(true) }
             LaunchedEffect(gridState) {
                 snapshotFlow { gridState.isScrollInProgress }.collectLatest { scrolling ->
@@ -785,17 +813,18 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                 val layer = rememberGraphicsLayer()
                 remember(layer) { ReviewBackdrop(layer) }
             } else null
-            Box(Modifier.fillMaxSize().then(pageMotion)) {
+            Box(pageMotion.fillMaxSize()) {
             if (musicBackdrop != null) {
                 // Sample the page behind the cards without recording the scrolling list.
                 Box(Modifier.matchParentSize().recordBackdrop(musicBackdrop)
                     .background(MaterialTheme.colorScheme.background))
             }
             BackdropHost(overlay = {
-                LucentHeader(if (selecting) "已选择 ${selected.size} 项" else if (filterFavorites) "收藏照片" else title, glass = true,
+                LucentHeader(if (selecting && !sidebar) "已选择 ${selected.size} 项" else if (filterFavorites) "收藏照片" else title, glass = true,
                     onBack = if (path.album != null) ({ if (path == location) closeAlbum() }) else null,
                     onTitleDoubleTap = { titleTick(); scope.launch { gridState.animateScrollToItem(0) } },
                     actions = {
+                        if (sidebar) return@LucentHeader
                         if (selecting) {
                             LucentIcon(Icons.Outlined.SelectAll, "全选", onClick = { onSelectAll(list.takeIf { filterFavorites }) })
                             LucentIcon(Icons.Outlined.Close, "取消选择", onClick = onSelectMode)
@@ -833,7 +862,7 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                         )
                 }
                 if (path == location && (menuState.currentState || menuState.targetState)) {
-                    val currentColumns = if (albumIndex) folderColumns else columns
+                    val currentColumns = if (albumIndex) prefs.folderColumns else prefs.columns
                     val columnLabel = if (albumIndex) "每行图集数量" else "每行图片与视频"
                     val items = when (menuPage) {
                         BrowseMenu.More -> buildList {
@@ -847,8 +876,8 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                             })
                             add(GalleryPhotoMenuItem("设置", action = onSettings))
                         }
-                        BrowseMenu.Columns -> (1..5).map { value ->
-                            GalleryPhotoMenuItem("${value} 列", leadingIcon = {
+                        BrowseMenu.Columns -> (0..5).map { value ->
+                            GalleryPhotoMenuItem(columnChoiceLabel(value), leadingIcon = {
                                 Icon(if (currentColumns == value) Icons.Outlined.RadioButtonChecked
                                     else Icons.Outlined.RadioButtonUnchecked, if (currentColumns == value) "已选" else null)
                             }) {
@@ -943,7 +972,10 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                             sortedAlbumPage(album.folder, albumMediaSort)
                         }
                         val origin = remember(album.folder) { GalleryOrigin(16.dp) }
-                        FolderCard(album, folderColumns, origin, path == location, gridIdle) { openAlbum(album, origin) }
+                        FolderCard(album, folderColumns, origin,
+                            enabled = !selecting && (path == location || (sidebar && canHandleAlbumBack)),
+                            gridIdle = gridIdle, highlighted = sidebar && album.folder == location.album,
+                        ) { if (album.folder != location.album) openAlbum(album, origin) }
                     }
                     if (folderItems.isNotEmpty() && photos.isNotEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(2.dp)) }
                     items(photos.size, key = { mediaItems[it].url }) { index ->
@@ -1123,11 +1155,11 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
             if (active) SideEffect { displayedAlbum = location.album }
             val album = if (active) location.album else displayedAlbum
             var flight by remember { mutableStateOf<AlbumPageFlight?>(null) }
-            val currentFlight = flight?.takeIf { it.folder == album && motion }
+            val currentFlight = flight?.takeIf { !wide && it.folder == album && motion }
             var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-            LaunchedEffect(album, flight) {
-                if (flight?.folder != album) flight = null
+            LaunchedEffect(album, flight, wide) {
+                if (wide || flight?.folder != album) flight = null
             }
             fun closeAlbum() {
                 if (currentFlight == null) onBack()
@@ -1163,14 +1195,15 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                 reopen = { flight?.motion?.takeIf { it.returning }?.open() },
                 swipe = {},
             )) {
-                val indexMotion = if (album == null) Modifier else Modifier.clearAndSetSemantics {}.graphicsLayer {
+                val indexMotion = if (wide) Modifier.fillMaxWidth(albumWidth).clipToBounds()
+                else if (album == null) Modifier else Modifier.clearAndSetSemantics {}.graphicsLayer {
                     // Keep the tap target and scroll position ready under the detail page.
                     alpha = if (currentFlight != null && currentFlight.motion.position < 1f) 1f else 0f
                 }
                 renderPage(index, indexMotion, onBack) { item, origin ->
                     val container = coordinates?.takeIf { it.isAttached }
                     val source = origin.coordinates?.takeIf { it.isAttached && it.size.width > 0 && it.size.height > 0 }
-                    if (motion && container != null && source != null) {
+                    if (!wide && motion && container != null && source != null) {
                         val position = container.localPositionOf(source, Offset.Zero)
                         if (position.isSpecified && position.x.isFinite() && position.y.isFinite()) {
                             val bounds = Rect(position, Size(source.size.width.toFloat(), source.size.height.toFloat()))
@@ -1181,7 +1214,11 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                 }
                 if (album != null) {
                     val detail = index.copy(album = album)
-                    val detailMotion = if (currentFlight != null) Modifier.graphicsLayer {
+                    val detailMotion = if (wide) Modifier.align(Alignment.CenterEnd)
+                        .fillMaxWidth(.6f).clipToBounds().graphicsLayer {
+                            translationX = size.width * ((albumWidth - .4f) / .6f) * direction
+                        }
+                    else if (currentFlight != null) Modifier.graphicsLayer {
                         val fraction = currentFlight.fraction
                         val frame = albumPageFlightRect(currentFlight.bounds, size, fraction)
                         if (size.width > 0f && size.height > 0f && fraction < 1f) {
@@ -1259,11 +1296,13 @@ internal fun albumPageFlightRect(start: Rect, canvas: Size, progress: Float): Re
 
 @Composable
 private fun FolderCard(
-    album: MediaAlbum, columns: Int, origin: GalleryOrigin, enabled: Boolean, gridIdle: StateFlow<Boolean>, onClick: () -> Unit,
+    album: MediaAlbum, columns: Int, origin: GalleryOrigin, enabled: Boolean, gridIdle: StateFlow<Boolean>, highlighted: Boolean, onClick: () -> Unit,
 ) {
     val cover = album.cover
+    val shape = RoundedCornerShape(16.dp)
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        Modifier.fillMaxWidth().clip(shape).semantics { selected = highlighted }
+            .then(if (highlighted) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
             .lucentClick(enabled = enabled, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
