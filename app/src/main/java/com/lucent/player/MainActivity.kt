@@ -520,7 +520,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                     requestEnabledAccess, ::openPermissionSettings, { open("mediaTypes") }) { kind -> open("folders:${kind.key}") }
                 "mediaTypes" -> MediaTypesPage(prefs, ::back) { message = it }
                 "about" -> AboutLucentPlayerPage(::back)
-                "musicSettings" -> MusicSettingsPage(prefs, miniVisible, ::back)
+                "musicSettings" -> MusicSettingsPage(prefs, miniVisible, ::back) { open("musicLyrics") }
+                "musicLyrics" -> LyricSettingsPage(prefs, miniVisible, ::back)
                 "appearance" -> AppearancePage(prefs, locked, ::back, ::open)
                 "columns" -> ColumnsPage(prefs, false, ::back)
                 "folderColumns" -> ColumnsPage(prefs, true, ::back)

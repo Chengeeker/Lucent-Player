@@ -305,7 +305,7 @@ internal fun GreenMusicMiniPlayer(
                         (state.index + step + state.songs.size) % state.songs.size) ?: track
                     val song = if (step == 0) item else rememberMusicRow(music, item)
                     Row(Modifier.fillMaxSize().clickable(onClick = hapticClick(onOpen))
-                        .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         GreenMusicCover(
                             song,
                             (if (step == 0) artworkModifier else Modifier).size(38.dp),
