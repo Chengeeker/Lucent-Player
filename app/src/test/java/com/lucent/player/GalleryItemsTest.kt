@@ -1,5 +1,7 @@
 package com.lucent.player
 
+import android.content.ComponentName
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import coil.request.Options
 import coil.size.Size
@@ -13,6 +15,15 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = AlbumApplication::class)
 class GalleryItemsTest {
+    @Test fun resizingTheGalleryAcrossScreenLayoutClassesIsHandledInPlace() {
+        val app = RuntimeEnvironment.getApplication()
+        val activity = app.packageManager.getActivityInfo(ComponentName(app, MainActivity::class.java), 0)
+        // A window resize may change large/xlarge as well as the dimensions.
+        val resize = ActivityInfo.CONFIG_ORIENTATION or ActivityInfo.CONFIG_SCREEN_SIZE or
+            ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE or ActivityInfo.CONFIG_SCREEN_LAYOUT
+        assertEquals(resize, activity.configChanges and resize)
+    }
+
     @Test fun mediaStorePreviewDoesNotReplaceTheOriginal() {
         val photo = LocalMedia("content://media/external_primary/images/media/8", "photo.jpg", false, "v1")
         val media = GalleryItems(listOf(photo)).single()
