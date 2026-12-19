@@ -37,7 +37,7 @@ private fun SettingsScaffold(title: String, onBack: () -> Unit, content: @Compos
 @Composable
 internal fun SettingsHome(prefs: AlbumPreferences, lock: AppLock, onBack: () -> Unit, open: (String) -> Unit) {
     val revision = lock.revision
-    val appInfo = dev.chengeeker.appinfo.rememberAppInfo()
+    val appInfo = dev.chengeeker.appinfo.rememberAppInfo(dev.chengeeker.lucent.review.reviewPulse())
     SettingsScaffold("设置", onBack) {
         // Personalisation and music belong to one concise action group.
         LucentSection("偏好与功能") {
