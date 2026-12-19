@@ -41,6 +41,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
@@ -123,8 +124,8 @@ fun GalleryGlassButton(icon: ImageVector, label: String, enabled: Boolean = true
 
 
 /** Keep the original-file action visually consistent with the gallery's two top controls. */
-internal fun galleryOriginalPillBottomMargin(hasStrip: Boolean, stripBottom: androidx.compose.ui.unit.Dp) =
-    if (hasStrip) stripBottom + 64.dp + 8.dp else 24.dp
+internal fun galleryOriginalPillBottomMargin(hasStrip: Boolean, stripBottom: Dp, stripHeight: Dp = 64.dp) =
+    if (hasStrip) stripBottom + stripHeight + 8.dp else 24.dp
 
 @Composable
 internal fun GalleryOriginalPill(state: GalleryHiResState?, hdr: Boolean) {
