@@ -14,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -48,6 +50,85 @@ class MusicBrowserScaffoldTest {
         }
     } }
     @get:Rule val rules: TestRule = RuleChain.outerRule(register).around(ui)
+
+    @Test fun searchWaitsForWindowFocusAndDoesNotReopenAfterSelectionOrAnOverlay() {
+        val navigation = MusicNavigation(MusicDestination.LIBRARY)
+        var focusedWindow by mutableStateOf(false)
+        var selecting by mutableStateOf(false)
+        var active by mutableStateOf(true)
+        ui.setContent {
+            // Control only window readiness. Compose still owns text input and focus traversal.
+            val host = LocalWindowInfo.current
+            val window = remember(host) {
+                object : WindowInfo by host {
+                    override val isWindowFocused: Boolean get() = focusedWindow
+                }
+            }
+            CompositionLocalProvider(LocalWindowInfo provides window) {
+                MaterialTheme {
+                    if (navigation.searching && !selecting) MusicSearchField(
+                        navigation.query, update = { navigation.query = it },
+                        active = active, requestFocus = navigation.searchFocusRequested,
+                        onFocusRequested = navigation::consumeSearchFocus, close = navigation::closeSearch,
+                    )
+                }
+            }
+        }
+        val field = ui.onNode(hasSetTextAction())
+        ui.runOnIdle { navigation.startSearch() }
+        field.assertIsNotFocused()
+        ui.runOnIdle {
+            assertTrue(navigation.searchFocusRequested)
+            focusedWindow = true
+        }
+        field.assertIsFocused().performTextInput("晚风")
+        field.performImeAction()
+        field.assertIsNotFocused()
+        ui.runOnIdle {
+            assertEquals("晚风", navigation.query)
+            assertTrue(!navigation.searchFocusRequested)
+            selecting = true
+        }
+        field.assertDoesNotExist()
+        ui.runOnIdle { selecting = false }
+        field.assertIsNotFocused()
+        ui.runOnIdle { navigation.startSearch() }
+        field.assertIsFocused()
+        ui.runOnIdle { active = false }
+        ui.onNodeWithContentDescription("搜索本机音乐").assertExists()
+        field.assertDoesNotExist()
+        ui.runOnIdle { active = true }
+        field.assertIsNotFocused()
+        ui.runOnIdle { assertEquals("晚风", navigation.query) }
+    }
+
+    @Test fun retappingTheLibraryBarClosesTheOpenSortMenu() {
+        val prefs = AlbumPreferences(ui.activity)
+        val navigation = MusicNavigation(MusicDestination.LIBRARY)
+        ui.setContent {
+            CompositionLocalProvider(LocalLucentStyle provides LucentStyle(glass = false, motion = false, haptics = false)) {
+                MaterialTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        MusicBrowserScaffold(prefs, 96.dp, true, topRequest = navigation.topRequest,
+                            header = { Spacer(Modifier.height(64.dp)) }) { top, _, open ->
+                            Box(Modifier.fillMaxWidth().padding(top = top), contentAlignment = Alignment.TopEnd) {
+                                MusicSortButton(open)
+                            }
+                        }
+                        Box(Modifier.align(Alignment.BottomCenter)) { MusicModeBar(navigation, false) {} }
+                    }
+                }
+            }
+        }
+        val button = ui.onNodeWithContentDescription("排序方式")
+        val menu = ui.onNodeWithText("按名称")
+        button.performClick()
+        menu.assertExists()
+        ui.onNodeWithText("曲库").performClick()
+        menu.assertDoesNotExist()
+        button.assertExists()
+        ui.runOnIdle { assertEquals(MusicDestination.LIBRARY, navigation.destination) }
+    }
 
     @Test fun gridScrollsBehindMeasuredFiltersWithoutTappingThroughThem() {
         val prefs = AlbumPreferences(ui.activity)

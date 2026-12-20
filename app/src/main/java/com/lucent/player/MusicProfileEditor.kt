@@ -271,10 +271,6 @@ private fun MusicProfileDialog(
                     Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = colors.error)
                 }
             }
-            // Portrait and landscape share the same editable node, including its cursor,
-            // selection and IME composing text. Moving it must not restart the input session.
-            val currentFields by rememberUpdatedState(fields)
-            val editorFields = remember { movableContentOf { currentFields() } }
             val editActions: @Composable () -> Unit = {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = hapticClick(draft::restore), enabled = ready && profile != MusicProfile()) {
@@ -286,23 +282,23 @@ private fun MusicProfileDialog(
                 }
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                // Keep the keyboard from switching the editor layout while the user types.
-                if (maxWidth >= 440.dp && config.screenWidthDp > config.screenHeightDp) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MusicProfilePreview(profile, Modifier.fillMaxWidth(), onEditName = editName.takeIf { ready })
-                            editActions()
-                        }
-                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)) { editorFields() }
-                    }
-                } else {
-                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MusicProfilePreview(profile, Modifier.fillMaxWidth(), onEditName = editName.takeIf { ready })
-                        editorFields()
+                val wide = maxWidth >= 440.dp && config.screenWidthDp > config.screenHeightDp
+                val preview: @Composable () -> Unit = {
+                    MusicProfilePreview(profile, Modifier.fillMaxWidth(), onEditName = editName.takeIf { ready })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    if (wide) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        preview()
                         editActions()
+                    }
+                    // Keep the input in the same parent on rotation. Removing and reinserting
+                    // a focused field ends the IME session, even when the draft survives.
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(if (wide) 6.dp else 10.dp)) {
+                        if (!wide) preview()
+                        fields()
+                        if (!wide) editActions()
                     }
                 }
             }
