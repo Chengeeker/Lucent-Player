@@ -27,6 +27,13 @@ import kotlinx.coroutines.withContext
 
 internal val LocalOpenLyrics = staticCompositionLocalOf<() -> Unit> { {} }
 
+@Composable
+internal fun PlayerTheme(scheme: ColorScheme, content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = scheme) {
+        CompositionLocalProvider(LocalContentColor provides scheme.onSurface, content = content)
+    }
+}
+
 /** Keep the picker registered even when leaving for DocumentsUI locks the player. */
 @Composable
 internal fun SongLyricHost(
