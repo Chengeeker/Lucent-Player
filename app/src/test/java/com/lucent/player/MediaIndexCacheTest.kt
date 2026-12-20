@@ -24,6 +24,24 @@ class MediaIndexCacheTest {
         assertNull(cache.read("video|volume:version:16"))
     }
 
+    @Test fun albumPositionsSurviveMixedSnapshotsAndOldCacheDataIsIgnored() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val cache = MediaIndexCache(context)
+        val stamp = "image,audio|volume:version:34"
+        java.io.DataOutputStream(context.cacheDir.resolve("media-index-v1").outputStream()).use {
+            it.writeUTF(stamp)
+            it.writeInt(0)
+        }
+        assertNull(cache.read(stamp))
+        val rows = listOf(
+            IndexedMedia(LocalMedia("1", "first.mp3", false, "0", "audio/mpeg"), "disk:Music/", trackNumber = 2001),
+            IndexedMedia(LocalMedia("2", "image.jpg", false, "0", "image/jpeg"), "disk:Pictures/"),
+            IndexedMedia(LocalMedia("3", "other.mp3", false, "0", "audio/mpeg"), "disk:Music/"),
+        )
+        cache.write(stamp, rows)
+        assertEquals(rows, cache.read(stamp))
+    }
+
     @Test fun partiallyAuthorizedVisualCollectionsAreNotEligibleForCachedSnapshots() {
         val access = MediaAccess(images = true, audio = true, selectedVisual = true)
         assertTrue(access.hasPartialVisualAccess(setOf(MediaKind.IMAGE, MediaKind.VIDEO)))

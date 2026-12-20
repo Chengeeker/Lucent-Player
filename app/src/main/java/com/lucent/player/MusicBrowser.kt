@@ -10,6 +10,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -55,6 +56,7 @@ internal class MusicNavigation(start: MusicDestination) {
     }
 
     fun library(next: MusicSection) {
+        if (destination == MusicDestination.LIBRARY && detail == null && section == next) topRequest++
         section = next
         detail = null
         destination = MusicDestination.LIBRARY
@@ -165,6 +167,7 @@ internal fun MusicBrowser(
     val detail = navigation.detail
     val page = MusicPage(destination, navigation.section.takeIf { destination == MusicDestination.LIBRARY }, detail)
     val holder = rememberSaveableStateHolder()
+    val tabs = rememberLazyListState()
     BackHandler(enabled = active && !selecting && (detail != null || destination != MusicDestination.HOME)) {
         focus.clearFocus()
         navigation.back()
@@ -173,6 +176,7 @@ internal fun MusicBrowser(
         96.dp + selectionBarClearance(miniVisible)
     AnimatedContent(
         targetState = page,
+        contentKey = { it.destination to it.detail },
         modifier = Modifier.fillMaxSize().clipToBounds()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)),
         transitionSpec = {
@@ -256,7 +260,7 @@ internal fun MusicBrowser(
                         }
                     }),
                 )
-                if (!selecting && section != null) MusicSectionTabs(section, navigation::library)
+                if (!selecting && section != null) MusicSectionTabs(section, tabs, navigation::library)
                 if (!selecting && searching) MusicSearchField(navigation.query) { navigation.query = it }
                 ReadingRefresh(
                     isRefreshing = loading, onRefresh = hapticClick(onRefresh), modifier = Modifier.fillMaxSize(),
@@ -265,9 +269,9 @@ internal fun MusicBrowser(
                 ) {
                     when {
                         waiting -> MusicBrowserMessage("正在读取音乐", busy = true)
-                        error != null && library?.tracks.isNullOrEmpty() ->
+                        error != null && library.tracks.isEmpty() ->
                             MusicBrowserMessage("无法读取音乐", error, onRefresh = onRefresh)
-                        library == null || library.tracks.isEmpty() ->
+                        library.tracks.isEmpty() ->
                             MusicBrowserMessage("暂无音乐", "请检查音乐文件夹规则，或将歌曲添加到本机后刷新。", onRefresh = onRefresh)
                         home -> MusicHome(
                             grid, contentBottom, music, mix, recent, library, error, onRefresh, play,

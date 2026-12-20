@@ -1,10 +1,12 @@
 package com.lucent.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -33,11 +35,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.chengeeker.lucent.LocalLucentStyle
 import dev.chengeeker.lucent.LucentAction
 import dev.chengeeker.lucent.LucentEmpty
 import dev.chengeeker.lucent.LucentIcon
 import dev.chengeeker.lucent.review.hapticClick
 import dev.chengeeker.lucent.review.reviewWeight
+import kotlinx.coroutines.flow.first
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -79,14 +83,21 @@ internal fun MusicBrowserHeader(
 }
 
 @Composable
-internal fun MusicSectionTabs(selected: MusicSection, onSelect: (MusicSection) -> Unit) {
+internal fun MusicSectionTabs(selected: MusicSection, list: LazyListState, onSelect: (MusicSection) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = (selected.ordinal - 2).coerceAtLeast(0))
+    val motion = LocalLucentStyle.current.motion
     LaunchedEffect(selected) {
-        val info = list.layoutInfo
+        val info = snapshotFlow { list.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
         val tab = info.visibleItemsInfo.firstOrNull { it.index == selected.ordinal }
-        if (tab == null || tab.offset < 0 || tab.offset + tab.size > info.viewportEndOffset)
+        if (tab == null) {
             list.scrollToItem(selected.ordinal)
+        } else {
+            val end = info.viewportEndOffset - info.afterContentPadding
+            val delta = if (tab.offset < 0) tab.offset else (tab.offset + tab.size - end).coerceAtLeast(0)
+            if (delta != 0) {
+                if (motion) list.animateScrollBy(delta.toFloat()) else list.scrollBy(delta.toFloat())
+            }
+        }
     }
     LazyRow(Modifier.fillMaxWidth().selectableGroup(), state = list,
         contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

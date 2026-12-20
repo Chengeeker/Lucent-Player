@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -47,23 +48,32 @@ internal fun MusicHome(
     play: (List<MusicTrack>, Int) -> Unit, openGroup: (String) -> Unit, openSection: (MusicSection) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val wide = maxWidth >= 700.dp
+        val wide = maxWidth >= 700.dp || (maxWidth >= 540.dp && maxWidth > maxHeight)
+        // Reserve the floating player's space even before playback, so the artwork stays put on tap.
+        val heroHeight = maxHeight - WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() - 166.dp
         val padding = if (wide) 32.dp else 22.dp
         val tile = (maxWidth / (if (wide) 5.6f else 2.6f)).coerceIn(120.dp, 180.dp)
+        val shelfWidth = maxWidth.coerceAtMost(1120.dp) - padding * 2
         LazyVerticalGrid(
             columns = GridCells.Fixed(1), state = grid, modifier = Modifier.widthIn(max = 1120.dp).fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottom), verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             if (error != null) item { MusicScanError(error, retry) }
             if (mix.isNotEmpty()) item(key = "mix") {
-                DailyMixHero(music, mix, wide, padding, play) { openGroup(MIX_KEY) }
+                DailyMixHero(music, mix, wide, heroHeight, padding, play) { openGroup(MIX_KEY) }
             }
             if (recent.isNotEmpty()) item(key = "recent") {
                 MusicShelf("最近播放", padding, { openSection(MusicSection.RECENT) }) {
                     itemsIndexed(recent.take(12), key = { _, song -> song.url }) { index, song ->
                         val track = rememberMusicRow(music, song)
-                        MusicTile(track, track.title, track.artist, Modifier.width(tile * .82f), round = false) {
-                            play(recent, index)
+                        if (recent.size == 1 || (wide && recent.size == 2)) {
+                            val width = if (recent.size == 1) shelfWidth else (shelfWidth - 14.dp) / 2
+                            RecentSong(track, Modifier.width(width)) { play(recent, index) }
+                        } else {
+                            val width = if (recent.size == 2) (shelfWidth - 14.dp) / 2 else tile * .82f
+                            MusicTile(track, track.title, track.artist, Modifier.width(width), round = false) {
+                                play(recent, index)
+                            }
                         }
                     }
                 }
@@ -89,6 +99,23 @@ internal fun MusicHome(
 }
 
 @Composable
+private fun RecentSong(track: MusicTrack, modifier: Modifier, onPlay: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier.clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainer)
+        .lucentClick(role = Role.Button, onClick = onPlay).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        MusicArtwork(track, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
+        Column(Modifier.weight(1f)) {
+            Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+            Text(listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant)
+        }
+        Icon(Icons.Rounded.PlayArrow, "播放", Modifier.size(36.dp).padding(4.dp), tint = colors.primary)
+    }
+}
+
+@Composable
 private fun MusicShelf(
     title: String, padding: Dp, open: () -> Unit, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
@@ -107,7 +134,7 @@ private fun MusicShelf(
 
 @Composable
 private fun DailyMixHero(
-    music: LucentPlayerMusicPlayback, mix: List<MusicTrack>, wide: Boolean, padding: Dp,
+    music: LucentPlayerMusicPlayback, mix: List<MusicTrack>, wide: Boolean, heroHeight: Dp, padding: Dp,
     play: (List<MusicTrack>, Int) -> Unit, open: () -> Unit,
 ) {
     val covers = remember(mix) { mixCoverSongs(mix) }
@@ -146,8 +173,14 @@ private fun DailyMixHero(
             }
         }
     }
+    val compact = !wide && heroHeight < 374.dp
     val art: @Composable () -> Unit = {
-        MixCollage(music, lead, covers, accent) { song -> play(mix, mix.indexOf(song)) }
+        val maxArt = (if (wide) heroHeight else heroHeight - (if (compact) 104.dp else 146.dp)) * 1.32f
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(Modifier.widthIn(max = maxArt.coerceIn(216.dp, 480.dp))) {
+                MixCollage(music, lead, covers, accent) { song -> play(mix, mix.indexOf(song)) }
+            }
+        }
     }
     Box(Modifier.fillMaxWidth().padding(horizontal = padding), contentAlignment = Alignment.Center) {
         if (wide) {
@@ -156,8 +189,8 @@ private fun DailyMixHero(
                 Box(Modifier.weight(1f)) { headline() }
                 Box(Modifier.weight(1f)) { art() }
             }
-        } else Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(top = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        } else Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(top = if (compact) 2.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 22.dp)) {
             headline()
             art()
         }
@@ -204,10 +237,10 @@ private fun MixCollage(
                 val r = size.width * radius
                 drawPath(Path().apply {
                     moveTo(cx, cy - r)
-                    quadraticBezierTo(cx, cy, cx + r, cy)
-                    quadraticBezierTo(cx, cy, cx, cy + r)
-                    quadraticBezierTo(cx, cy, cx - r, cy)
-                    quadraticBezierTo(cx, cy, cx, cy - r)
+                    quadraticTo(cx, cy, cx + r, cy)
+                    quadraticTo(cx, cy, cx, cy + r)
+                    quadraticTo(cx, cy, cx - r, cy)
+                    quadraticTo(cx, cy, cx, cy - r)
                     close()
                 }, accent)
             }
@@ -226,8 +259,9 @@ private fun MixCollage(
                 .lucentClick(role = Role.Button) { onSong(song) }
                 .semantics { contentDescription = "播放${track.title}，${track.artist}" })
         }
-        cover(0, .5f, .46f, if (covers.size == 1) .65f else .535f, diagonalCover)
-        cover(1, .19f, .79f, .265f, RoundedCornerShape(26), -15f)
+        if (covers.size == 1) cover(0, .5f, .5f, .65f, diagonalCover)
+        else cover(0, .51f, .42f, .505f, diagonalCover)
+        cover(1, .155f, .802f, .244f, RoundedCornerShape(26), -15f)
         cover(2, .85f, .73f, .30f, flowerCover)
         cover(3, .112f, .205f, .205f, CircleShape)
         cover(4, .90f, .235f, .172f, CircleShape)
