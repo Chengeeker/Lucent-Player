@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LyricTextTest {
+    @Test fun duetVoicesHaveDistinctStableSlotsInBothLyricViews() {
+        val song = parseLyricText("[00:01]前奏\n[00:02]男：山\n[00:03]女：水\n[00:04]男：风\n[00:05]合唱：月")
+        assertEquals(mapOf("男" to 0, "女" to 1, "合唱" to 2), song.singerOrder)
+        assertEquals(song.singerOrder, song.copy(source = "SPL").singerOrder)
+        assertEquals(mapOf("女" to 0, "男" to 1), parseLyricText("[00:01]女：星\n[00:02]男：云").singerOrder)
+        assertFalse(LyricMarks.Empty.hasAccent)
+        assertTrue(LyricMarks(color = 0xffabc123.toInt()).hasAccent)
+    }
+
     @Test fun cleaningSpeakerHeadingsAndChordsPreservesOriginalSyllableTimes() {
         val lyric = parseLyricText(
             "[00:01] [副歌] 女：<00:01.20>[Am]风<00:01.65>[G]声 <00:02.10>",

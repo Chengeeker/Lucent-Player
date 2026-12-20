@@ -26,6 +26,7 @@ data class LyricMarks(
     val melody: String = "",
     val color: Int? = null,
 ) {
+    internal val hasAccent: Boolean get() = color != null || singer.isNotBlank()
     companion object { val Empty = LyricMarks() }
 }
 
@@ -44,6 +45,16 @@ data class MusicLyrics(
 ) {
     val isTimed: Boolean get() = lines.isNotEmpty()
     val hasText: Boolean get() = isTimed || plain.isNotBlank()
+
+    // Assign once per song in performance order. Hashing names gave 男 and 女 the same color.
+    internal val singerOrder: Map<String, Int> by lazy {
+        buildMap<String, Int> {
+            for (line in lines) {
+                val singer = line.marks.singer
+                if (singer.isNotBlank() && singer !in this) put(singer, size)
+            }
+        }
+    }
 }
 data class EmbeddedMusicTags(
     val title: String = "", val artist: String = "", val album: String = "",

@@ -79,7 +79,7 @@ internal fun immersiveLyricScheme(base: ColorScheme): ColorScheme {
 }
 
 @Composable
-internal fun lyricAccent(line: MusicLyricLine, colorful: Boolean, immersive: Boolean): Color {
+internal fun MusicLyrics.lyricAccent(line: MusicLyricLine, colorful: Boolean, immersive: Boolean): Color {
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.surface.luminance() < .45f
     if (!colorful) return if (immersive) scheme.onSurface else scheme.primary
@@ -89,12 +89,13 @@ internal fun lyricAccent(line: MusicLyricLine, colorful: Boolean, immersive: Boo
             lerp(raw, scheme.onSurface, .58f) else raw
     }
     val singer = line.marks.singer
-    if (singer.isEmpty()) return scheme.primary
-    return when (Math.floorMod(singer.hashCode(), 4)) {
-        0 -> if (dark) Color(0xFFFFC3DC) else Color(0xFF963469)
-        1 -> if (dark) Color(0xFFA7F6E5) else Color(0xFF00695F)
+    if (singer.isBlank()) return scheme.primary
+    val index = singerOrder[singer] ?: return scheme.primary
+    return when (index % 4) {
+        0 -> if (dark) Color(0xFFB7E6FF) else Color(0xFF15599B)
+        1 -> if (dark) Color(0xFFFFC3DC) else Color(0xFF963469)
         2 -> if (dark) Color(0xFFFFE4A8) else Color(0xFF865006)
-        else -> if (dark) Color(0xFFB7E6FF) else Color(0xFF15599B)
+        else -> if (dark) Color(0xFFA7F6E5) else Color(0xFF00695F)
     }
 }
 
@@ -199,12 +200,12 @@ internal fun PictureLyrics(
                                 fontSize = textSize.sp, lineHeight = (textSize * 1.3f).sp, color = Color.White,
                                 textAlign = TextAlign.Center)
                         } else {
-                            val accent = if (prefs.lyricOptions.color && line.marks.color == null && line.marks.singer.isBlank())
-                                Color(0xFFFFD994) else lyricAccent(line, prefs.lyricOptions.color, true)
+                            val accent = if (prefs.lyricOptions.color && !line.marks.hasAccent)
+                                Color(0xFFFFD994) else lyrics.lyricAccent(line, prefs.lyricOptions.color, true)
                             LyricHints(line, prefs.lyricOptions, true, accent)
                             Box(Modifier.clickable(onClick = hapticClick { seek(line.timeMs) })) {
                                 KaraokeMusicLine(line.text, words, position, textSize, prefs.musicLyricsWeight, true,
-                                    Color.White, accent)
+                                    if (words.isEmpty() && line.marks.hasAccent) accent else Color.White, accent)
                             }
                             if (prefs.lyricOptions.harmony && line.marks.harmony.isNotBlank())
                                 Text(line.marks.harmony, color = accent, textAlign = TextAlign.Center, fontSize = (textSize * .64f).sp)
