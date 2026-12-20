@@ -95,6 +95,12 @@ private object SharedMusicCoverCache {
     }
 }
 
+/** The ordinary media list already decoded the thumbnail. Reuse it for the first frame. */
+internal fun cacheSongCardCover(track: MusicTrack, image: ImageBitmap?) {
+    val bytes = track.artwork ?: return
+    if (image != null) SharedMusicCoverCache.put(track.scopeId, bytes, image)
+}
+
 /** Bounded off-main-thread decoding for both player and list artwork. */
 internal fun decodeMusicArtwork(artwork: ByteArray?): ImageBitmap? =
     decodeMusicBitmap(artwork, 640)?.asImageBitmap()
@@ -158,7 +164,7 @@ private fun elapsed(ms: Long): String {
 }
 private fun currentLyric(lyrics: MusicLyrics, now: Long, fallback: String): String =
     currentMusicLyricLine(lyrics, now)?.text
-        ?: lyrics.plain.takeUnless { lyrics.isTimed }?.lineSequence()?.firstOrNull { it.isNotBlank() }
+        ?: lyrics.takeUnless { it.isTimed }?.plainPreview?.first
         ?: fallback.ifBlank { "暂无歌词" }
 
 internal fun showCoverLyrics(enabled: Boolean, pureMusic: Boolean, lyrics: MusicLyrics): Boolean =
@@ -796,19 +802,21 @@ private fun MusicPlayerButtons(music: LucentPlayerMusicPlayback, state: MusicPla
     }
 }
 
-private fun Modifier.playerArtwork(player: PlayerExpansion) = graphicsLayer {
+private fun Modifier.playerArtwork(player: PlayerExpansion, endRadius: Dp) = graphicsLayer {
     val full = player.fullArtwork
-    val mini = player.miniArtwork
-    if (player.moving && full.width > 0f && mini.width > 0f) {
+    val source = player.startArtwork
+    if (player.moving && full.width > 0f && source.width > 0f) {
         val frame = player.artworkFrame
         transformOrigin = TransformOrigin(0f, 0f)
         translationX = frame.left - full.left
         translationY = frame.top - full.top
         scaleX = frame.width / full.width
         scaleY = scaleX
-        // Compensate for layer scale so the small cover retains its 10dp corners.
-        val radius = (10f + 18f * player.progress).dp.toPx() / scaleX
-        shape = RoundedCornerShape(radius)
+        // Only the moving layer clips. A round destination must not round
+        // the rectangular source before it has started to expand.
+        val from = player.songCard?.artworkRadius ?: 10.dp.toPx()
+        val radius = from + (endRadius.toPx() - from) * player.progress
+        shape = RoundedCornerShape(radius / scaleX)
         clip = true
     }
 }
@@ -845,7 +853,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
     MusicScreenAwake(expanded && state.playing && prefs.musicKeepScreenOn)
     var draggedPosition by remember(track?.scopeId) { mutableStateOf<Float?>(null) }
     val controls = Modifier.graphicsLayer {
-        translationY = player.top
+        translationY = player.controlsOffset
         alpha = fullContentAlpha(player.progress)
     }
     val header = Modifier.graphicsLayer {
@@ -913,11 +921,12 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                 Box(Modifier.size(coverSize).onGloballyPositioned {
                     player.fullArtwork = Rect(it.positionInRoot(), it.size.toSize())
                 }) {
+                    val radius = if (prefs.musicRoundCover) coverSize / 2 else minOf(28.dp, coverSize / 4)
                     Crossfade(targetState = track, animationSpec = tween(220),
-                        modifier = Modifier.playerArtwork(player),
+                        modifier = Modifier.playerArtwork(player, radius),
                         label = "fullscreen-song-crossfade") { song ->
                         GreenMusicCover(song, Modifier.fillMaxSize().then(coverInput),
-                            if (prefs.musicRoundCover) coverSize / 2 else minOf(28.dp, coverSize / 4),
+                            if (player.moving) 0.dp else radius,
                             fadeArtwork = false, recordFallback = prefs.pureMusic)
                     }
                 }

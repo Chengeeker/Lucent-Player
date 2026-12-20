@@ -14,6 +14,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MusicPlayerTransitionTest {
+    @Test fun tappedCoverIsTheExpansionOriginAndDefinesTheSharedPath() {
+        val origin = SongCardOrigin(
+            card = Rect(28f, 310f, 372f, 398f),
+            artwork = Rect(42f, 326f, 98f, 382f),
+            cardRadius = 24f,
+            artworkRadius = 14f,
+        )
+        assertEquals(origin, songOpenOrigin(MusicPlayerEntry.EXPAND, true, false, origin))
+        assertEquals(origin, songOpenOrigin(MusicPlayerEntry.FULL, false, true, origin))
+        assertEquals(PlayerOpenOrigin.MINI, songOpenOrigin(MusicPlayerEntry.EXPAND, true, false))
+
+        val pageArtwork = Rect(60f, 120f, 380f, 440f)
+        for (step in 0..20) {
+            val p = step / 20f
+            val shell = playerCapsule(400f, 800f, 1f, 24f, 48f, p, origin)
+            val cover = androidx.compose.ui.geometry.lerp(origin.artwork, pageArtwork, p)
+            assertTrue(cover.left >= shell.left && cover.right <= shell.right)
+            assertTrue(cover.top >= shell.top && cover.bottom <= shell.bottom)
+            assertEquals(origin.card.top * (1f - p), shell.top, .001f)
+        }
+    }
+
     @Test fun aSongTapNeverShowsANewMiniBeforeOpeningThePlayer() {
         for (entry in MusicPlayerEntry.entries) {
             for (hasTrack in listOf(false, true)) for (dismissed in listOf(false, true)) {

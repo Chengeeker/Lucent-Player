@@ -44,7 +44,7 @@ internal fun MusicCollectionGrid(
     section: MusicSection?, groups: List<MusicGroup>?, group: MusicGroup?, tracks: List<MusicTrack>,
     searching: Boolean, pending: Boolean, error: String?, retry: () -> Unit,
     currentId: String?, showPlayNext: Boolean, selecting: Boolean, selected: List<String>,
-    onSelect: (String) -> Unit, onAudio: (List<MusicTrack>, Int) -> Unit,
+    onSelect: (String) -> Unit, onAudio: (List<MusicTrack>, Int, SongCardOrigin?) -> Unit,
     onPlayAlbum: (List<MusicTrack>) -> Unit, onShuffle: (List<MusicTrack>) -> Unit, openGroup: (String) -> Unit,
     onSort: (Float) -> Unit,
 ) {
@@ -130,7 +130,7 @@ internal fun MusicCollectionGrid(
                     MusicSongRow(music, prefs, song, song.scopeId == currentId, selecting,
                         selecting && song.url in selected, showPlayNext,
                         playCount = if (group?.key == TOP_KEY) prefs.playCounts[song.url] else null,
-                        onSelect = { onSelect(song.url) }, onPlay = { onAudio(tracks, position) })
+                        onSelect = { onSelect(song.url) }, onPlay = { origin -> onAudio(tracks, position, origin) })
                 }
             }
         }
@@ -147,7 +147,7 @@ internal fun MusicScanError(error: String, retry: () -> Unit) {
 
 @Composable
 private fun MusicGroupHeading(
-    group: MusicGroup, music: LucentPlayerMusicPlayback, play: (List<MusicTrack>, Int) -> Unit,
+    group: MusicGroup, music: LucentPlayerMusicPlayback, play: (List<MusicTrack>, Int, SongCardOrigin?) -> Unit,
     playAlbum: (List<MusicTrack>) -> Unit, shuffle: (List<MusicTrack>) -> Unit, selecting: Boolean,
 ) {
     val artist = group.key.startsWith("artist:")
@@ -163,7 +163,7 @@ private fun MusicGroupHeading(
             if (!selecting) Row(verticalAlignment = Alignment.CenterVertically) {
                 FilledIconButton(onClick = hapticClick {
                     // MusicCatalog already orders album tracks by disc and track number.
-                    if (group.key.startsWith("album:")) playAlbum(group.tracks) else play(group.tracks, 0)
+                    if (group.key.startsWith("album:")) playAlbum(group.tracks) else play(group.tracks, 0, null)
                 }, modifier = Modifier.size(54.dp)) {
                     Icon(Icons.Rounded.PlayArrow, "播放全部", Modifier.size(30.dp))
                 }
@@ -233,10 +233,12 @@ internal fun MusicSortButton(onSort: (Float) -> Unit) {
 private fun MusicSongRow(
     music: LucentPlayerMusicPlayback, prefs: AlbumPreferences, song: MusicTrack, current: Boolean,
     selecting: Boolean, checked: Boolean, showPlayNext: Boolean, playCount: Int?,
-    onSelect: () -> Unit, onPlay: () -> Unit,
+    onSelect: () -> Unit, onPlay: (SongCardOrigin?) -> Unit,
 ) {
     val context = LocalContext.current
     val track = rememberMusicRow(music, song)
+    val artworkRadius = 12.dp
+    val anchor = rememberSongCardAnchor(LucentTokens.cardRadius, artworkRadius)
     val colors = MaterialTheme.colorScheme
     val longPress = reviewHaptic(ReviewHapticKind.LONG_PRESS)
     val highlight = when {
@@ -244,15 +246,15 @@ private fun MusicSongRow(
         current && !selecting -> Modifier.background(colors.secondaryContainer.copy(alpha = .8f))
         else -> Modifier
     }
-    Row(Modifier.fillMaxWidth().then(highlight)
+    Row(Modifier.fillMaxWidth().then(anchor.cardModifier).then(highlight)
         .then(if (selecting) Modifier.semantics { selected = checked } else Modifier)
         .combinedClickable(
             role = Role.Button, onClickLabel = if (selecting) "选择" else "播放",
-            onClick = hapticClick(if (selecting) onSelect else onPlay),
+            onClick = hapticClick { if (selecting) onSelect() else onPlay(anchor.snapshot()) },
             onLongClickLabel = "多选", onLongClick = { longPress(); onSelect() },
         ).padding(start = 10.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        MusicArtwork(track, Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)))
+        MusicArtwork(track, Modifier.size(50.dp).then(anchor.artworkModifier).clip(RoundedCornerShape(artworkRadius)))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(if (prefs.musicListFilename) track.filename.ifBlank { track.title } else track.title,

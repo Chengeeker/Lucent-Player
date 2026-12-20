@@ -128,7 +128,8 @@ internal fun MusicBrowser(
     miniVisible: Boolean, musicDismissed: Boolean, currentId: String?, showPlayNext: Boolean,
     selecting: Boolean, selected: List<String>, onRefresh: () -> Unit, onSettings: () -> Unit,
     onSelect: (String) -> Unit, onSelectAll: (List<MusicTrack>) -> Unit, onCancelSelection: () -> Unit,
-    onSelectionScope: (Set<String>?) -> Unit, onRestoreMusic: () -> Unit, onAudio: (List<MusicTrack>, Int, Boolean, Boolean) -> Unit,
+    onSelectionScope: (Set<String>?) -> Unit, onRestoreMusic: () -> Unit,
+    onAudio: (List<MusicTrack>, Int, Boolean, Boolean, SongCardOrigin?) -> Unit,
 ) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -248,13 +249,18 @@ internal fun MusicBrowser(
         }
         val scope = rememberCoroutineScope()
         val interactive = active && page == screen
-        fun requestPlayback(queue: List<MusicTrack>, start: Int, albumOrder: Boolean, shuffleAll: Boolean = false) {
+        fun requestPlayback(
+            queue: List<MusicTrack>, start: Int, albumOrder: Boolean, shuffleAll: Boolean = false,
+            origin: SongCardOrigin? = null,
+        ) {
             if (interactive && !selecting) {
                 focus.clearFocus()
-                onAudio(queue, start, albumOrder, shuffleAll)
+                onAudio(queue, start, albumOrder, shuffleAll, origin)
             }
         }
-        val play: (List<MusicTrack>, Int) -> Unit = { queue, start -> requestPlayback(queue, start, albumOrder = false) }
+        val play: (List<MusicTrack>, Int, SongCardOrigin?) -> Unit = { queue, start, origin ->
+            requestPlayback(queue, start, albumOrder = false, origin = origin)
+        }
         val shuffle: (List<MusicTrack>) -> Unit = { queue ->
             requestPlayback(queue, 0, albumOrder = false, shuffleAll = true)
         }

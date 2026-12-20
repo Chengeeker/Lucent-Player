@@ -37,7 +37,7 @@ internal fun canReplaceSuggestions(newest: List<MusicTrack>, picks: List<MusicTr
 
 @Composable
 internal fun MusicSuggestions(
-    music: LucentPlayerMusicPlayback, picks: List<MusicTrack>, play: (List<MusicTrack>, Int) -> Unit,
+    music: LucentPlayerMusicPlayback, picks: List<MusicTrack>, play: (List<MusicTrack>, Int, SongCardOrigin?) -> Unit,
     open: () -> Unit, refresh: () -> Unit, canReplace: Boolean, cardBackdrop: LucentBackdrop?,
 ) {
     if (picks.isEmpty()) return
@@ -63,14 +63,17 @@ internal fun MusicSuggestions(
             val gap = (width / 24).coerceIn(6.dp, 16.dp)
             val cell = (width - gap * 4) / 5
             val wide = if (picks.size >= 3) cell * 2 + gap else (width - gap * picks.size) / (picks.size + 1)
-            val shape = RoundedCornerShape(19)
+            val cornerPercent = 19
+            val shape = RoundedCornerShape(cornerPercent)
             val size = with(LocalDensity.current) { (wide * .36f).toSp() }
             @Composable fun cover(index: Int, side: Dp) {
                 val song = picks[index]
                 key(song.scopeId) {
                     val track = rememberMusicRow(music, song)
-                    MusicArtwork(track, Modifier.size(side).clip(shape)
-                        .lucentClick(role = Role.Button) { play(picks, index) }
+                    val radius = side * cornerPercent / 100
+                    val anchor = rememberSongCardAnchor(radius, radius)
+                    MusicArtwork(track, Modifier.size(side).then(anchor.cardModifier).clip(shape)
+                        .lucentClick(role = Role.Button) { play(picks, index, anchor.snapshot()) }
                         .semantics { contentDescription = "播放${track.title}，${track.artist}" })
                 }
             }
@@ -96,7 +99,9 @@ internal fun MusicSuggestions(
                 }
                 val remaining = picks.size - 3
                 if (remaining == 1) {
-                    RecentSong(rememberMusicRow(music, picks.last()), cardBackdrop, Modifier.fillMaxWidth()) { play(picks, 3) }
+                    RecentSong(rememberMusicRow(music, picks.last()), cardBackdrop, Modifier.fillMaxWidth()) { origin ->
+                        play(picks, 3, origin)
+                    }
                 } else if (remaining > 1) {
                     val side = (width - gap * (remaining - 1)) / remaining
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {

@@ -43,6 +43,7 @@ import dev.chengeeker.lucent.LucentCard
 import dev.chengeeker.lucent.LucentRow
 import dev.chengeeker.lucent.LucentBackdrop
 import dev.chengeeker.lucent.LucentEmpty
+import dev.chengeeker.lucent.LucentTokens
 import dev.chengeeker.lucent.lucentClick
 import dev.chengeeker.lucent.review.LocalContentTop
 import dev.chengeeker.lucent.review.hapticClick
@@ -55,7 +56,7 @@ import kotlin.math.sin
 internal fun MusicHome(
     grid: LazyGridState, bottom: Dp, music: LucentPlayerMusicPlayback, mix: List<MusicTrack>,
     recent: List<MusicTrack>, library: MusicCatalog, error: String?, retry: () -> Unit,
-    play: (List<MusicTrack>, Int) -> Unit, openGroup: (String) -> Unit, openSection: (MusicSection) -> Unit,
+    play: (List<MusicTrack>, Int, SongCardOrigin?) -> Unit, openGroup: (String) -> Unit, openSection: (MusicSection) -> Unit,
     suggestions: List<MusicTrack>, refreshSuggestions: () -> Unit, shuffle: (List<MusicTrack>) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -106,11 +107,13 @@ internal fun MusicHome(
                         val track = rememberMusicRow(music, song)
                         if (recentCards) {
                             val width = if (recent.size == 1) shelfWidth else (shelfWidth - 14.dp) / 2
-                            RecentSong(track, cardBackdrop, Modifier.width(width)) { play(recent, index) }
+                            RecentSong(track, cardBackdrop, Modifier.width(width)) { origin -> play(recent, index, origin) }
                         } else {
                             val width = if (recent.size == 2) (shelfWidth - 14.dp) / 2 else tile * .82f
-                            MusicTile(track, track.title, track.artist, Modifier.width(width)) {
-                                play(recent, index)
+                            val anchor = rememberSongCardAnchor(collectionRadius, collectionRadius)
+                            MusicTile(track, track.title, track.artist, Modifier.width(width).then(anchor.cardModifier),
+                                artworkModifier = anchor.artworkModifier) {
+                                play(recent, index, anchor.snapshot())
                             }
                         }
                     }
@@ -150,12 +153,14 @@ internal fun MusicHome(
 }
 
 @Composable
-internal fun RecentSong(track: MusicTrack, backdrop: LucentBackdrop?, modifier: Modifier, onPlay: () -> Unit) {
+internal fun RecentSong(track: MusicTrack, backdrop: LucentBackdrop?, modifier: Modifier, onPlay: (SongCardOrigin?) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    MusicLibraryCard(backdrop, modifier) {
-        Row(Modifier.fillMaxWidth().lucentClick(role = Role.Button, onClick = onPlay).padding(10.dp),
+    val artworkRadius = 14.dp
+    val anchor = rememberSongCardAnchor(LucentTokens.cardRadius, artworkRadius)
+    MusicLibraryCard(backdrop, modifier.then(anchor.cardModifier)) {
+        Row(Modifier.fillMaxWidth().lucentClick(role = Role.Button) { onPlay(anchor.snapshot()) }.padding(10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            MusicArtwork(track, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
+            MusicArtwork(track, Modifier.size(56.dp).then(anchor.artworkModifier).clip(RoundedCornerShape(artworkRadius)))
             Column(Modifier.weight(1f)) {
                 Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                 Text(listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
@@ -188,7 +193,7 @@ private fun MusicShelf(
 @Composable
 private fun DailyMixHero(
     music: LucentPlayerMusicPlayback, mix: List<MusicTrack>, heroHeight: Dp, padding: Dp,
-    play: (List<MusicTrack>, Int) -> Unit, shuffle: (List<MusicTrack>) -> Unit, open: () -> Unit,
+    play: (List<MusicTrack>, Int, SongCardOrigin?) -> Unit, shuffle: (List<MusicTrack>) -> Unit, open: () -> Unit,
 ) {
     val covers = remember(mix) { mixCoverSongs(mix) }
     val lead = rememberMusicRow(music, covers.first())
@@ -231,7 +236,7 @@ private fun DailyMixHero(
         val maxArt = (heroHeight - (if (compact) 104.dp else 146.dp)) * 1.32f
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Box(Modifier.widthIn(max = maxArt.coerceIn(216.dp, 480.dp))) {
-                MixCollage(music, lead, covers, accent) { song -> play(mix, mix.indexOf(song)) }
+                MixCollage(music, lead, covers, accent) { song, origin -> play(mix, mix.indexOf(song), origin) }
             }
         }
     }
@@ -272,7 +277,7 @@ private val flowerCover = GenericShape { size, _ ->
 @Composable
 private fun MixCollage(
     music: LucentPlayerMusicPlayback, lead: MusicTrack, covers: List<MusicTrack>, accent: Color,
-    onSong: (MusicTrack) -> Unit,
+    onSong: (MusicTrack, SongCardOrigin?) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1.32f)) {
         val width = maxWidth
@@ -297,33 +302,41 @@ private fun MixCollage(
             if (covers.size < 3) star(.87f, .33f, .06f)
             if (covers.size < 2) star(.19f, .7f, .055f)
         }
-        @Composable fun cover(index: Int, x: Float, y: Float, fraction: Float, shape: Shape, rotation: Float = 0f) {
+        @Composable fun cover(
+            index: Int, x: Float, y: Float, fraction: Float, cornerPercent: Int,
+            shape: Shape = RoundedCornerShape(cornerPercent), rotation: Float = 0f,
+        ) {
             val song = covers.getOrNull(index) ?: return
             val track = if (index == 0) lead else rememberMusicRow(music, song)
             val side = (width * fraction).coerceAtLeast(48.dp)
+            // The transition uses the rounded envelope of the capsule and flower.
+            val radius = side * cornerPercent / 100
+            val anchor = rememberSongCardAnchor(radius, radius)
             MusicArtwork(track, Modifier.offset(x = width * x - side / 2, y = height * y - side / 2)
-                .size(side).graphicsLayer { rotationZ = rotation }.clip(shape)
-                .lucentClick(role = Role.Button) { onSong(song) }
+                .size(side).graphicsLayer { rotationZ = rotation }.then(anchor.cardModifier).clip(shape)
+                .lucentClick(role = Role.Button) { onSong(song, anchor.snapshot()) }
                 .semantics { contentDescription = "播放${track.title}，${track.artist}" })
         }
-        if (covers.size == 1) cover(0, .5f, .5f, .65f, diagonalCover)
-        else cover(0, .51f, .42f, .505f, diagonalCover)
-        cover(1, .155f, .802f, .244f, RoundedCornerShape(26), -15f)
-        cover(2, .85f, .73f, .30f, flowerCover)
-        cover(3, .112f, .205f, .205f, CircleShape)
-        cover(4, .90f, .235f, .172f, CircleShape)
+        if (covers.size == 1) cover(0, .5f, .5f, .65f, 34, diagonalCover)
+        else cover(0, .51f, .42f, .505f, 34, diagonalCover)
+        cover(1, .155f, .802f, .244f, 26, rotation = -15f)
+        cover(2, .85f, .73f, .30f, 50, flowerCover)
+        cover(3, .112f, .205f, .205f, 50, CircleShape)
+        cover(4, .90f, .235f, .172f, 50, CircleShape)
     }
 }
 
-internal val musicCollectionCover = RoundedCornerShape(18.dp)
+private val collectionRadius = 18.dp
+internal val musicCollectionCover = RoundedCornerShape(collectionRadius)
 
 @Composable
 internal fun MusicTile(
-    track: MusicTrack, title: String, subtitle: String, modifier: Modifier, open: () -> Unit,
+    track: MusicTrack, title: String, subtitle: String, modifier: Modifier,
+    artworkModifier: Modifier = Modifier, open: () -> Unit,
 ) {
     Column(modifier.clip(musicCollectionCover).lucentClick(role = Role.Button, onClick = open)
         .padding(bottom = 6.dp)) {
-        MusicArtwork(track, Modifier.fillMaxWidth().aspectRatio(1f).clip(musicCollectionCover))
+        MusicArtwork(track, Modifier.fillMaxWidth().aspectRatio(1f).then(artworkModifier).clip(musicCollectionCover))
         Spacer(Modifier.height(9.dp))
         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
             fontWeight = reviewWeight(FontWeight.SemiBold))

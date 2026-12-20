@@ -114,6 +114,17 @@ class LyricTextTest {
         assertEquals(result, result.withCompanion(parseLyricText("无对应行")))
     }
 
+    @Test fun punctuationVariantsOfTheSameTimedLineAreNotImportedAsTranslations() {
+        val duplicate = parseLyricText("[00:01]Wait!\n[00:01]Wait…")
+        assertEquals(1, duplicate.lines.size)
+        assertEquals("", duplicate.lines.single().translation)
+
+        val original = parseLyricText("[00:01]Wait!")
+        val punctuationOnly = parseLyricText("[00:01]Wait…")
+        assertFalse(canMatchLyricCompanion(original, punctuationOnly))
+        assertSame(original, original.withCompanion(punctuationOnly))
+    }
+
     @Test fun gb18030AndUnicodeBomFilesDecodeWithoutLosingChinese() {
         val row = "[00:01.0]风吹过海面"
         val encoded = listOf(row.toByteArray(Charset.forName("GB18030")), row.toByteArray(Charsets.UTF_16),
