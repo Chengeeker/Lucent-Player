@@ -51,6 +51,29 @@ class PreferencesAndLockTest {
         assertFalse(AlbumPreferences(app).pureMusic)
     }
 
+    @Test fun shortcutFollowsMusicModeAndLegacySearchStartsInTheLibrary() {
+        app.getSharedPreferences("appearance", Context.MODE_PRIVATE).edit()
+            .putString("musicStart", "SEARCH").putString("musicShortcut", "SONGS").commit()
+        val prefs = AlbumPreferences(app)
+        assertEquals(MusicDestination.LIBRARY, prefs.musicStart)
+        assertEquals(MusicSection.ARTISTS, prefs.musicShortcut)
+        prefs.updateMusicShortcut(MusicSection.FOLDERS)
+        assertEquals(MusicSection.ARTISTS, prefs.musicShortcut)
+        prefs.setMediaEnabled(MediaKind.VIDEO, false)
+        prefs.setMediaEnabled(MediaKind.IMAGE, false)
+        prefs.updatePureMusic(true)
+        prefs.updateMusicStart(MusicDestination.SHORTCUT)
+        for (section in musicShortcutOptions) {
+            prefs.updateMusicShortcut(section)
+            val restored = AlbumPreferences(app)
+            assertEquals(section, restored.musicShortcut)
+            assertEquals(section.label, restored.musicStart.label(restored.musicShortcut))
+        }
+        prefs.updatePureMusic(false)
+        prefs.updatePureMusic(true)
+        assertEquals(musicShortcutOptions.last(), prefs.musicShortcut)
+    }
+
     @Test fun musicHistoryIsOptInBoundedAndIndependentFromFavoritesAndPhotos() {
         val prefs = AlbumPreferences(app)
         val url = "content://media/external_primary/audio/media/"

@@ -52,6 +52,52 @@ internal class MusicPlayRequests {
     }
 }
 
+/** Main-thread ownership matters even for a forced reload of the same song. The cancelled
+ * reader may still be unwinding on IO when its replacement starts. */
+internal class MusicMetadataRequests(private val scope: CoroutineScope) {
+    val loading = MutableStateFlow(false)
+    private var key: String? = null
+    private var active: Job? = null
+    private var needsLibraryCheck = false
+
+    // Reconnection can precede unlock. Keep unfamiliar queues behind the filtered library
+    // check, including any subsequent Media3 transition events or another reconnection.
+    fun restored(previous: List<MusicTrack>, recovered: List<MusicTrack>) {
+        if (needsLibraryCheck || previous === recovered || recovered.isEmpty()) return
+        val known = previous.mapTo(hashSetOf()) { it.scopeId }
+        needsLibraryCheck = recovered.any { it.scopeId !in known }
+    }
+
+    fun verifiedQueue() { needsLibraryCheck = false }
+
+    fun mayRead(access: MediaAccess, enabled: Set<MediaKind>) =
+        !needsLibraryCheck && access.audio && MediaKind.AUDIO in enabled
+
+    fun clear() {
+        key = null
+        active?.cancel()
+        active = null
+        loading.value = false
+    }
+
+    fun load(id: String, force: Boolean = false, read: suspend CoroutineScope.() -> Unit) {
+        if (!force && id == key) return
+        key = id
+        val previous = active
+        val next = scope.launch(start = CoroutineStart.LAZY, block = read)
+        active = next
+        loading.value = true
+        next.invokeOnCompletion {
+            if (active === next) {
+                active = null
+                loading.value = false
+            }
+        }
+        previous?.cancel()
+        next.start()
+    }
+}
+
 data class MusicPlaybackState(
     val songs: List<MusicTrack> = emptyList(), val index: Int = -1,
     val playing: Boolean = false, val loading: Boolean = false,
@@ -156,13 +202,12 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
     val position = MutableStateFlow(0L)
     val duration = MutableStateFlow(0L)
     val lyrics = MutableStateFlow(MusicLyrics())
-    val lyricsLoading = MutableStateFlow(false)
+    private val metadata = MusicMetadataRequests(scope)
+    val lyricsLoading = metadata.loading.asStateFlow()
     private var controller: MediaController? = null
     private var insertingTrack: MusicTrack? = null
     private var positionJob: Job? = null
     private var connecting: Deferred<MediaController>? = null
-    private var metadataJob: Job? = null
-    private var lastMetadataKey: String? = null
     private val musicReader = LocalMusicMetadata(app)
 
     private fun media(track: MusicTrack): MediaItem = MediaItem.Builder()
@@ -240,7 +285,10 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
                             error = error.localizedMessage ?: "无法播放此音频")
                     }
                 })
+                val previous = mutable.value.songs
                 refresh(syncOrder = true)
+                metadata.restored(previous, mutable.value.songs)
+                val recovered = mutable.value.current
                 positionJob?.cancel()
                 positionJob = scope.launch {
                     while (isActive) {
@@ -267,6 +315,8 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
                 }
                 connecting = null
                 ready.complete(player)
+                // A waiting play command may already have replaced the restored queue.
+                if (controller === player && mutable.value.current === recovered) updateMetadata()
             } catch (error: Exception) {
                 val failed = controller
                 controller = null
@@ -347,7 +397,8 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
         if (!readMediaAccess(app).audio) return
         // A second shuffle by Media3 could start partway through its own permutation.
         albumPlayOrder.forQueue(p, albumOrder, shuffleAll)
-        lastMetadataKey = null
+        clearMetadata()
+        metadata.verifiedQueue()
         val queue = initialMusicQueue(tracks, start, shuffleAll)
         mutable.value = queue
         val prepared = queue.songs.map { enriched(it) }
@@ -475,40 +526,42 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
         albumPlayOrder.finish(restore = controller != null)
         if (clear) {
             controller?.clearMediaItems()
-            metadataJob?.cancel()
-            lastMetadataKey = null
+            clearMetadata()
             mutable.value = MusicPlaybackState()
-            position.value = 0L; duration.value = 0L; lyrics.value = MusicLyrics()
+            position.value = 0L; duration.value = 0L
         } else refresh()
     }
     internal fun syncQueueLyrics(visible: Map<String, LocalMedia>): Boolean {
         val before = mutable.value
         val after = before.withLibraryLyrics(visible) ?: return false
-        if (after !== before) {
-            mutable.value = after
-            if (after.current !== before.current) reloadLyrics()
-        }
+        if (after !== before) mutable.value = after
+        // A recovered queue can now be read even if none of its sidecar names changed.
+        metadata.verifiedQueue()
+        updateMetadata(force = after.current !== before.current)
         return true
     }
 
-    internal fun reloadLyrics() {
-        lastMetadataKey = null
-        updateMetadata()
+    internal fun reloadLyrics() = updateMetadata(force = true)
+
+    private fun clearMetadata() {
+        metadata.clear()
+        lyrics.value = MusicLyrics()
     }
 
-    private fun updateMetadata() {
-        val track = mutable.value.current ?: return
-        val key = track.scopeId
-        if (key == lastMetadataKey) return
-        lastMetadataKey = key
-        metadataJob?.cancel()
-        lyrics.value = MusicLyrics()
-        metadataJob = scope.launch {
-            lyricsLoading.value = true
+    private fun mayReadMetadata() = metadata.mayRead(readMediaAccess(app), app.preferences.enabledMedia)
+
+    private fun updateMetadata(force: Boolean = false) {
+        val track = mutable.value.current
+        if (track == null || !mayReadMetadata() || !playable(track)) {
+            clearMetadata()
+            return
+        }
+        metadata.load(track.scopeId, force) {
+            lyrics.value = MusicLyrics()
             try {
                 val tags = warmTags(track) ?: EmbeddedMusicTags()
                 ensureActive()
-                if (mutable.value.current?.scopeId != track.scopeId) return@launch
+                if (mutable.value.current?.scopeId != track.scopeId || !mayReadMetadata()) return@load
                 val updated = track.copy(title = tags.title.ifBlank { track.title },
                     artist = tags.artist.ifBlank { track.artist }, album = tags.album.ifBlank { track.album },
                     artwork = tags.cover ?: track.artwork)
@@ -519,10 +572,10 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
                 // Never replace the currently playing MediaItem. Media3 would
                 // reprepare its source, causing an audible pause on each song.
                 val words = withContext(Dispatchers.IO) { musicReader.lyrics(track, tags) }
-                if (mutable.value.current?.scopeId == track.scopeId) lyrics.value = words
+                ensureActive()
+                if (mutable.value.current?.scopeId == track.scopeId && mayReadMetadata()) lyrics.value = words
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Missing tags or lyrics cannot prevent playback. */ }
-            finally { lyricsLoading.value = false }
         }
     }
 }

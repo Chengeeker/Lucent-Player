@@ -19,6 +19,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.*
@@ -37,8 +39,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chengeeker.lucent.LocalLucentStyle
 import dev.chengeeker.lucent.LucentAction
+import dev.chengeeker.lucent.LucentCard
+import dev.chengeeker.lucent.LucentRow
+import dev.chengeeker.lucent.LucentBackdrop
 import dev.chengeeker.lucent.LucentEmpty
 import dev.chengeeker.lucent.lucentClick
+import dev.chengeeker.lucent.review.LocalContentTop
 import dev.chengeeker.lucent.review.hapticClick
 import dev.chengeeker.lucent.review.reviewWeight
 import kotlin.math.PI
@@ -53,15 +59,20 @@ internal fun MusicHome(
     suggestions: List<MusicTrack>, refreshSuggestions: () -> Unit, shuffle: (List<MusicTrack>) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val wide = maxWidth >= 700.dp || (maxWidth >= 540.dp && maxWidth > maxHeight)
+        val top = LocalContentTop.current
+        val availableHeight = maxHeight - top
+        val wide = maxWidth >= 700.dp || (maxWidth >= 540.dp && maxWidth > availableHeight)
         // Reserve the floating player's space even before playback, so the artwork stays put on tap.
-        val heroHeight = maxHeight - WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() - 166.dp
+        val heroHeight = availableHeight - WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() - 166.dp
         val padding = if (wide) 28.dp else 18.dp
         val tile = (maxWidth / (if (wide) 5.6f else 2.6f)).coerceIn(120.dp, 180.dp)
         val shelfWidth = maxWidth.coerceAtMost(1120.dp) - padding * 2
+        val recentCards = recent.size == 1 || (wide && recent.size == 2)
+        // Four suggestions leave a single song row under the three-cover mosaic.
+        val cardBackdrop = musicCardBackdrop(recentCards || suggestions.size == 4)
         LazyVerticalGrid(
             columns = GridCells.Fixed(1), state = grid, modifier = Modifier.widthIn(max = 1120.dp).fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottom), verticalArrangement = Arrangement.spacedBy(22.dp),
+            contentPadding = PaddingValues(top = top, bottom = bottom), verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             item(key = "welcome") {
                 Box(Modifier.padding(start = padding, end = padding, top = if (heroHeight < 120.dp) 4.dp else 12.dp)) {
@@ -82,7 +93,7 @@ internal fun MusicHome(
                     horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
                         MusicSuggestions(music, suggestions, play, { openGroup(SUGGESTIONS_KEY) }, refreshSuggestions,
-                            canReplace = canReplaceSuggestions(library.recentlyAdded, suggestions))
+                            canReplace = canReplaceSuggestions(library.recentlyAdded, suggestions), cardBackdrop = cardBackdrop)
                     }
                     if (wide && mix.isNotEmpty()) Box(Modifier.weight(1f)) {
                         DailyMixHero(music, mix, heroHeight.coerceAtMost(412.dp), 0.dp, play, shuffle) { openGroup(MIX_KEY) }
@@ -93,12 +104,12 @@ internal fun MusicHome(
                 MusicShelf("再听一遍", padding, { openGroup(HISTORY_KEY) }, "查看全部最近播放") {
                     itemsIndexed(recent.take(12), key = { _, song -> song.url }) { index, song ->
                         val track = rememberMusicRow(music, song)
-                        if (recent.size == 1 || (wide && recent.size == 2)) {
+                        if (recentCards) {
                             val width = if (recent.size == 1) shelfWidth else (shelfWidth - 14.dp) / 2
-                            RecentSong(track, Modifier.width(width)) { play(recent, index) }
+                            RecentSong(track, cardBackdrop, Modifier.width(width)) { play(recent, index) }
                         } else {
                             val width = if (recent.size == 2) (shelfWidth - 14.dp) / 2 else tile * .82f
-                            MusicTile(track, track.title, track.artist, Modifier.width(width), round = false) {
+                            MusicTile(track, track.title, track.artist, Modifier.width(width)) {
                                 play(recent, index)
                             }
                         }
@@ -112,7 +123,7 @@ internal fun MusicHome(
                 MusicShelf("专辑", padding, { openSection(MusicSection.ALBUMS) }) {
                     items(library.albums.take(12), key = { it.key }) { album ->
                         MusicTile(rememberMusicRow(music, album.tracks.first()), album.title, album.subtitle,
-                            Modifier.width(tile), round = false) { openGroup(album.key) }
+                            Modifier.width(tile)) { openGroup(album.key) }
                     }
                 }
             }
@@ -120,7 +131,17 @@ internal fun MusicHome(
                 MusicShelf("歌手", padding, { openSection(MusicSection.ARTISTS) }) {
                     items(library.artists.take(16), key = { it.key }) { artist ->
                         MusicTile(rememberMusicRow(music, artist.tracks.first()), artist.title, artist.subtitle,
-                            Modifier.width(tile * .74f), round = true) { openGroup(artist.key) }
+                            Modifier.width(tile)) { openGroup(artist.key) }
+                    }
+                }
+            }
+            item(key = "browse-by-tag") {
+                Row(Modifier.fillMaxWidth().padding(horizontal = padding), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (category in listOf(MusicSection.GENRES, MusicSection.YEARS)) {
+                        val icon = if (category == MusicSection.GENRES) Icons.Outlined.Category else Icons.Outlined.CalendarMonth
+                        LucentCard(Modifier.weight(1f)) {
+                            LucentRow(category.label, icon = icon, onClick = { openSection(category) })
+                        }
                     }
                 }
             }
@@ -129,19 +150,20 @@ internal fun MusicHome(
 }
 
 @Composable
-internal fun RecentSong(track: MusicTrack, modifier: Modifier, onPlay: () -> Unit) {
+internal fun RecentSong(track: MusicTrack, backdrop: LucentBackdrop?, modifier: Modifier, onPlay: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(modifier.clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainer)
-        .lucentClick(role = Role.Button, onClick = onPlay).padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        MusicArtwork(track, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
-        Column(Modifier.weight(1f)) {
-            Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-            Text(listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant)
+    MusicLibraryCard(backdrop, modifier) {
+        Row(Modifier.fillMaxWidth().lucentClick(role = Role.Button, onClick = onPlay).padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MusicArtwork(track, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
+            Column(Modifier.weight(1f)) {
+                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                Text(listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant)
+            }
+            Icon(Icons.Rounded.PlayArrow, "播放", Modifier.size(36.dp).padding(4.dp), tint = colors.primary)
         }
-        Icon(Icons.Rounded.PlayArrow, "播放", Modifier.size(36.dp).padding(4.dp), tint = colors.primary)
     }
 }
 
@@ -293,13 +315,15 @@ private fun MixCollage(
     }
 }
 
+internal val musicCollectionCover = RoundedCornerShape(18.dp)
+
 @Composable
 internal fun MusicTile(
-    track: MusicTrack, title: String, subtitle: String, modifier: Modifier, round: Boolean, open: () -> Unit,
+    track: MusicTrack, title: String, subtitle: String, modifier: Modifier, open: () -> Unit,
 ) {
-    Column(modifier.clip(RoundedCornerShape(16.dp)).lucentClick(role = Role.Button, onClick = open)
-        .padding(bottom = 6.dp), horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
-        MusicArtwork(track, Modifier.fillMaxWidth().aspectRatio(1f).clip(if (round) CircleShape else RoundedCornerShape(18.dp)))
+    Column(modifier.clip(musicCollectionCover).lucentClick(role = Role.Button, onClick = open)
+        .padding(bottom = 6.dp)) {
+        MusicArtwork(track, Modifier.fillMaxWidth().aspectRatio(1f).clip(musicCollectionCover))
         Spacer(Modifier.height(9.dp))
         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
             fontWeight = reviewWeight(FontWeight.SemiBold))
@@ -314,6 +338,11 @@ internal fun MusicArtwork(track: MusicTrack, modifier: Modifier) {
         GreenMusicCover(track, modifier, 0.dp, fadeArtwork = LocalLucentStyle.current.motion)
         return
     }
+    MusicFallbackArtwork(track, modifier)
+}
+
+@Composable
+internal fun MusicFallbackArtwork(track: MusicTrack, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val (paper, ink) = when (Math.floorMod(track.album.ifBlank { track.title }.hashCode(), 3)) {
         0 -> colors.primaryContainer to colors.primary

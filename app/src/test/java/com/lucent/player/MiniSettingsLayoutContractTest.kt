@@ -16,12 +16,13 @@ class MiniSettingsLayoutContractTest {
     private fun segment(body: String, start: String, end: String): String =
         body.substringAfter(start).substringBefore(end)
 
-    @Test fun playbackControlsStayTogetherAndOnlySecondaryOptionsAreCollapsed() {
+    @Test fun playbackAndAppearanceGroupsAreDirectlyVisible() {
         val page = source("MusicSettings.kt")
         val main = segment(page, "internal fun MusicSettingsPage(", "internal fun LyricSettingsPage(")
         val playback = segment(main, "MusicGroup(\"播放\"", "MusicGroup(\"播放页\"")
-        val controls = segment(main, "MusicGroup(\"播放页\"", "MusicDisclosure(")
-        val details = main.substringAfter("MusicDisclosure(\"外观与歌曲列表\"", "")
+        val controls = segment(main, "MusicGroup(\"播放页\"", "MusicGroup(\"外观与歌曲列表\"")
+        val details = main.substringAfter("MusicGroup(\"外观与歌曲列表\"", "")
+        assertFalse(main.contains("MusicDisclosure("))
         val actions = listOf("KeepBackground", "StopOnTaskRemoved", "SkipSilence")
             .map { playback.indexOf("prefs::updateMusic$it") }
         assertTrue(actions.first() >= 0 && actions.zipWithNext().all { (a, b) -> a < b })
@@ -41,7 +42,7 @@ class MiniSettingsLayoutContractTest {
         assertFalse(main.contains("LyricOffsetSetting("))
     }
 
-    @Test fun lyricsShareOnePageAndPictureModeExcludesScrollingOnlyEffects() {
+    @Test fun lyricsShareOnePageAndOnlyTextLayoutsAreOffered() {
         val page = source("MusicSettings.kt")
         val lyrics = segment(page, "internal fun MusicLyricSettings(", "internal fun MusicDisclosure(")
         val common = lyrics.substringBefore("MusicDisclosure(")
@@ -54,9 +55,9 @@ class MiniSettingsLayoutContractTest {
         assertTrue(source("GreenMusicPlayerUi.kt").contains("LyricToolbar(rawLyric"))
         assertTrue(common.lastIndexOf("LucentToggle(") < common.indexOf("MusicChoice("))
         assertTrue(common.contains("LyricSourceSettings(prefs)"))
-        val picture = segment(lyrics, "if (style == LyricStyle.PICTURE) {", "} else {")
-        assertTrue(picture.contains("weight()"))
-        assertFalse(picture.contains("LucentToggle("))
+        assertFalse(toolbar.contains("setMode("))
+        assertFalse(source("LyricSourceSettings.kt").contains("image/*"))
+        assertEquals(listOf("AUTO", "CLASSIC", "IMMERSIVE"), LyricStyle.entries.map { it.name })
         val scrolling = segment(lyrics, "MusicDisclosure(\"歌词排版\"", "if (extras.isNotEmpty())")
         assertTrue(scrolling.contains("options::useCenter"))
         assertFalse(lyrics.contains("prefs::updateMusicLyricsStagger"))

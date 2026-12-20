@@ -47,12 +47,13 @@ internal fun MusicHomeHeader(
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center) {
-        val dense = maxWidth < 342.dp * LocalDensity.current.fontScale
         val colors = MaterialTheme.colorScheme
-        val endWidth = if (restore != null || !dense) 96.dp else 48.dp
-        val available = maxWidth - endWidth * 2 - 4.dp
+        val available = maxWidth - 196.dp
         val typeSize = with(LocalDensity.current) { (available / 6.6f).toSp().value.coerceIn(14f, 24f).sp }
-        LucentIcon(Icons.Outlined.Search, "搜索音乐", Modifier.align(Alignment.CenterStart), onClick = search)
+        Row(Modifier.align(Alignment.CenterStart)) {
+            LucentIcon(Icons.Outlined.Search, "搜索音乐", onClick = search)
+            if (restore != null) LucentIcon(Icons.Outlined.LibraryMusic, "重新打开音乐播放器", onClick = restore)
+        }
         Text(
             buildAnnotatedString {
                 append("Lucent ")
@@ -63,8 +64,7 @@ internal fun MusicHomeHeader(
             fontSize = typeSize, lineHeight = typeSize * 1.25f, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Row(Modifier.align(Alignment.CenterEnd)) {
-            if (restore != null) LucentIcon(Icons.Outlined.LibraryMusic, "重新打开音乐播放器", onClick = restore)
-            else if (!dense) LucentIcon(Icons.Outlined.FavoriteBorder, "我的收藏", onClick = favorites)
+            LucentIcon(Icons.Outlined.FavoriteBorder, "我的收藏", onClick = favorites)
             LucentIcon(Icons.Outlined.Settings, "设置", onClick = settings)
         }
     }
@@ -72,7 +72,10 @@ internal fun MusicHomeHeader(
 
 /** The same crop and contrast treatment are used in the editor and on Home. */
 @Composable
-internal fun MusicProfilePreview(profile: MusicProfile, modifier: Modifier = Modifier, heightLimit: Dp = 250.dp) {
+internal fun MusicProfilePreview(
+    profile: MusicProfile, modifier: Modifier = Modifier, heightLimit: Dp = 250.dp,
+    onEditName: (() -> Unit)? = null,
+) {
     BoxWithConstraints(modifier) {
         val small = maxWidth < 300.dp
         val height = (maxWidth / 2.1f).coerceAtLeast(120.dp).coerceAtMost(heightLimit)
@@ -105,12 +108,19 @@ internal fun MusicProfilePreview(profile: MusicProfile, modifier: Modifier = Mod
                 if (avatar != null) Image(bitmap = avatar, contentDescription = null,
                     modifier = image.clip(CircleShape), contentScale = ContentScale.Crop)
                 else Icon(Icons.Outlined.AccountCircle, null, image, tint = Color.White)
-                Column(Modifier.weight(1f)) {
+                val edit = if (onEditName == null) Modifier else Modifier.heightIn(min = 48.dp)
+                    .lucentClick(role = Role.Button, onClick = onEditName)
+                    .semantics { contentDescription = "编辑昵称，${profile.displayName}" }
+                Column(Modifier.weight(1f).then(edit), verticalArrangement = Arrangement.Center) {
                     Text("欢迎，", color = Color.White, style = MaterialTheme.typography.bodyMedium.copy(shadow = shadow),
                         maxLines = 1)
-                    Text(profile.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = Color.White, style = MaterialTheme.typography.titleLarge.copy(shadow = shadow),
-                        fontWeight = reviewWeight(FontWeight.Bold))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(profile.displayName, modifier = Modifier.weight(1f, fill = false),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = Color.White, style = MaterialTheme.typography.titleLarge.copy(shadow = shadow),
+                            fontWeight = reviewWeight(FontWeight.Bold))
+                        if (onEditName != null) Icon(Icons.Outlined.Edit, null, Modifier.size(17.dp), tint = Color.White)
+                    }
                 }
             }
         }

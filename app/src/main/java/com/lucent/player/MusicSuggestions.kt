@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chengeeker.lucent.LocalLucentStyle
+import dev.chengeeker.lucent.LucentBackdrop
 import dev.chengeeker.lucent.LucentIcon
 import dev.chengeeker.lucent.lucentClick
 import dev.chengeeker.lucent.review.reviewWeight
@@ -37,7 +38,7 @@ internal fun canReplaceSuggestions(newest: List<MusicTrack>, picks: List<MusicTr
 @Composable
 internal fun MusicSuggestions(
     music: LucentPlayerMusicPlayback, picks: List<MusicTrack>, play: (List<MusicTrack>, Int) -> Unit,
-    open: () -> Unit, refresh: () -> Unit, canReplace: Boolean,
+    open: () -> Unit, refresh: () -> Unit, canReplace: Boolean, cardBackdrop: LucentBackdrop?,
 ) {
     if (picks.isEmpty()) return
     val colors = MaterialTheme.colorScheme
@@ -95,7 +96,7 @@ internal fun MusicSuggestions(
                 }
                 val remaining = picks.size - 3
                 if (remaining == 1) {
-                    RecentSong(rememberMusicRow(music, picks.last()), Modifier.fillMaxWidth()) { play(picks, 3) }
+                    RecentSong(rememberMusicRow(music, picks.last()), cardBackdrop, Modifier.fillMaxWidth()) { play(picks, 3) }
                 } else if (remaining > 1) {
                     val side = (width - gap * (remaining - 1)) / remaining
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {

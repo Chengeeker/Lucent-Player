@@ -1,6 +1,5 @@
 package com.lucent.player
 
-import dev.chengeeker.glass.currentGlass
 import android.Manifest
 import android.app.Activity
 import android.app.RecoverableSecurityException
@@ -83,9 +82,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import dev.chengeeker.lucent.review.recordBackdrop
-import dev.chengeeker.lucent.review.galleryGlassSurface
 import dev.chengeeker.lucent.review.LocalBackdrop
-import dev.chengeeker.lucent.review.ReviewBackdrop
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.input.pointer.pointerInput
@@ -139,7 +136,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     var libraryReady by remember { mutableStateOf(false) }
     val enabledMedia = prefs.enabledMedia
     val pureMusic = prefs.pureMusic
-    val musicNavigation = rememberSaveable(pureMusic, saver = MusicNavigation.Saver) { MusicNavigation(prefs.musicStart) }
+    val musicNavigation = rememberSaveable(pureMusic, saver = MusicNavigation.Saver) {
+        MusicNavigation(prefs.musicStart, prefs.musicShortcut)
+    }
+    LaunchedEffect(musicNavigation, prefs.musicShortcut) { musicNavigation.pin(prefs.musicShortcut) }
     val tabs = remember(enabledMedia, prefs.tabLayout) { prefs.visibleTabs }
     val readableMedia = remember(access, enabledMedia) { enabledMedia.filterTo(mutableSetOf<MediaKind>(), access::canRead) }
     val canPlayMusic = MediaKind.AUDIO in readableMedia
@@ -478,6 +478,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         dev.chengeeker.lucent.review.ReviewBackdrop(miniBackdropLayer)
     }
     val primaryBarVisible = (tabs.size > 1 || pureMusic) && readableMedia.isNotEmpty() && !locked && routes.last().name == "root"
+    val playerVisible = musicExpanded && canPlayMusic && musicState.current != null && !locked && gallery == null
     val miniVisible = shouldShowMiniPlayer(canPlayMusic,
         musicState.current != null, prefs.musicMiniPlayer, musicExpanded, miniDismissed)
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -490,7 +491,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             label = "album-index-width",
         )
         Box(Modifier.fillMaxSize()
-            .then(if (!locked && (gallery != null || properties != null)) Modifier.clearAndSetSemantics { } else Modifier)
+            .then(if (!locked && (gallery != null || properties != null || playerVisible)) Modifier.clearAndSetSemantics { } else Modifier)
             .recordBackdrop(miniBackdrop)) {
         CompositionLocalProvider(LocalSettingsMiniVisible provides miniVisible) {
             PageStack(routes.toList()) { route ->
@@ -839,21 +840,11 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
             val audioTapTick = reviewHaptic()
             val selectionTick = reviewHaptic(ReviewHapticKind.SELECTION)
             val titleTick = reviewHaptic()
-            val glass = LocalLucentStyle.current.glass
-            val musicGlass = musicPage && glass
             // The fullscreen gallery can hide the status bar in this same window.
             @OptIn(ExperimentalLayoutApi::class)
             val headerHeight = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + 56.dp
-            val musicBackdrop = if (musicGlass) {
-                val layer = rememberGraphicsLayer()
-                remember(layer) { ReviewBackdrop(layer) }
-            } else null
             Box(pageMotion.fillMaxSize()) {
-            if (musicBackdrop != null) {
-                // Sample the page behind the cards without recording the scrolling list.
-                Box(Modifier.matchParentSize().recordBackdrop(musicBackdrop)
-                    .background(MaterialTheme.colorScheme.background))
-            }
+            val musicBackdrop = musicCardBackdrop(musicPage)
             BackdropHost(overlay = {
                 LucentHeader(if (selecting && !sidebar) "已选择 ${selected.size} 项" else if (filterFavorites) "收藏照片" else title, glass = true,
                     onBack = if (path.album != null) ({ if (path == location) closeAlbum() }) else null,
@@ -1106,7 +1097,7 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                             LaunchedEffect(artworkBytes) {
                                 if (artworkBytes != null) artwork = withContext(Dispatchers.Default) { decodeMusicArtwork(artworkBytes) }
                             }
-                            MusicLibraryCard(musicBackdrop) {
+                            MusicLibraryCard(musicBackdrop, Modifier.padding(3.dp)) {
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .combinedClickable(
@@ -1293,26 +1284,6 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                     renderPage(detail, detailMotion, ::closeAlbum) { _, _ -> }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun MusicLibraryCard(backdrop: ReviewBackdrop?, content: @Composable () -> Unit) {
-    val spacing = Modifier.padding(3.dp)
-    if (backdrop == null) {
-        LucentCard(spacing) { content() }
-    } else {
-        val style = LocalLucentStyle.current
-        val shape = RoundedCornerShape(LucentTokens.cardRadius)
-        val color = MaterialTheme.colorScheme.surfaceContainerHigh
-        CompositionLocalProvider(
-            LocalBackdrop provides backdrop,
-            LocalContentColor provides MaterialTheme.colorScheme.onSurface,
-        ) {
-            Box(spacing.fillMaxWidth()
-                .galleryGlassSurface(shape, color, if (style.translucent || (style.glass && currentGlass() != null)) .64f else .90f)
-                .clip(shape)) { content() }
         }
     }
 }

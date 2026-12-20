@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import dev.chengeeker.lucent.review.reviewWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -52,6 +53,7 @@ internal fun InlineMiniMusicQueue(
     music: LucentPlayerMusicPlayback,
     songs: List<MusicTrack>,
     selectedIndex: Int,
+    recordFallback: Boolean,
     tokens: MiniPlayerGlassTokens,
     height: Dp,
     onSelect: (Int) -> Unit,
@@ -64,7 +66,7 @@ internal fun InlineMiniMusicQueue(
                 .padding(start = 14.dp, end = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("播放队列", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            Text("播放队列", fontSize = 13.sp, fontWeight = reviewWeight(FontWeight.SemiBold),
                 color = tokens.primary, maxLines = 1)
             Spacer(Modifier.width(7.dp))
             Text("${songs.size} 首", fontSize = 11.sp,
@@ -103,12 +105,12 @@ internal fun InlineMiniMusicQueue(
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        GreenMusicCover(song, Modifier.size(34.dp), 9.dp)
+                        GreenMusicCover(song, Modifier.size(34.dp), 9.dp, recordFallback = recordFallback)
                         Spacer(Modifier.width(9.dp))
                         Column(Modifier.weight(1f)) {
                             Text(song.title, fontSize = 13.sp, lineHeight = 17.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (playing) FontWeight.SemiBold else FontWeight.Medium,
+                                fontWeight = reviewWeight(if (playing) FontWeight.SemiBold else FontWeight.Medium),
                                 color = tokens.primary)
                             Text(song.artist.ifBlank { "未知歌手" },
                                 fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,

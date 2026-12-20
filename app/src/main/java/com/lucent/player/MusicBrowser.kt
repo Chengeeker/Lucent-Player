@@ -12,13 +12,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
@@ -51,50 +48,15 @@ internal fun MusicCatalog.hasVisibleAddedDate(index: List<IndexedMedia>): Boolea
     return index.any { it.item.url == newest && (it.addedAtSeconds ?: 0L) > 0L }
 }
 
-@Stable
-internal class MusicNavigation(start: MusicDestination) {
-    var destination by mutableStateOf(start)
-        private set
-    var section by mutableStateOf(MusicSection.SONGS)
-        private set
-    var detail by mutableStateOf<String?>(null)
-    var query by mutableStateOf("")
-    var topRequest by mutableIntStateOf(0)
-        private set
-
-    fun select(next: MusicDestination) {
-        if (destination == next && detail == null) topRequest++
-        detail = null
-        destination = next
-    }
-
-    fun library(next: MusicSection) {
-        if (destination == MusicDestination.LIBRARY && detail == null && section == next) topRequest++
-        section = next
-        detail = null
-        destination = MusicDestination.LIBRARY
-    }
-
-    fun back() {
-        when {
-            detail != null -> detail = null
-            destination == MusicDestination.SEARCH && query.isNotEmpty() -> query = ""
-            else -> select(MusicDestination.HOME)
-        }
-    }
-
-    companion object {
-        val Saver = listSaver<MusicNavigation, String>(
-            save = { listOf(it.destination.name, it.section.name, it.detail.orEmpty(), it.query) },
-            restore = { data ->
-                MusicNavigation(MusicDestination.valueOf(data[0])).apply {
-                    section = MusicSection.valueOf(data[1])
-                    detail = data[2].ifEmpty { null }
-                    query = data[3]
-                }
-            },
-        )
-    }
+internal fun MusicSection.shortcutIcon(active: Boolean) = when (this) {
+    MusicSection.ALBUMS -> if (active) Icons.Filled.Album else Icons.Outlined.Album
+    MusicSection.ARTISTS -> if (active) Icons.Filled.Person else Icons.Outlined.Person
+    MusicSection.FOLDERS -> if (active) Icons.Filled.Folder else Icons.Outlined.Folder
+    MusicSection.FAVORITES -> if (active) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder
+    MusicSection.RECENT -> if (active) Icons.Filled.History else Icons.Outlined.History
+    MusicSection.GENRES -> if (active) Icons.Filled.Category else Icons.Outlined.Category
+    MusicSection.YEARS -> if (active) Icons.Filled.CalendarMonth else Icons.Outlined.CalendarMonth
+    MusicSection.SONGS -> if (active) Icons.Filled.LibraryMusic else Icons.Outlined.LibraryMusic
 }
 
 @Composable
@@ -106,9 +68,9 @@ internal fun MusicModeBar(navigation: MusicNavigation, selecting: Boolean, onAct
         ReviewBottomBar(-1, true, style.glass, style.translucent, listOf("属性", "删除"), actions, actions, onAction)
     } else {
         ReviewBottomBar(navigation.destination.ordinal, true, style.glass, style.translucent,
-            names = MusicDestination.entries.map { it.label },
-            inactive = listOf(Icons.Outlined.Home, Icons.Outlined.Search, Icons.Outlined.LibraryMusic),
-            active = listOf(Icons.Filled.Home, Icons.Filled.Search, Icons.Filled.LibraryMusic),
+            names = MusicDestination.entries.map { it.label(navigation.shortcut) },
+            inactive = listOf(Icons.Outlined.Home, Icons.Outlined.LibraryMusic, navigation.shortcut.shortcutIcon(false)),
+            active = listOf(Icons.Filled.Home, Icons.Filled.LibraryMusic, navigation.shortcut.shortcutIcon(true)),
         ) { target ->
             focus.clearFocus()
             navigation.select(MusicDestination.entries[target])
@@ -185,13 +147,15 @@ internal fun MusicBrowser(
     val destination = navigation.destination
     LaunchedEffect(active) {
         // The mini player can open directly above a focused search field.
-        if (!active && destination == MusicDestination.SEARCH) focus.clearFocus()
+        if (!active && navigation.searching) focus.clearFocus()
     }
     val detail = navigation.detail
-    val page = MusicPage(destination, navigation.section.takeIf { destination == MusicDestination.LIBRARY }, detail)
+    val page = MusicPage(destination, navigation.section, detail)
+    val sections = remember(navigation.shortcut) { librarySections(navigation.shortcut) }
     val holder = rememberSaveableStateHolder()
     val tabs = rememberLazyListState()
-    BackHandler(enabled = active && !selecting && (detail != null || destination != MusicDestination.HOME)) {
+    BackHandler(enabled = active && !selecting && (navigation.searching || detail != null ||
+        navigation.section != null || destination != MusicDestination.HOME)) {
         focus.clearFocus()
         navigation.back()
     }
@@ -199,9 +163,9 @@ internal fun MusicBrowser(
         96.dp + selectionBarClearance(miniVisible)
     AnimatedContent(
         targetState = page,
-        contentKey = { it.destination to it.detail },
+        contentKey = { p -> Triple(p.destination, p.detail, p.section.takeIf { p.destination == MusicDestination.HOME }) },
         modifier = Modifier.fillMaxSize().clipToBounds()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         transitionSpec = {
             val direction = when {
                 targetState.detail != null -> 1
@@ -213,9 +177,12 @@ internal fun MusicBrowser(
                 (fadeOut(tween(130)) + slideOutHorizontally(tween(190)) { -it * direction / 10 })
         }, label = "music-browser",
     ) { screen ->
-        val home = screen.destination == MusicDestination.HOME && screen.detail == null
-        val searching = screen.destination == MusicDestination.SEARCH && screen.detail == null
-        val section = screen.section.takeIf { screen.detail == null }
+        val searching = navigation.searching && screen == page && screen.detail == null
+        val showingResults = searching && query.isNotEmpty()
+        val homeChild = screen.destination == MusicDestination.HOME && screen.section != null
+        val home = screen.destination == MusicDestination.HOME && !homeChild && screen.detail == null && !showingResults
+        val section = screen.section.takeIf { screen.detail == null && !showingResults }
+        val tabsVisible = !selecting && !searching && screen.destination == MusicDestination.LIBRARY && section != null
         val ranked = if (screen.detail == TOP_KEY) prefs.mostPlayedSongs else emptyList()
         val group = remember(library, screen.detail, mix, recent, ranked, suggestions, hasAddedDates) {
             when (val key = screen.detail) {
@@ -240,7 +207,7 @@ internal fun MusicBrowser(
         }
         val tracks = when {
             screen.detail != null -> group?.tracks.orEmpty()
-            searching -> if (query.isEmpty()) recent else results.orEmpty()
+            showingResults -> results.orEmpty()
             section == MusicSection.FAVORITES -> favorites
             section == MusicSection.RECENT -> recent
             section == MusicSection.SONGS -> library?.tracks.orEmpty()
@@ -258,8 +225,18 @@ internal fun MusicBrowser(
         val shuffle: (List<MusicTrack>) -> Unit = { queue ->
             requestPlayback(queue, 0, albumOrder = false, shuffleAll = true)
         }
+        fun openGroup(key: String) {
+            if (!interactive || selecting) return
+            focus.clearFocus()
+            navigation.closeSearch()
+            if (key == HISTORY_KEY && navigation.shortcut == MusicSection.RECENT)
+                navigation.select(MusicDestination.SHORTCUT)
+            else navigation.detail = key
+        }
         val body: @Composable () -> Unit = {
-            val grid = rememberLazyGridState()
+            // Typing must never scroll the library or home shelf out of place.
+            val originalGrid = rememberLazyGridState()
+            val grid = if (showingResults) rememberLazyGridState() else originalGrid
             var lastTop by remember { mutableIntStateOf(navigation.topRequest) }
             LaunchedEffect(navigation.topRequest) {
                 if (screen == page && lastTop != navigation.topRequest) {
@@ -267,21 +244,27 @@ internal fun MusicBrowser(
                     if (motion) grid.animateScrollToItem(0) else grid.scrollToItem(0)
                 }
             }
-            if (searching) {
+            if (showingResults) {
                 var previous by remember { mutableStateOf(query) }
                 LaunchedEffect(query) {
                     if (previous != query) grid.scrollToItem(0)
                     previous = query
                 }
             }
-            Column(Modifier.fillMaxSize().then(if (searching) Modifier.imePadding() else Modifier)) {
-                if (home && !selecting) MusicHomeHeader(
-                    search = { navigation.select(MusicDestination.SEARCH) },
+            MusicBrowserScaffold(prefs, contentBottom, interactive && !selecting,
+                modifier = if (searching) Modifier.imePadding() else Modifier, header = {
+                if (searching && !selecting) MusicSearchField(
+                    navigation.query, update = { navigation.query = it },
+                    close = { focus.clearFocus(); navigation.closeSearch() },
+                ) else if (home && !selecting) MusicHomeHeader(
+                    search = navigation::startSearch,
                     favorites = { navigation.library(MusicSection.FAVORITES) },
                     restore = onRestoreMusic.takeIf { musicDismissed }, settings = onSettings,
                 ) else MusicBrowserHeader(
-                    title = group?.title ?: screen.destination.label,
-                    back = if (screen.detail != null) navigation::back else null,
+                    title = group?.title ?: if (homeChild) screen.section!!.label
+                        else screen.destination.label(navigation.shortcut),
+                    back = if (screen.detail != null || homeChild) navigation::back else null,
+                    onSearch = if (screen.detail == null && !homeChild) navigation::startSearch else null,
                     selectedCount = if (selecting) selected.size else null,
                     onSelectAll = { onSelectAll(tracks) }, onCancelSelection = onCancelSelection,
                     onRestore = onRestoreMusic.takeIf { musicDismissed }, onSettings = { focus.clearFocus(); onSettings() },
@@ -299,11 +282,11 @@ internal fun MusicBrowser(
                         }
                     }),
                 )
-                if (!selecting && section != null) MusicSectionTabs(section, tabs, navigation::library)
-                if (!selecting && searching) MusicSearchField(navigation.query) { navigation.query = it }
+                if (tabsVisible && section != null) MusicSectionTabs(sections, section, tabs, navigation::library)
+            }) { top, sorting, openSort ->
                 ReadingRefresh(
                     isRefreshing = loading, onRefresh = hapticClick(onRefresh), modifier = Modifier.fillMaxSize(),
-                    topInset = 0.dp, failed = error != null, enabled = interactive && !selecting && !loading,
+                    topInset = top, failed = error != null, enabled = interactive && !selecting && !loading && !sorting,
                     resetKey = screen,
                 ) {
                     when {
@@ -311,7 +294,7 @@ internal fun MusicBrowser(
                             MusicBrowserMessage("正在读取音乐", busy = true)
                         home -> MusicHome(
                             grid, contentBottom, music, mix, recent, library, error, onRefresh, play,
-                            openGroup = { navigation.detail = it }, openSection = navigation::library,
+                            openGroup = ::openGroup, openSection = navigation::library,
                             suggestions = suggestions, refreshSuggestions = { suggestionRound++ },
                             shuffle = shuffle,
                         )
@@ -321,12 +304,12 @@ internal fun MusicBrowser(
                             MusicBrowserMessage("暂无音乐", "请检查音乐文件夹规则，或将歌曲添加到本机后刷新。", onRefresh = onRefresh)
                         else -> MusicCollectionGrid(
                             grid, contentBottom, music, prefs, section, groups, group, tracks,
-                            searching, query, results == null, error, onRefresh,
+                            showingResults, query, results == null, error, onRefresh,
                             currentId, showPlayNext, selecting, selected, onSelect = {
                                 if (interactive) { focus.clearFocus(); onSelect(it) }
                             },
                             onAudio = play, onPlayAlbum = { requestPlayback(it, 0, albumOrder = true) }, onShuffle = shuffle,
-                            openGroup = { navigation.detail = it },
+                            openGroup = ::openGroup, tabsVisible = tabsVisible, onSort = openSort,
                         )
                     }
                 }

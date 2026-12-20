@@ -191,9 +191,15 @@ class BilingualKaraokeAndMiniGlassTest {
             File("app/src/main/java/com/lucent/player/GreenMusicPlayerTransition.kt"),
         ).first { it.isFile }.readText()
         assertTrue(switcher.contains("if (lyricsVisible || dragging || x < -1f)"))
-        assertTrue(ui.contains("MusicArtworkPaletteCache.cached("))
-        assertTrue(ui.contains("MusicArtworkPaletteCache.getOrPrepare("))
-        assertTrue(transition.contains("MusicArtworkPaletteCache.getOrPrepare("))
+        val artwork = listOf(
+            File("src/main/java/com/lucent/player/GreenMusicArtworkColors.kt"),
+            File("app/src/main/java/com/lucent/player/GreenMusicArtworkColors.kt"),
+        ).first { it.isFile }.readText()
+        assertTrue(artwork.contains("MusicArtworkPaletteCache.cached("))
+        assertTrue(artwork.contains("MusicArtworkPaletteCache.getOrPrepare("))
+        assertTrue(transition.contains("rememberPlayerScheme(state.current)"))
+        assertTrue(ui.contains("PlayerTheme(scheme)"))
+        assertFalse(ui.contains("MusicArtworkPaletteCache."))
     }
 
     @Test fun miniPlayerGlassMatchesReviewNavigationOpticalTints() {

@@ -45,9 +45,6 @@ import kotlinx.coroutines.withContext
 
 class LockSession : ViewModel() { var initialized = false; var locked by mutableStateOf(false) }
 
-// The fullscreen player can be dark even when the rest of the app uses a light theme.
-internal val LocalPlayerBarTone = staticCompositionLocalOf<MutableState<Boolean?>?> { null }
-
 class MainActivity : FragmentActivity() {
     private var externalViewIntent by mutableStateOf<Intent?>(null)
     lateinit var lock: AppLock
@@ -74,9 +71,7 @@ class MainActivity : FragmentActivity() {
             val configured = remember(revision) { lock.enabled }
             val systemMotion = android.provider.Settings.Global.getFloat(contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
             LucentTheme(prefs.style.copy(motion = prefs.style.motion && systemMotion)) {
-                val playerBarTone = remember { mutableStateOf<Boolean?>(null) }
-                val dark = playerBarTone.value?.takeUnless { session.locked || externalViewIntent != null }
-                    ?: (MaterialTheme.colorScheme.background.luminance() < .5f)
+                val dark = MaterialTheme.colorScheme.background.luminance() < .5f
                 SideEffect {
                     WindowCompat.getInsetsController(window, window.decorView).apply {
                         if (isAppearanceLightStatusBars == dark) isAppearanceLightStatusBars = !dark
@@ -95,7 +90,7 @@ class MainActivity : FragmentActivity() {
                 Box(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize().then(if (session.locked) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier)) {
                         val external = externalViewIntent
-                        if (external == null) CompositionLocalProvider(LocalPlayerBarTone provides playerBarTone) {
+                        if (external == null) {
                             val app = application as AlbumApplication
                             MusicProfileHost(app, session.locked) {
                                 SongLyricHost(app, prefs, session.locked) {

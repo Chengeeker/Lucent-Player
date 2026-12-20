@@ -1,6 +1,5 @@
 package com.lucent.player
 
-import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -33,6 +32,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import dev.chengeeker.lucent.review.hapticClick
+import dev.chengeeker.lucent.review.reviewWeight
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
@@ -89,19 +91,8 @@ private object SharedMusicCoverCache {
 }
 
 /** Bounded off-main-thread decoding for both player and list artwork. */
-internal fun decodeMusicArtwork(artwork: ByteArray?): androidx.compose.ui.graphics.ImageBitmap? {
-    if (artwork == null || artwork.size !in 64..(768 * 1024)) return null
-    return runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(artwork, 0, artwork.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) null else {
-            var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 640) sample *= 2
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            BitmapFactory.decodeByteArray(artwork, 0, artwork.size, opts)?.asImageBitmap()
-        }
-    }.getOrNull()
-}
+internal fun decodeMusicArtwork(artwork: ByteArray?): ImageBitmap? =
+    decodeMusicBitmap(artwork, 640)?.asImageBitmap()
 
 /** List cells can supply predecoded art so icon/title/artist appear together. */
 @Composable
@@ -112,6 +103,7 @@ internal fun GreenMusicCover(
     decodedForList: androidx.compose.ui.graphics.ImageBitmap? = null,
     listArtworkReady: Boolean = false,
     fadeArtwork: Boolean = true,
+    recordFallback: Boolean = false,
 ) {
     val artwork = track.artwork
     val cachedCover = remember(track.scopeId, artwork, listArtworkReady) {
@@ -135,7 +127,9 @@ internal fun GreenMusicCover(
     val image = if (listArtworkReady) decodedForList else decoded.value
     Box(modifier.clip(RoundedCornerShape(radius))
         .background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-        if (listArtworkReady || !fadeArtwork) {
+        if (recordFallback && image == null && artwork == null) {
+            MusicFallbackArtwork(track, Modifier.fillMaxSize())
+        } else if (listArtworkReady || !fadeArtwork) {
             // Mini swipe already moves the complete artwork into position.
             // Fading it again when it becomes content(0) made the cover blink.
             // Lists also display their predecoded artwork without a fade.
@@ -163,7 +157,7 @@ private fun currentLyric(lyrics: MusicLyrics, now: Long, fallback: String): Stri
         ?: fallback.ifBlank { "暂无歌词" }
 
 internal fun showCoverLyrics(enabled: Boolean, pureMusic: Boolean, lyrics: MusicLyrics): Boolean =
-    enabled && !lyrics.isPictureOnly && (!pureMusic || lyrics.hasText)
+    enabled && (!pureMusic || lyrics.hasText)
 
 /** Compact mini-player: no progress rail; only metadata and playback actions. */
 internal val miniPlayerCompactRowHeight = 58.dp
@@ -287,6 +281,7 @@ internal fun GreenMusicMiniPlayer(
                         music = music,
                         songs = state.songs,
                         selectedIndex = state.index,
+                        recordFallback = prefs.pureMusic,
                         tokens = glassTokens,
                         height = inlineMiniQueueHeight(state.songs.size, screenHeight),
                         onSelect = { index ->
@@ -318,12 +313,13 @@ internal fun GreenMusicMiniPlayer(
                             (if (step == 0) artworkModifier else Modifier).size(38.dp),
                             radius = 10.dp,
                             fadeArtwork = false,
+                            recordFallback = prefs.pureMusic,
                         )
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f).then(if (step == 0) metadataModifier else Modifier)) {
                             Text(song.title,
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                fontWeight = reviewWeight(FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 color = glassTokens.primary)
                             Text(if (step == 0) {
                                     val currentLine = currentMusicLyricLine(lyric, position)
@@ -673,7 +669,7 @@ private fun GreenMusicLyricPanel(
         ) {
             itemsIndexed(lyric.lines) { i, line ->
                 val selected = i == current && singing
-                val tint = lyric.lyricAccent(line, options.color, immersive)
+                val tint = lyric.lyricAccent(line, options.color)
                 val alpha by animateFloatAsState(
                     if (selected) 1f else if (prefs.musicLyricsBlur && immersive) .37f else if (prefs.musicLyricsBlur) .48f else .65f,
                     animationSpec = tween(if (prefs.style.motion) 280 else 0, easing = CubicBezierEasing(.645f,.045f,.355f,1f)),
@@ -712,7 +708,7 @@ private fun GreenMusicLyricPanel(
                         base = if (selected && words.isEmpty() && options.color && line.marks.hasAccent)
                             tint else MaterialTheme.colorScheme.onSurface,
                         accent = tint,
-                        complete = if (immersive && !line.marks.hasAccent)
+                        complete = if (immersive && (!options.color || !line.marks.hasAccent))
                             MaterialTheme.colorScheme.onSurface else tint,
                     )
                     if (options.harmony && line.marks.harmony.isNotBlank()) Text(line.marks.harmony,
@@ -739,6 +735,7 @@ private fun MusicPlayerButtons(music: LucentPlayerMusicPlayback, state: MusicPla
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
         FilledTonalIconButton(
+            modifier = Modifier.semantics { stateDescription = if (state.shuffle) "已开启" else "已关闭" },
             onClick = hapticClick { scope.launch { music.toggleShuffle() } },
             colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor =
                 if (state.shuffle) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
@@ -748,9 +745,9 @@ private fun MusicPlayerButtons(music: LucentPlayerMusicPlayback, state: MusicPla
         }
         Box(Modifier.size(64.dp).clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.primary)
-            .clickable(onClick = hapticClick { scope.launch { music.toggle() } }),
+            .clickable(role = Role.Button, onClick = hapticClick { scope.launch { music.toggle() } }),
             contentAlignment = Alignment.Center) {
-            Icon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "播放或暂停",
+            Icon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (state.playing) "暂停" else "播放",
                 Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onPrimary)
             if (state.loading) CircularProgressIndicator(
                 Modifier.size(57.dp), strokeWidth = 1.5.dp,
@@ -761,6 +758,13 @@ private fun MusicPlayerButtons(music: LucentPlayerMusicPlayback, state: MusicPla
             Icon(Icons.Rounded.SkipNext, "下一首", Modifier.size(32.dp))
         }
         FilledTonalIconButton(
+            modifier = Modifier.semantics {
+                stateDescription = when (state.repeat) {
+                    Player.REPEAT_MODE_ONE -> "单曲循环"
+                    Player.REPEAT_MODE_ALL -> "列表循环"
+                    else -> "不循环"
+                }
+            },
             onClick = hapticClick { scope.launch { music.cycleRepeat() } },
             colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor =
                 if (state.repeat == Player.REPEAT_MODE_OFF) Color.Transparent else MaterialTheme.colorScheme.secondaryContainer)
@@ -789,11 +793,11 @@ private fun Modifier.playerArtwork(player: PlayerExpansion) = graphicsLayer {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: AlbumPreferences,
+    state: MusicPlaybackState, scheme: ColorScheme,
     onBack: () -> Unit, modifier: Modifier = Modifier,
     expanded: Boolean,
     player: PlayerExpansion,
 ) = BoxWithConstraints(modifier.fillMaxSize()) {
-    val state by music.state.collectAsState()
     val track = state.current
     val rawLyric by music.lyrics.collectAsState()
     val lyric = remember(rawLyric, prefs.musicShowTranslation) {
@@ -806,7 +810,6 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
     val duration by music.duration.collectAsState()
     val scope = rememberCoroutineScope()
     val lyricStyle = prefs.lyricOptions.style.resolved(prefs.pureMusic)
-    val pageStyle = rawLyric.lyricPageStyle(lyricStyle)
     val features = remember(rawLyric) { rawLyric.displayFeatures() }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var pageTrack by remember { mutableStateOf(track?.scopeId) }
@@ -817,7 +820,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
     var showQueue by remember { mutableStateOf(false) }
     var tool by remember { mutableStateOf<MusicTool?>(null) }
     MusicScreenAwake(expanded && state.playing && prefs.musicKeepScreenOn)
-    var draggedPosition by remember { mutableStateOf<Float?>(null) }
+    var draggedPosition by remember(track?.scopeId) { mutableStateOf<Float?>(null) }
     val controls = Modifier.graphicsLayer {
         translationY = player.top
         alpha = fullContentAlpha(player.progress)
@@ -833,41 +836,13 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
             showLyrics = false // ensure the album cover is the shared mini-player endpoint
         }
     }
-    val base = MaterialTheme.colorScheme
-    val dark = base.background.luminance() < .5f
-    val prewarmed = remember(track?.scopeId, track?.artwork, dark) {
-        track?.artwork?.let { artwork ->
-            MusicArtworkPaletteCache.cached(track.scopeId, artwork, dark)
-        }
-    }
-    val artworkSchemeByTrack by produceState<ColorScheme?>(
-        initialValue = prewarmed,
-        key1 = track?.scopeId, key2 = track?.artwork, key3 = dark,
-    ) {
-        value = track?.artwork?.let { artwork ->
-            MusicArtworkPaletteCache.getOrPrepare(track.scopeId, artwork, dark)
-        }
-    }
-    val artworkScheme = artworkSchemeByTrack ?: base
     val safe = WindowInsets.safeDrawing.asPaddingValues()
     val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
     val safeWidth = maxWidth - safe.calculateLeftPadding(direction) - safe.calculateRightPadding(direction)
     val safeHeight = maxHeight - safe.calculateTopPadding() - safe.calculateBottomPadding()
     val dual = useLandscapePlayer(safeWidth, safeHeight)
-    val rich = pageStyle != LyricStyle.CLASSIC && (dual || showLyrics)
-    val scheme = remember(artworkScheme, rich) { if (rich) immersiveLyricScheme(artworkScheme) else artworkScheme }
-    val barTone = LocalPlayerBarTone.current
-    val darkSurface = scheme.surface.luminance() < .5f
-    DisposableEffect(barTone, expanded, darkSurface) {
-        if (expanded) barTone?.value = darkSurface
-        onDispose { if (expanded) barTone?.value = null }
-    }
     PlayerTheme(scheme) {
-    val gradient = Brush.verticalGradient(listOf(
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = .46f)
-            .compositeOver(MaterialTheme.colorScheme.surface),
-        MaterialTheme.colorScheme.surface
-    ))
+    val gradient = remember(scheme) { Brush.verticalGradient(listOf(scheme.playerGradientTop, scheme.surface)) }
     Box(Modifier.fillMaxSize()
         .drawBehind { drawRect(gradient, alpha = playerTintAlpha(player.progress)) }
         .safeDrawingPadding()) {
@@ -899,7 +874,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                 Column(Modifier.fillMaxWidth().then(pullDown).then(header)
                     .padding(top = if (dual) 0.dp else 10.dp, bottom = if (dual) 0.dp else 12.dp)) {
                     Text(track.title, fontSize = if (compact) 18.sp else 24.sp, lineHeight = if (compact) 22.sp else 29.sp,
-                        fontWeight = FontWeight.Bold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+                        fontWeight = reviewWeight(FontWeight.Bold), maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(4.dp))
                     val artist = track.artist.ifBlank { "未知歌手" }
                     Text(if (prefs.pureMusic && track.album.isNotBlank() && track.album != artist)
@@ -919,7 +894,8 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                         modifier = Modifier.playerArtwork(player),
                         label = "fullscreen-song-crossfade") { song ->
                         GreenMusicCover(song, Modifier.fillMaxSize().then(coverInput),
-                            if (prefs.musicRoundCover) coverSize / 2 else minOf(28.dp, coverSize / 4))
+                            if (prefs.musicRoundCover) coverSize / 2 else minOf(28.dp, coverSize / 4),
+                            recordFallback = prefs.pureMusic)
                     }
                 }
             }
@@ -933,10 +909,8 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                         val area = Modifier.weight(1f).fillMaxWidth()
                         val total = lyricClock(duration, lyricShift)
                         val seek: (Long) -> Unit = { ms -> scope.launch { music.seek(lyricSeek(ms, lyricShift)) } }
-                        if (pageStyle == LyricStyle.PICTURE) {
-                            PictureLyrics(track, lyric, lyricPosition, total, prefs, area, seek)
-                        } else GreenMusicLyricPanel(lyric, lyricPosition, total, prefs, seek, area)
-                        if (features.needsToolbar(compact, pageStyle, rawLyric.picture != null))
+                        GreenMusicLyricPanel(lyric, lyricPosition, total, prefs, seek, area)
+                        if (features.needsToolbar(compact, lyricStyle))
                             LyricToolbar(rawLyric, features, lyricPosition, prefs, compact, LocalOpenLyrics.current)
                     }
                 }
@@ -945,45 +919,51 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                 // Keep its layout measured so the album cover and title do not jump.
                 Column(controls) {
                 Spacer(Modifier.height(12.dp))
-                val sliderInteractionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                Slider(
-                    interactionSource = sliderInteractionSource,
-                    value = draggedPosition ?: (if (duration > 0) position.toFloat().coerceIn(0f,duration.toFloat()) else 0f),
-                    onValueChange = { draggedPosition = it },
-                    valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
-                    onValueChangeFinished = {
-                        draggedPosition?.let { scope.launch { music.seek(it.toLong()) } }
-                        draggedPosition = null
-                    },
-                    enabled = duration > 0,
-                    modifier = Modifier.fillMaxWidth().height(32.dp),
-                    thumb = { _ ->
-                        if (prefs.musicProgressWavy) {
-                            Box(
-                                Modifier.width(4.dp).height(musicWaveThumbHeight(true))
-                                    .clip(RoundedCornerShape(50))
-                                    .background(MaterialTheme.colorScheme.primary),
-                            )
-                        } else {
-                            SliderDefaults.Thumb(sliderInteractionSource)
-                        }
-                    },
-                    track = { sliderState ->
-                        if (prefs.musicProgressWavy) {
-                            val fraction = musicSliderProgress(
-                                sliderState.value, sliderState.valueRange.start,
-                                sliderState.valueRange.endInclusive,
-                            )
-                            MusicWavyProgressTrack(
-                                fraction, Modifier.fillMaxWidth().height(20.dp),
-                                active = state.playing && prefs.style.motion,
-                                stroke = 4.dp,
-                            )
-                        } else {
-                            SliderDefaults.Track(sliderState)
-                        }
-                    },
-                )
+                key(track.scopeId) {
+                    val sliderInteractionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    Slider(
+                        interactionSource = sliderInteractionSource,
+                        value = draggedPosition ?: (if (duration > 0) position.toFloat().coerceIn(0f,duration.toFloat()) else 0f),
+                        onValueChange = { draggedPosition = it },
+                        valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
+                        onValueChangeFinished = {
+                            draggedPosition?.let { target ->
+                                scope.launch {
+                                    if (music.state.value.current?.scopeId == track.scopeId) music.seek(target.toLong())
+                                }
+                            }
+                            draggedPosition = null
+                        },
+                        enabled = duration > 0,
+                        modifier = Modifier.fillMaxWidth().height(32.dp),
+                        thumb = { _ ->
+                            if (prefs.musicProgressWavy) {
+                                Box(
+                                    Modifier.width(4.dp).height(musicWaveThumbHeight(true))
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.primary),
+                                )
+                            } else {
+                                SliderDefaults.Thumb(sliderInteractionSource)
+                            }
+                        },
+                        track = { sliderState ->
+                            if (prefs.musicProgressWavy) {
+                                val fraction = musicSliderProgress(
+                                    sliderState.value, sliderState.valueRange.start,
+                                    sliderState.valueRange.endInclusive,
+                                )
+                                MusicWavyProgressTrack(
+                                    fraction, Modifier.fillMaxWidth().height(20.dp),
+                                    active = state.playing && prefs.style.motion,
+                                    stroke = 4.dp,
+                                )
+                            } else {
+                                SliderDefaults.Track(sliderState)
+                            }
+                        },
+                    )
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(elapsed((draggedPosition?.toLong() ?: position)),
                         style = MaterialTheme.typography.labelSmall,
@@ -1080,14 +1060,14 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
             }
         }
     }
-    if (showQueue) GreenMusicQueueSheet(music) { showQueue = false }
+    if (showQueue) GreenMusicQueueSheet(music, prefs.pureMusic) { showQueue = false }
     tool?.let { MusicToolSheet(it, music, prefs) { tool = null } }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun GreenMusicQueueSheet(music: LucentPlayerMusicPlayback, onDismiss: () -> Unit) {
+internal fun GreenMusicQueueSheet(music: LucentPlayerMusicPlayback, recordFallback: Boolean, onDismiss: () -> Unit) {
     val state by music.state.collectAsState()
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState(state.index.coerceAtLeast(0))
@@ -1123,7 +1103,7 @@ internal fun GreenMusicQueueSheet(music: LucentPlayerMusicPlayback, onDismiss: (
                         Text(song.artist.ifBlank { "未知歌手" },
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
-                    leadingContent = { GreenMusicCover(song, Modifier.size(42.dp), 12.dp) },
+                    leadingContent = { GreenMusicCover(song, Modifier.size(42.dp), 12.dp, recordFallback = recordFallback) },
                     trailingContent = {
                         if (index == state.index)
                             Icon(Icons.Rounded.GraphicEq, "正在播放",

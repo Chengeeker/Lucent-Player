@@ -1,8 +1,6 @@
 package com.lucent.player
 
 import android.content.Context
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,55 +13,45 @@ import org.robolectric.annotation.Config
 class LyricStyleAndActionsTest {
     private val app get() = RuntimeEnvironment.getApplication()
 
-    @Test fun pictureRoundTripSurvivesRestartAndPreservesTheActualChoice() {
-        for (style in listOf(LyricStyle.AUTO, LyricStyle.CLASSIC, LyricStyle.IMMERSIVE)) {
-            val original = LyricOptions(app)
-            original.setMode(style)
-            assertEquals(LyricStyle.PICTURE, original.pictureSwitchTarget)
-            original.setMode(original.pictureSwitchTarget)
-            original.setMode(LyricStyle.PICTURE)
-            val recreated = LyricOptions(app)
-            assertEquals(LyricStyle.PICTURE, recreated.style)
-            assertEquals(style, recreated.pictureSwitchTarget)
-            recreated.setMode(recreated.pictureSwitchTarget)
+    @Test fun oldPictureStyleRestoresTheOriginalTextChoiceAcrossRestarts() {
+        val prefs = app.getSharedPreferences("lyricOptions", Context.MODE_PRIVATE)
+        for (style in LyricStyle.entries) {
+            prefs.edit().putString("style", "PICTURE").putString("beforePicture", style.name)
+                .putBoolean("center", true).putBoolean("harmony", false).commit()
             val restored = LyricOptions(app)
             assertEquals(style, restored.style)
-            if (style == LyricStyle.AUTO) {
-                assertEquals(LyricStyle.CLASSIC, restored.style.resolved(false))
-                assertEquals(LyricStyle.IMMERSIVE, restored.style.resolved(true))
-            }
+            assertEquals(style, LyricOptions(app).style)
+            assertFalse(prefs.contains("beforePicture"))
+            assertTrue(restored.centered)
+            assertFalse(restored.harmony)
         }
     }
 
-    @Test fun legacyPictureAndInvalidReturnStylesStillHaveAnExit() {
+    @Test fun missingOrObsoleteReturnChoiceFollowsThePlayerMode() {
         val prefs = app.getSharedPreferences("lyricOptions", Context.MODE_PRIVATE)
         for (old in listOf(null, "PICTURE", "old-value")) {
             prefs.edit().putString("style", "PICTURE").putString("beforePicture", old).commit()
             val restored = LyricOptions(app)
-            assertEquals(LyricStyle.IMMERSIVE, restored.pictureSwitchTarget)
+            assertEquals(LyricStyle.AUTO, restored.style)
+            assertEquals(LyricStyle.IMMERSIVE, restored.style.resolved(true))
+            assertEquals(LyricStyle.CLASSIC, restored.style.resolved(false))
             restored.setMode(LyricStyle.CLASSIC)
-            restored.setMode(LyricStyle.PICTURE)
-            assertEquals(LyricStyle.CLASSIC, LyricOptions(app).pictureSwitchTarget)
+            assertEquals(LyricStyle.CLASSIC, LyricOptions(app).style)
         }
     }
 
-    @Test fun pictureTextFollowsFontSizeAndWeightWithoutSubstitutingFixedValues() {
-        for (size in listOf(16, 24, 28, 32, 36, 40)) {
-            for (weight in listOf(100, 600, 900)) {
-                val style = pictureLyricTextStyle(size, weight)
-                assertEquals(size.sp, style.fontSize)
-                assertEquals(FontWeight(weight), style.fontWeight)
-                assertTrue(style.lineHeight.value > size)
-            }
-        }
+    @Test fun anExplicitChoiceAlwaysWinsOverObsoleteHistory() {
+        val prefs = app.getSharedPreferences("lyricOptions", Context.MODE_PRIVATE)
+        prefs.edit().putString("style", "CLASSIC").putString("beforePicture", "IMMERSIVE").commit()
+        assertEquals(LyricStyle.CLASSIC, LyricOptions(app).style)
     }
 
-    @Test fun untimedOrMissingLyricsStillAllowMainAndArtworkAndAnExistingOffsetReset() {
-        for (lyric in listOf(MusicLyrics(), MusicLyrics(plain = "清风"), MusicLyrics(picture = byteArrayOf(1)))) {
+    @Test fun untimedOrMissingLyricsOnlyAllowMainAndAnExistingOffsetReset() {
+        for (lyric in listOf(MusicLyrics(), MusicLyrics(plain = "清风"))) {
             val actions = SongLyricActions(lyric, loading = false, offsetMs = 0)
             assertFalse(actions.canSync)
             assertFalse(actions.canReset)
-            assertEquals(listOf(LyricSlot.MAIN, LyricSlot.PICTURE), LyricSlot.entries.filter(actions::canImport))
+            assertEquals(listOf(LyricSlot.MAIN), LyricSlot.entries.filter(actions::canImport))
             assertTrue(SongLyricActions(lyric, false, -500).canReset)
         }
     }

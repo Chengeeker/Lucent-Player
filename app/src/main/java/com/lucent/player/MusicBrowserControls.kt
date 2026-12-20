@@ -25,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -38,6 +40,7 @@ import dev.chengeeker.lucent.LocalLucentStyle
 import dev.chengeeker.lucent.LucentAction
 import dev.chengeeker.lucent.LucentEmpty
 import dev.chengeeker.lucent.LucentIcon
+import dev.chengeeker.lucent.review.LocalContentTop
 import dev.chengeeker.lucent.review.hapticClick
 import dev.chengeeker.lucent.review.reviewWeight
 import kotlinx.coroutines.flow.first
@@ -46,7 +49,7 @@ import kotlinx.coroutines.flow.first
 internal fun MusicBrowserHeader(
     title: String, back: (() -> Unit)?, selectedCount: Int?,
     onSelectAll: () -> Unit, onCancelSelection: () -> Unit, onRestore: (() -> Unit)?,
-    onLocate: (() -> Unit)?, onSettings: () -> Unit,
+    onLocate: (() -> Unit)?, onSettings: () -> Unit, onSearch: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(start = if (back != null) 6.dp else 22.dp, end = 12.dp)
@@ -61,6 +64,7 @@ internal fun MusicBrowserHeader(
         Text(title, Modifier.weight(1f).semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = if (back != null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
             fontWeight = reviewWeight(FontWeight.Bold))
+        if (onSearch != null) LucentIcon(Icons.Outlined.Search, "搜索音乐", onClick = onSearch)
         if (onLocate != null) LucentIcon(Icons.Outlined.MyLocation, locateSongLabel, onClick = onLocate)
         if (onRestore != null) LucentIcon(Icons.Outlined.LibraryMusic, "重新打开音乐播放器", onClick = onRestore)
         IconButton(onClick = hapticClick(onSettings),
@@ -71,14 +75,17 @@ internal fun MusicBrowserHeader(
 }
 
 @Composable
-internal fun MusicSectionTabs(selected: MusicSection, list: LazyListState, onSelect: (MusicSection) -> Unit) {
+internal fun MusicSectionTabs(
+    sections: List<MusicSection>, selected: MusicSection, list: LazyListState, onSelect: (MusicSection) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val motion = LocalLucentStyle.current.motion
-    LaunchedEffect(selected) {
+    LaunchedEffect(selected, sections) {
+        val selectedIndex = sections.indexOf(selected).takeIf { it >= 0 } ?: return@LaunchedEffect
         val info = snapshotFlow { list.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
-        val tab = info.visibleItemsInfo.firstOrNull { it.index == selected.ordinal }
+        val tab = info.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
         if (tab == null) {
-            list.scrollToItem(selected.ordinal)
+            list.scrollToItem(selectedIndex)
         } else {
             val end = info.viewportEndOffset - info.afterContentPadding
             val delta = if (tab.offset < 0) tab.offset else (tab.offset + tab.size - end).coerceAtLeast(0)
@@ -87,9 +94,11 @@ internal fun MusicSectionTabs(selected: MusicSection, list: LazyListState, onSel
             }
         }
     }
+    // Keep the gap inside the pinned surface, even after the grid's first row scrolls away.
     LazyRow(Modifier.fillMaxWidth().selectableGroup(), state = list,
-        contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(MusicSection.entries, key = { it.name }) { section ->
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = musicFilterClearance),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(sections, key = { it.name }) { section ->
             val active = selected == section
             Box(Modifier.heightIn(min = 48.dp).clip(CircleShape)
                 .background(if (active) colors.primary else colors.surfaceContainer)
@@ -103,18 +112,24 @@ internal fun MusicSectionTabs(selected: MusicSection, list: LazyListState, onSel
 }
 
 @Composable
-internal fun MusicSearchField(query: String, update: (String) -> Unit) {
+internal fun MusicSearchField(query: String, update: (String) -> Unit, close: () -> Unit) {
+    val requester = rememberEditorFocus()
+    val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val surface = MaterialTheme.colorScheme.surfaceContainerHigh
     TextField(
         value = query, onValueChange = { update(it.take(200)) },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).focusRequester(requester)
             .semantics { contentDescription = "搜索本机音乐" },
         singleLine = true, shape = RoundedCornerShape(28.dp),
-        leadingIcon = { Icon(Icons.Outlined.Search, null) },
+        leadingIcon = { LucentIcon(Icons.AutoMirrored.Outlined.ArrowBack, "退出搜索", onClick = close) },
         placeholder = { Text("歌名、歌手、专辑或文件名", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         trailingIcon = if (query.isEmpty()) null else ({
-            LucentIcon(Icons.Outlined.Close, "清空搜索") { update("") }
+            LucentIcon(Icons.Outlined.Close, "清空搜索") {
+                update("")
+                requester.requestFocus()
+                keyboard?.show()
+            }
         }),
         colors = TextFieldDefaults.colors(
             focusedContainerColor = surface, unfocusedContainerColor = surface,
@@ -141,7 +156,8 @@ internal fun FavoriteSongButton(track: MusicTrack, prefs: AlbumPreferences) {
 internal fun MusicBrowserMessage(
     title: String, description: String = "", busy: Boolean = false, onRefresh: (() -> Unit)? = null,
 ) {
-    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 104.dp),
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(top = LocalContentTop.current, bottom = LocalMusicContentBottom.current),
         contentAlignment = Alignment.Center) {
         if (busy) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {

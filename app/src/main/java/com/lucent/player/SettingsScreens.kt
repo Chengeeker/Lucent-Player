@@ -79,7 +79,7 @@ internal fun SettingsHome(
         // Personalisation and music belong to one concise action group.
         LucentSection("偏好与功能") {
             if (prefs.canChooseStartPage) {
-                LucentRow("默认打开位置", if (prefs.pureMusic) prefs.musicStart.label else prefs.effectiveDefaultTab.label,
+                LucentRow("默认打开位置", if (prefs.pureMusic) prefs.musicStart.label(prefs.musicShortcut) else prefs.effectiveDefaultTab.label,
                     Icons.Outlined.Home, onClick = { open("defaultTab") })
             }
             LucentRow("个性化", icon = Icons.Outlined.Palette, onClick = { open("appearance") })
@@ -134,7 +134,7 @@ internal fun DefaultTabSettingsPage(prefs: AlbumPreferences, onBack: () -> Unit)
     SettingsScaffold("默认打开位置", onBack) {
         LucentSection("启动时显示") {
             if (prefs.pureMusic) MusicDestination.entries.forEach { destination ->
-                LucentOptionRow(destination.label, selected = prefs.musicStart == destination) {
+                LucentOptionRow(destination.label(prefs.musicShortcut), selected = prefs.musicStart == destination) {
                     prefs.updateMusicStart(destination)
                 }
             } else prefs.visibleTabs.forEach { tab ->
@@ -213,8 +213,20 @@ internal fun MediaTypesPage(prefs: AlbumPreferences, onBack: () -> Unit, report:
                 LucentToggle("音乐专属模式", prefs.pureMusic, onChange = { enabled ->
                     runCatching { prefs.updatePureMusic(enabled) }
                         .onFailure { report("无法保存音乐专属模式设置，请重试。") }
-                }, subtitle = "歌曲列表换成首页、搜索和曲库。听歌记录只存本机。",
+                }, subtitle = "启用音乐首页、曲库和自选底栏入口。听歌记录只存本机。",
                     icon = Icons.Outlined.Headphones)
+                if (prefs.pureMusic && !LocalLyricsLocked.current) {
+                    LucentChoiceRow(
+                        title = "悬浮底栏第三项",
+                        value = prefs.musicShortcut,
+                        icon = Icons.Outlined.ViewWeek,
+                        options = musicShortcutOptions.map { LucentChoice(it, it.label) },
+                        onSelect = { section ->
+                            runCatching { prefs.updateMusicShortcut(section) }
+                                .onFailure { report("无法保存底栏入口，请重试。") }
+                        },
+                    )
+                }
             }
         } else if (prefs.canChooseTabLayout && !LocalLyricsLocked.current) LucentSection("底栏入口") {
             LucentChoiceRow(
@@ -353,7 +365,7 @@ fun AppearancePage(prefs: AlbumPreferences, locked: Boolean, onBack: () -> Unit,
         }
         LucentSection("显示效果") {
             LucentToggle("使用液态玻璃效果", style.glass, { prefs.updateStyle(style.copy(glass = it)) },
-                if (prefs.musicOnly) "应用于悬浮操作栏" else "应用于图片查看器和悬浮操作栏")
+                if (prefs.musicOnly) "用于顶栏、菜单、歌曲卡片和悬浮底栏" else "用于顶栏、菜单、图片查看器和悬浮底栏")
             if (style.glass && !locked) NavigationGlassChoice(style.translucent, hapticsEnabled = style.haptics) { prefs.updateStyle(style.copy(translucent = it)) }
         }
         LucentSection("屏幕显示") { LucentRow("屏幕帧率设置", if (prefs.refresh == 0) "系统默认" else "${prefs.refresh} Hz", Icons.Outlined.Speed, onClick = { open("refresh") }) }

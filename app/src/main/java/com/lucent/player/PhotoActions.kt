@@ -25,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -287,7 +288,8 @@ private fun PhotoNameDialog(
     val name = validate(value)
     AlertDialog(onDismissRequest = dismiss, title = { Text(title) },
         text = {
-            OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(), label = { Text("名称") },
+            OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().focusRequester(rememberEditorFocus()),
+                label = { Text("名称") },
                 suffix = if (suffix.isEmpty()) null else { { Text(suffix) } },
                 isError = value.isNotBlank() && name == null,
                 supportingText = if (value.isNotBlank() && name == null) { { Text("请输入有效的名称。") } } else null,
