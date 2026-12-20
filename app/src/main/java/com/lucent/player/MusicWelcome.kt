@@ -142,7 +142,7 @@ internal fun MusicWelcome(
             val gutter = if (compact) 8.dp else if (maxWidth < 320.dp) 10.dp else 16.dp
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gutter)) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gutter)) {
-                    Shortcut(Icons.Outlined.History, "历史记录", stacked, compact) { open(HISTORY_KEY) }
+                    Shortcut(Icons.Outlined.History, MusicSection.RECENT.label, stacked, compact) { open(HISTORY_KEY) }
                     Shortcut(Icons.Outlined.LibraryAdd, "最近添加", stacked, compact) { open(ADDED_KEY) }
                 }
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gutter)) {

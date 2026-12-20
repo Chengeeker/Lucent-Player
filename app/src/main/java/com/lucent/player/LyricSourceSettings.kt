@@ -43,31 +43,57 @@ internal fun LyricSourceSettings(prefs: AlbumPreferences) {
     val track = state.current
     val options = prefs.lyricOptions
     MusicChoice("歌词样式", options.style, listOf(
-        LucentChoice(LyricStyle.AUTO, "跟随播放器", "音乐专属模式使用沉浸，其余使用经典"),
+        LucentChoice(LyricStyle.AUTO, "自动", "音乐专属模式使用沉浸，其余使用经典"),
         LucentChoice(LyricStyle.CLASSIC, "经典", "沿用播放器主题"),
-        LucentChoice(LyricStyle.IMMERSIVE, "沉浸", "封面取色、逐字高亮与对唱"),
+        LucentChoice(LyricStyle.IMMERSIVE, "沉浸", "使用封面配色，突出正在演唱的歌词"),
         LucentChoice(LyricStyle.PICTURE, "图文", "在歌词配图或专辑封面上显示当前句"),
-    ), options::setMode)
-    if (track != null) LucentRow("本曲歌词", track.title, onClick = LocalOpenLyrics.current)
+    ), summary = if (options.style == LyricStyle.AUTO) "自动 · 当前为${options.style.resolved(prefs.pureMusic).label}" else null,
+        onSelect = options::setMode)
+    if (track != null) LucentRow("管理本曲歌词", track.title, onClick = LocalOpenLyrics.current)
 }
 
 @Composable
 internal fun LyricExtraSettings(prefs: AlbumPreferences) {
     val app = LocalContext.current.applicationContext as AlbumApplication
     val options = prefs.lyricOptions
-    MusicDisclosure("同步与来源", "全局校时、查找顺序和歌词目录") {
+    MusicDisclosure("歌词时间与来源", "调整所有歌曲的歌词时间、查找顺序和歌词目录") {
         LyricOffsetSetting(prefs)
-        MusicChoice("查找顺序", options.order, LyricOrder.entries.map { LucentChoice(it, it.label) }) {
+        MusicChoice("自动查找顺序", options.order, listOf(
+            LucentChoice(LyricOrder.LOCAL, "同名文件优先", "先找歌曲旁的歌词，再找已选目录，最后用内嵌歌词"),
+            LucentChoice(LyricOrder.EMBEDDED, "内嵌歌词优先", "歌曲没有内嵌歌词时再找同名文件"),
+            LucentChoice(LyricOrder.TTML, "TTML 优先", "同一目录有多个同名歌词时先选 TTML"),
+            LucentChoice(LyricOrder.SPL, "SPL 优先", "同一目录有多个同名歌词时先选 SPL"),
+        ), summary = "${options.order.label} · 手动导入的主歌词始终优先") {
             options.choose(it)
             app.music.reloadLyrics()
         }
         LucentRow("歌词目录", options.tree?.let { Uri.parse(it).lastPathSegment?.substringAfter(':') }
             ?: "歌曲所在目录没有匹配时，再查找此目录下的同名歌词", onClick = LocalOpenLyricDirectory.current)
-        if (options.tree != null) LucentRow("停止使用这个目录", onClick = {
-            options.useDirectory(app, null)
-            app.music.reloadLyrics()
-        })
+        StopUsingLyricDirectory(prefs)
     }
+}
+
+@Composable
+internal fun StopUsingLyricDirectory(prefs: AlbumPreferences) {
+    val tree = prefs.lyricOptions.tree ?: return
+    val app = LocalContext.current.applicationContext as AlbumApplication
+    val name = Uri.parse(tree).lastPathSegment?.substringAfter(':')?.takeIf(String::isNotBlank) ?: "已选目录"
+    var confirm by remember(tree) { mutableStateOf(false) }
+    LucentRow("停止使用歌词目录", if (MediaKind.AUDIO !in prefs.enabledMedia) "音乐已关闭 · $name" else null,
+        onClick = { confirm = true })
+    if (confirm && !LocalLyricsLocked.current) ReviewAlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("停止使用歌词目录？") },
+        text = { Text("取消对「$name」的目录授权，保留其中的文件。") },
+        confirmButton = {
+            LucentAction("停止使用", {
+                prefs.lyricOptions.useDirectory(app, null)
+                app.music.reloadLyrics()
+                confirm = false
+            }, primary = false)
+        },
+        dismissButton = { LucentAction("取消", { confirm = false }, primary = false) },
+    )
 }
 
 private fun editableLyrics(lyrics: MusicLyrics): String = if (!lyrics.isTimed) lyrics.plain
@@ -76,6 +102,15 @@ private fun editableLyrics(lyrics: MusicLyrics): String = if (!lyrics.isTimed) l
         val stamp = String.format(Locale.ROOT, "[%02d:%02d.%03d]", t / 60000, t / 1000 % 60, t % 1000)
         stamp + line.text + if (line.translation.isBlank()) "" else "\n" + stamp + line.translation
     }
+
+internal class SongLyricActions(lyrics: MusicLyrics, loading: Boolean, offsetMs: Int) {
+    val canSync = !loading && lyrics.isTimed
+    val canReset = !loading && offsetMs != 0
+    fun canImport(slot: LyricSlot) = when (slot) {
+        LyricSlot.MAIN, LyricSlot.PICTURE -> true
+        LyricSlot.TRANSLATION, LyricSlot.PHONETIC -> canSync
+    }
+}
 
 @Composable
 internal fun SongLyricDialog(
@@ -155,6 +190,9 @@ internal fun SongLyricDialog(
     val editable = !busy && slots != null
     val currentCopy = slots?.get(LyricSlot.MAIN)
     val offset = options.songOffset(track.url)
+    val actions = SongLyricActions(lyrics, loading, offset)
+    val offsetLabel = if (offset == 0) "同步" else (if (offset > 0) "提前 " else "延后 ") +
+        "${kotlin.math.abs(offset) / 1000f} 秒"
     ReviewAlertDialog(
         onDismissRequest = { if (!busy) { if (editing != null) editing = null else close() } },
         title = { Text(if (editor == null) "本曲歌词" else "编辑歌词") },
@@ -189,25 +227,34 @@ internal fun SongLyricDialog(
                             notify(if (text.length > 128 * 1024) "歌词过长，已复制前 128 K 字符" else "歌词已复制")
                         }, enabled = lyrics.hasText) { Text("复制全文") }
                     }
-                    Text("单曲校时", style = MaterialTheme.typography.labelLarge)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = hapticClick { options.adjust(track.url, offset - 500) }) {
-                            Icon(Icons.Outlined.Remove, "本曲歌词延后半秒")
+                    if (actions.canSync) {
+                        Text("单曲校时", style = MaterialTheme.typography.labelLarge)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = hapticClick { options.adjust(track.url, offset - 500) },
+                                enabled = !busy && offset > -30000) {
+                                Icon(Icons.Outlined.Remove, "本曲歌词延后半秒")
+                            }
+                            TextButton(onClick = hapticClick { options.adjust(track.url, 0) },
+                                enabled = !busy && actions.canReset, modifier = Modifier.weight(1f)) {
+                                Text(offsetLabel)
+                            }
+                            IconButton(onClick = hapticClick { options.adjust(track.url, offset + 500) },
+                                enabled = !busy && offset < 30000) {
+                                Icon(Icons.Outlined.Add, "本曲歌词提前半秒")
+                            }
                         }
-                        TextButton(onClick = hapticClick { options.adjust(track.url, 0) },
-                            modifier = Modifier.weight(1f)) {
-                            Text(if (offset == 0) "同步" else (if (offset > 0) "提前 " else "延后 ") +
-                                "${kotlin.math.abs(offset) / 1000f} 秒")
-                        }
-                        IconButton(onClick = hapticClick { options.adjust(track.url, offset + 500) }) {
-                            Icon(Icons.Outlined.Add, "本曲歌词提前半秒")
+                    } else if (actions.canReset) {
+                        TextButton(onClick = hapticClick { options.adjust(track.url, 0) }, enabled = !busy) {
+                            Text("重置单曲校时 · $offsetLabel")
                         }
                     }
                     Text("从本机导入", style = MaterialTheme.typography.labelLarge)
                     Text("主歌词支持 LRC、SPL、TTML、字幕、明文逐字歌词等。歌词不超过 1 MB，配图不超过 8 MB。",
                         style = MaterialTheme.typography.bodySmall)
+                    if (!loading && !actions.canSync) Text("有时间轴的主歌词支持单曲校时、译文和注音。",
+                        style = MaterialTheme.typography.bodySmall)
                     for (slot in LyricSlot.entries) {
-                        TextButton(onClick = hapticClick {
+                        if (actions.canImport(slot)) TextButton(onClick = hapticClick {
                             if (slot == LyricSlot.MAIN && currentCopy != null) replacing = true else pick(slot)
                         }, enabled = editable, modifier = Modifier.fillMaxWidth()) {
                             Icon(if (slot == LyricSlot.PICTURE) Icons.Outlined.Image else Icons.Outlined.NoteAdd, null)
@@ -217,7 +264,8 @@ internal fun SongLyricDialog(
                         }
                         val name = slots?.get(slot)
                         if (name != null) TextButton(onClick = hapticClick { reset = slot }, enabled = !busy) {
-                            Text(if (slot == LyricSlot.MAIN) "恢复自动查找 · $name" else "移除 · $name", maxLines = 2)
+                            Text(if (slot == LyricSlot.MAIN) "恢复自动查找 · $name" else "移除${slot.label} · $name",
+                                maxLines = 2)
                         }
                     }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())

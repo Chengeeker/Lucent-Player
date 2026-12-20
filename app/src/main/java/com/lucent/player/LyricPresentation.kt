@@ -17,8 +17,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,6 +111,7 @@ internal fun immersiveLyricScheme(base: ColorScheme): ColorScheme {
 internal fun MusicLyrics.lyricAccent(line: MusicLyricLine, colorful: Boolean, immersive: Boolean): Color {
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.surface.luminance() < .45f
+    if (!line.marks.hasAccent) return scheme.primary
     if (!colorful) return if (immersive) scheme.onSurface else scheme.primary
     val raw = line.marks.color?.let { Color(it) }
     if (raw != null) {
@@ -143,11 +148,10 @@ internal fun LyricHints(line: MusicLyricLine, options: LyricOptions, centered: B
 
 internal fun interludeProgress(lines: List<MusicLyricLine>, time: Long): Float? {
     if (time < 0L || lines.isEmpty()) return null
-    val index = lines.lyricAnchor(time)
-    val next = lines.getOrNull(index + 1)?.timeMs ?: return null
-    val previous = lines.getOrNull(index)
-    val start = if (previous == null) 0L else previous.endMs ?: previous.words.lastOrNull()?.endMs ?: return null
-    if (next - start < 4000L || time !in start until next) return null
+    val index = lines.lyricAnchor(time) + 1
+    val start = lines.interludeStartBefore(index) ?: return null
+    val next = lines[index].timeMs
+    if (time !in start until next) return null
     return (time - start).toFloat() / (next - start)
 }
 
@@ -155,7 +159,7 @@ internal fun interludeProgress(lines: List<MusicLyricLine>, time: Long): Float? 
 internal fun LyricToolbar(lyrics: MusicLyrics, time: Long, prefs: AlbumPreferences, compact: Boolean, manage: () -> Unit) {
     val opts = prefs.lyricOptions
     val colors = MaterialTheme.colorScheme
-    val picture = opts.style.resolved(prefs.pureMusic) == LyricStyle.PICTURE
+    val next = opts.pictureSwitchTarget
     val translated = remember(lyrics.lines) { lyrics.lines.any { it.translation.isNotBlank() } }
     val progress = if (opts.interlude) interludeProgress(lyrics.lines, time) else null
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -171,17 +175,32 @@ internal fun LyricToolbar(lyrics: MusicLyrics, time: Long, prefs: AlbumPreferenc
             Text(instrumentalLabel(lyrics.lines, time), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.weight(1f), color = colors.primary)
         }
-        IconButton(onClick = hapticClick {
-            opts.setMode(if (picture) LyricStyle.IMMERSIVE else LyricStyle.PICTURE)
-        }) {
-            Icon(if (picture) Icons.Outlined.ViewList else Icons.Outlined.Image,
-                if (picture) "切换到沉浸歌词" else "切换到图文歌词", Modifier.size(21.dp))
+        IconButton(onClick = hapticClick { opts.setMode(next) }) {
+            Icon(if (next == LyricStyle.PICTURE) Icons.Outlined.Image else Icons.Outlined.ViewList,
+                "切换到${next.resolved(prefs.pureMusic).label}歌词", Modifier.size(21.dp))
         }
         if (translated) IconButton(onClick = hapticClick { prefs.updateMusicShowTranslation(!prefs.musicShowTranslation) }) {
             Icon(Icons.Outlined.Translate, if (prefs.musicShowTranslation) "隐藏译文" else "显示译文",
                 Modifier.size(21.dp), tint = if (prefs.musicShowTranslation) colors.primary else colors.onSurfaceVariant.copy(.6f))
         }
     }
+}
+
+internal fun pictureLyricTextStyle(size: Int, weight: Int) = TextStyle(
+    fontSize = size.sp, lineHeight = (size * 1.3f).sp, fontWeight = FontWeight(weight),
+    color = Color.White, textAlign = TextAlign.Center,
+)
+
+// Fade in above the measured text block rather than at a fixed fraction of the image.
+// On narrow screens the block can scroll all the way to the top of a light cover.
+private fun Modifier.pictureLyricBackdrop() = drawWithCache {
+    val fade = 48.dp.toPx()
+    val height = size.height + fade
+    val gradient = Brush.verticalGradient(
+        0f to Color.Transparent, (fade / height).coerceAtMost(.99f) to Color(0xC2101B2D),
+        1f to Color(0xF70C1726), startY = -fade, endY = size.height,
+    )
+    onDrawBehind { drawRect(gradient, topLeft = Offset(0f, -fade), size = Size(size.width, height)) }
 }
 
 @Composable
@@ -204,7 +223,7 @@ internal fun PictureLyrics(
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val side = minOf(maxWidth, maxHeight, 540.dp)
         val small = side < 230.dp
-        val textSize = minOf(prefs.musicLyricsFontSize, (side.value / 12f).toInt().coerceAtLeast(14))
+        val textSize = prefs.musicLyricsFontSize
         val imageOnly = !lyrics.hasText && lyrics.picture != null
         Box(Modifier.size(side).clip(RoundedCornerShape(if (small) 14.dp else 22.dp))
             .background(Color(0xFF112137)), contentAlignment = Alignment.BottomCenter) {
@@ -212,20 +231,17 @@ internal fun PictureLyrics(
                 Modifier.fillMaxSize(), contentScale = if (imageOnly) ContentScale.Fit else ContentScale.Crop)
             else MusicArtwork(track, Modifier.fillMaxSize())
             if (!imageOnly) {
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    0f to Color.Transparent, .30f to Color(0x20122136), .65f to Color(0xDD101B2D), 1f to Color(0xFF0C1726))))
-                key(current) {
-                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                key(track.scopeId, lyrics.source, current) {
+                    Column(Modifier.fillMaxWidth().pictureLyricBackdrop().verticalScroll(rememberScrollState())
                         .padding(horizontal = if (small) 10.dp else 18.dp, vertical = if (small) 8.dp else 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(if (small) 3.dp else 8.dp)) {
                         if (line == null) {
                             Text(if (lyrics.isTimed) instrumentalLabel(lyrics.lines, time)
                                 else lyrics.plain.ifBlank { "暂无歌词，可在下方导入" },
-                                fontSize = textSize.sp, lineHeight = (textSize * 1.3f).sp, color = Color.White,
-                                textAlign = TextAlign.Center)
+                                style = pictureLyricTextStyle(textSize, prefs.musicLyricsWeight))
                         } else {
-                            val accent = if (prefs.lyricOptions.color && !line.marks.hasAccent)
+                            val accent = if (!line.marks.hasAccent)
                                 Color(0xFFFFD994) else lyrics.lyricAccent(line, prefs.lyricOptions.color, true)
                             LyricHints(line, prefs.lyricOptions, true, accent)
                             Box(Modifier.clickable(onClick = hapticClick { seek(line.timeMs) })) {

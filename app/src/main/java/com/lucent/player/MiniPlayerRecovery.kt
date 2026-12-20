@@ -5,9 +5,9 @@ package com.lucent.player
  * dismissing the mini-player never pauses or tears down MediaSession.
  */
 enum class MiniPlayerRecovery(val key: String, val label: String, val description: String) {
-    MANUAL("manual", "手动", "点顶栏的音乐按钮恢复"),
-    TRACK("track", "切歌时", "包括自动播放下一首"),
-    RESUME("resume", "切歌或续播时", "暂停后继续播放也会恢复");
+    MANUAL("manual", "手动恢复", "点顶栏的音乐按钮，或重新点歌"),
+    TRACK("track", "切歌时恢复", "切到另一首歌时重新显示，包括自动切歌"),
+    RESUME("resume", "切歌或续播时恢复", "暂停后继续播放也会重新显示");
 
     companion object {
         fun from(key: String?): MiniPlayerRecovery =

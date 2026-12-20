@@ -35,6 +35,8 @@ internal val AlbumPreferences.canChooseTabLayout: Boolean
 internal val AlbumPreferences.canManageMusic: Boolean
     get() = MediaKind.AUDIO in enabledMedia || lyricOptions.tree != null
 
+internal val LocalSettingsMiniVisible = compositionLocalOf { false }
+
 internal fun mediaPermissionSummary(enabled: Set<MediaKind>, access: MediaAccess): String =
     MediaKind.entries.filter { it in enabled || access.canRead(it) }.joinToString(" · ") { kind ->
         val status = when {
@@ -48,13 +50,17 @@ internal fun mediaPermissionSummary(enabled: Set<MediaKind>, access: MediaAccess
 @Composable
 private fun SettingsScaffold(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     BackdropHost(overlay = { LucentHeader(title, onBack) }) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 72.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 72.dp, bottom = musicSettingsBottomPadding(LocalSettingsMiniVisible.current)),
+            verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
 }
 
 @Composable
-internal fun SettingsHome(prefs: AlbumPreferences, lock: AppLock, onBack: () -> Unit, open: (String) -> Unit) {
+internal fun SettingsHome(
+    prefs: AlbumPreferences, lock: AppLock, onBack: () -> Unit, open: (String) -> Unit,
+    visibleMusic: List<LocalMedia>,
+) {
     val revision = lock.revision
     val appInfo = dev.chengeeker.appinfo.rememberAppInfo(dev.chengeeker.lucent.review.reviewPulse())
     SettingsScaffold("设置", onBack) {
@@ -66,8 +72,11 @@ internal fun SettingsHome(prefs: AlbumPreferences, lock: AppLock, onBack: () -> 
             }
             LucentRow("个性化", icon = Icons.Outlined.Palette, onClick = { open("appearance") })
             if (prefs.canManageMusic) {
-                LucentRow("音乐播放器", if (MediaKind.AUDIO !in prefs.enabledMedia) "管理已授权的歌词目录" else null,
-                    icon = Icons.Outlined.LibraryMusic, onClick = { open("musicSettings") })
+                if (MediaKind.AUDIO in prefs.enabledMedia) {
+                    LucentRow("音乐播放器", icon = Icons.Outlined.LibraryMusic, onClick = { open("musicSettings") })
+                } else {
+                    StopUsingLyricDirectory(prefs)
+                }
             }
             LucentRow("媒体库", "显示内容、文件夹规则和权限",
                 Icons.Outlined.Collections, onClick = { open("library") })
@@ -75,6 +84,7 @@ internal fun SettingsHome(prefs: AlbumPreferences, lock: AppLock, onBack: () -> 
         LucentSection("隐私与安全") {
             LucentRow("应用锁", if (remember(revision) { lock.enabled }) "已开启" else "未开启", Icons.Outlined.Lock, onClick = { open("lock") })
             LucentToggle("截图保护", prefs.privacy, prefs::updatePrivacy, "禁止截图及最近任务预览")
+            UnavailableMusicHistory(prefs, visibleMusic)
         }
         LucentSection("关于与支持") {
             LucentRow("检查更新", icon = Icons.Outlined.SystemUpdate, onClick = appInfo.check)
@@ -83,6 +93,28 @@ internal fun SettingsHome(prefs: AlbumPreferences, lock: AppLock, onBack: () -> 
             LucentRow("关于应用", icon = Icons.Outlined.Info, onClick = { open("about") })
         }
     }
+}
+
+// Normally these actions live on the two lists. Keep them reachable if a list
+// is inaccessible, without disclosing a hidden song or adding a new preference.
+@Composable
+private fun UnavailableMusicHistory(prefs: AlbumPreferences, visibleMusic: List<LocalMedia>) {
+    val recent = prefs.recentSongs
+    val counts = prefs.playCounts
+    val recentHidden = remember(recent, visibleMusic) {
+        val urls = recent.toHashSet()
+        urls.isNotEmpty() && visibleMusic.none { it.url in urls }
+    }
+    val countsHidden = remember(counts, visibleMusic) {
+        counts.isNotEmpty() && visibleMusic.none { it.url in counts }
+    }
+    if (!recentHidden && !countsHidden) return
+    var clearCounts by remember { mutableStateOf<Boolean?>(null) }
+    MusicDisclosure("本机听歌记录", "管理当前曲库中看不到的记录") {
+        if (recentHidden) LucentRow("清空最近播放", onClick = { clearCounts = false })
+        if (countsHidden) LucentRow("清空播放次数", onClick = { clearCounts = true })
+    }
+    clearCounts?.let { top -> ClearMusicHistoryDialog(prefs, top) { clearCounts = null } }
 }
 
 @Composable
@@ -160,7 +192,8 @@ internal fun MediaTypesPage(prefs: AlbumPreferences, onBack: () -> Unit, report:
                 }, subtitle = if (last) "至少保留一种媒体类型" else null, enabled = !last)
             }
         }
-        Text("关闭后，应用不再读取和显示该类型。已设置的文件夹规则会保留。",
+        Text(if (prefs.musicOnly) "重新开启图片或视频会返回普通媒体库。"
+            else "只保留音乐可开启音乐专属模式。关闭的类型会保留文件夹规则和原有授权。",
             Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall)
         if (prefs.musicOnly) {
@@ -168,7 +201,7 @@ internal fun MediaTypesPage(prefs: AlbumPreferences, onBack: () -> Unit, report:
                 LucentToggle("音乐专属模式", prefs.pureMusic, onChange = { enabled ->
                     runCatching { prefs.updatePureMusic(enabled) }
                         .onFailure { report("无法保存音乐专属模式设置，请重试。") }
-                }, subtitle = "将歌曲列表换成首页、搜索和曲库。最近播放和播放次数仅保存在本机。",
+                }, subtitle = "用首页、搜索和曲库替代单页歌曲列表。听歌记录仅保存在本机。",
                     icon = Icons.Outlined.Headphones)
             }
         } else if (prefs.canChooseTabLayout && !LocalLyricsLocked.current) LucentSection("底栏入口") {
@@ -225,8 +258,9 @@ internal fun FolderRulesPage(prefs: AlbumPreferences, kind: MediaKind, locked: B
             .onFailure { report("无法保存文件夹规则，请重试。") }
     }
     BackdropHost(overlay = { LucentHeader("${kind.label}文件夹规则", onBack) }) {
-        LazyColumn(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 72.dp, bottom = 32.dp),
+        LazyColumn(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 72.dp,
+                bottom = musicSettingsBottomPadding(LocalSettingsMiniVisible.current)),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 LucentSection("显示模式") {

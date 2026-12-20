@@ -43,6 +43,14 @@ internal const val ADDED_KEY = "added"
 internal const val TOP_KEY = "top"
 internal const val SUGGESTIONS_KEY = "suggestions"
 
+internal fun dailyMixSummary(count: Int): String = if (count > 1) "每天更新" else "本机歌曲"
+
+// The catalog puts unknown dates last. Only check its first visible track, never a hidden song.
+internal fun MusicCatalog.hasVisibleAddedDate(index: List<IndexedMedia>): Boolean {
+    val newest = recentlyAdded.firstOrNull()?.url ?: return false
+    return index.any { it.item.url == newest && (it.addedAtSeconds ?: 0L) > 0L }
+}
+
 @Stable
 internal class MusicNavigation(start: MusicDestination) {
     var destination by mutableStateOf(start)
@@ -144,13 +152,15 @@ internal fun MusicBrowser(
     val sort = prefs.librarySort(LibraryTab.MUSIC)
     var catalog by remember(media) { mutableStateOf<MusicCatalog?>(null) }
     var mix by remember(media) { mutableStateOf(emptyList<MusicTrack>()) }
+    var hasAddedDates by remember(media) { mutableStateOf(false) }
     LaunchedEffect(media, index, sort, day) {
-        val (library, picks) = withContext(Dispatchers.Default) {
+        val (library, picks, dated) = withContext(Dispatchers.Default) {
             val result = MusicCatalog(media, index, sort)
-            result to dailyMix(result.tracks, day)
+            Triple(result, dailyMix(result.tracks, day), result.hasVisibleAddedDate(index))
         }
         catalog = library
         mix = picks
+        hasAddedDates = dated
     }
     val library = catalog
     var suggestionRound by rememberSaveable(day) { mutableIntStateOf(0) }
@@ -207,14 +217,16 @@ internal fun MusicBrowser(
         val searching = screen.destination == MusicDestination.SEARCH && screen.detail == null
         val section = screen.section.takeIf { screen.detail == null }
         val ranked = if (screen.detail == TOP_KEY) prefs.mostPlayedSongs else emptyList()
-        val group = remember(library, screen.detail, mix, recent, ranked, suggestions) {
+        val group = remember(library, screen.detail, mix, recent, ranked, suggestions, hasAddedDates) {
             when (val key = screen.detail) {
                 null -> null
-                MIX_KEY -> MusicGroup(MIX_KEY, "今日混音", "每天更新", mix)
-                HISTORY_KEY -> MusicGroup(key, "历史记录", "最近播放", recent)
-                ADDED_KEY -> MusicGroup(key, "最近添加", "按入库时间排列", library?.recentlyAdded.orEmpty())
+                MIX_KEY -> MusicGroup(MIX_KEY, "今日混音", dailyMixSummary(mix.size), mix)
+                HISTORY_KEY -> MusicGroup(key, MusicSection.RECENT.label, "按最近收听排序", recent)
+                ADDED_KEY -> MusicGroup(key, "最近添加", if (hasAddedDates) "按入库时间排列" else "未获取到入库时间",
+                    library?.recentlyAdded.orEmpty())
                 TOP_KEY -> MusicGroup(key, "最常播放", "按播放次数排列", library?.resolve(ranked).orEmpty())
-                SUGGESTIONS_KEY -> MusicGroup(key, "新歌混音", "从最近添加中挑选", suggestions)
+                SUGGESTIONS_KEY -> MusicGroup(key, "新歌混音",
+                    if (hasAddedDates) "优先挑选最近入库的歌曲" else "从本机曲库中挑选", suggestions)
                 else -> library?.group(key)
             }
         }
@@ -243,6 +255,9 @@ internal fun MusicBrowser(
             }
         }
         val play: (List<MusicTrack>, Int) -> Unit = { queue, start -> requestPlayback(queue, start, albumOrder = false) }
+        val shuffle: (List<MusicTrack>) -> Unit = { queue ->
+            requestPlayback(queue, 0, albumOrder = false, shuffleAll = true)
+        }
         val body: @Composable () -> Unit = {
             val grid = rememberLazyGridState()
             var lastTop by remember { mutableIntStateOf(navigation.topRequest) }
@@ -298,7 +313,7 @@ internal fun MusicBrowser(
                             grid, contentBottom, music, mix, recent, library, error, onRefresh, play,
                             openGroup = { navigation.detail = it }, openSection = navigation::library,
                             suggestions = suggestions, refreshSuggestions = { suggestionRound++ },
-                            shuffleAll = { requestPlayback(library.tracks, 0, albumOrder = false, shuffleAll = true) },
+                            shuffle = shuffle,
                         )
                         error != null && library.tracks.isEmpty() ->
                             MusicBrowserMessage("无法读取音乐", error, onRefresh = onRefresh)
@@ -310,7 +325,7 @@ internal fun MusicBrowser(
                             currentId, showPlayNext, selecting, selected, onSelect = {
                                 if (interactive) { focus.clearFocus(); onSelect(it) }
                             },
-                            onAudio = play, onPlayAlbum = { requestPlayback(it, 0, albumOrder = true) },
+                            onAudio = play, onPlayAlbum = { requestPlayback(it, 0, albumOrder = true) }, onShuffle = shuffle,
                             openGroup = { navigation.detail = it },
                         )
                     }
