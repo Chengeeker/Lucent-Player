@@ -204,8 +204,11 @@ class MusicBrowserScaffoldTest {
             assertEquals(tab.label, 1, label.lineCount)
             assertEquals(tab.label, tab.barLabel.length, label.getLineEnd(0, visibleEnd = true))
             assertTrue(tab.label, !label.isLineEllipsized(0))
-            assertTrue("${tab.label} ${label.size}, font scale ${label.layoutInput.density.fontScale}, " +
-                "text ${label.multiParagraph.width} x ${label.multiParagraph.height}", !label.hasVisualOverflow)
+            // GetTextLayoutResult reconstructs the paragraph at the full tab width even
+            // for a wrap-content label. Compare the actual line extent with its text box.
+            val lineWidth = label.getLineRight(0) - label.getLineLeft(0)
+            assertTrue("${tab.label} ${label.size}, line width $lineWidth, height ${label.multiParagraph.height}",
+                lineWidth <= label.size.width + .01f && !label.didOverflowHeight)
         }
         ui.runOnIdle { assertEquals(2f, pageScale, .001f) }
     }
