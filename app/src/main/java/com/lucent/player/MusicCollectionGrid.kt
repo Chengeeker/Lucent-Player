@@ -105,7 +105,7 @@ internal fun MusicCollectionGrid(
             }
             if (groups != null) {
                 items(groups, key = { it.key }) { item ->
-                    val cover = rememberMusicRow(music, item.tracks.first())
+                    val cover = rememberGroupCover(music, item)
                     if (folders) {
                         MusicLibraryCard(cardBackdrop) {
                             Row(Modifier.fillMaxWidth().lucentClick(role = Role.Button) { openGroup(item.key) }.padding(12.dp),
@@ -153,7 +153,7 @@ private fun MusicGroupHeading(
     val subtitle = if (artist || group.key.startsWith("genre:") || group.key.startsWith("year:"))
         group.subtitle else "${group.subtitle} · ${group.tracks.size} 首"
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        MusicArtwork(rememberMusicRow(music, group.tracks.first()),
+        MusicArtwork(rememberGroupCover(music, group),
             Modifier.size(96.dp).clip(musicCollectionCover))
         Spacer(Modifier.width(18.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {

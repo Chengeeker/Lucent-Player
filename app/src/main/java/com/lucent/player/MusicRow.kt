@@ -27,6 +27,34 @@ internal fun rememberMusicRow(music: LucentPlayerMusicPlayback, song: MusicTrack
     return remember(song, tags) { musicListTrack(song, tags) }
 }
 
+// A collaboration or a recording without artwork should not hide an artist's album
+// covers. Probe only a few distinct releases, using the same bounded cache as song rows.
+internal fun artistArtworkCandidates(tracks: List<MusicTrack>): List<MusicTrack> =
+    tracks.asSequence().take(16).distinctBy { it.albumArtUri ?: it.album.ifBlank { it.url } }.take(3).toList()
+
+@Composable
+internal fun rememberGroupCover(music: LucentPlayerMusicPlayback, group: MusicGroup): MusicTrack {
+    val first = group.tracks.first()
+    if (!group.key.startsWith("artist:") || group.tracks.size == 1) return rememberMusicRow(music, first)
+    val candidates = remember(group) { artistArtworkCandidates(group.tracks) }
+    var cover by remember(music, group) {
+        mutableStateOf(candidates.firstNotNullOfOrNull { song ->
+            if (song.artwork != null) song
+            else music.cachedTags(song)?.takeIf { it.cover != null }?.let { musicListTrack(song, it) }
+        } ?: first)
+    }
+    LaunchedEffect(music, group) {
+        if (cover.artwork == null) for (song in candidates) {
+            val tags = music.warmTags(song)
+            if (tags?.cover != null) {
+                cover = musicListTrack(song, tags)
+                break
+            }
+        }
+    }
+    return cover
+}
+
 internal const val locateSongLabel = "定位到当前歌曲"
 
 /** Music is its own tab with a single heading. Queue order can differ after sorting or Play Next. */

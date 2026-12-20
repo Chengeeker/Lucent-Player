@@ -87,6 +87,7 @@ fun BoxScope.GalleryPhotoMenu(
     heading: String? = null,
     anchorEndOffset: Dp = 0.dp,
     anchorTopOffset: Dp = 64.dp,
+    surfaceModifier: Modifier = Modifier,
 ) {
     val style = LocalLucentStyle.current
     val close by rememberUpdatedState(onDismiss)
@@ -125,7 +126,7 @@ fun BoxScope.GalleryPhotoMenu(
             trailingIconColor = foreground, disabledTextColor = foreground.copy(alpha = .38f))
         val tap = reviewPulse()
         Column(
-            Modifier.fillMaxWidth()
+            surfaceModifier.fillMaxWidth()
                 .galleryGlassSurface(shape, colorsScheme.surfaceContainerHigh, galleryMenuGlassOpacity(style.translucent || currentGlass() != null))
                 .clip(shape)
                 .pointerInput(Unit) { detectTapGestures { } }
