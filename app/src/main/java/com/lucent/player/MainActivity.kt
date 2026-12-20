@@ -194,6 +194,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     }
     var selecting by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
+    val musicSelection = remember(musicNavigation) { MusicSelectionScope() }
     var rangeOriginal by remember { mutableStateOf<Set<String>>(emptySet()) }
     val routes = rememberSaveable(saver = settingsStackSaver) { mutableStateListOf(ReviewRoute(0, "root")) }
     var nextKey by remember { mutableLongStateOf(routes.last().key + 1) }
@@ -414,11 +415,12 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         }
     }
     fun selectMedia(url: String) {
-        selecting = true
         if (url in selected) selected.remove(url) else selected.add(url)
+        selecting = !pureMusic || selected.isNotEmpty()
     }
     fun selectionAction(action: Int) {
         val urls = selected.toHashSet()
+        if (pureMusic && !musicSelection.accepts(urls)) return
         val items = entries.filter { it.url in urls }
         if (items.isEmpty()) return
         when (action) {
@@ -508,6 +510,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                         onSelect = ::selectMedia, onSelectAll = { tracks ->
                             selected.clear()
                             selected.addAll(tracks.map { it.url })
+                        },
+                        onSelectionScope = { urls ->
+                            musicSelection.bind(urls, selected)
+                            if (selecting && selected.isEmpty()) selecting = false
                         },
                         onCancelSelection = { selected.clear(); selecting = false },
                         onRestoreMusic = ::restoreMusic, onAudio = ::playSongs,

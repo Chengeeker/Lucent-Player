@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
@@ -112,14 +113,19 @@ internal fun MusicSectionTabs(
 }
 
 @Composable
-internal fun MusicSearchField(query: String, update: (String) -> Unit, close: () -> Unit) {
-    val requester = rememberEditorFocus()
+internal fun MusicSearchField(
+    query: String, update: (String) -> Unit, active: Boolean, requestFocus: Boolean,
+    onFocusRequested: () -> Unit, close: () -> Unit,
+) {
+    val requester = rememberEditorFocus(active && requestFocus, onFocusRequested)
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val surface = MaterialTheme.colorScheme.surfaceContainerHigh
     TextField(
         value = query, onValueChange = { update(it.take(200)) },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).focusRequester(requester)
+        readOnly = !active,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            .focusProperties { canFocus = active }.focusRequester(requester)
             .semantics { contentDescription = "搜索本机音乐" },
         singleLine = true, shape = RoundedCornerShape(28.dp),
         leadingIcon = { LucentIcon(Icons.AutoMirrored.Outlined.ArrowBack, "退出搜索", onClick = close) },

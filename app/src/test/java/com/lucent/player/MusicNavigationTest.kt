@@ -43,6 +43,46 @@ class MusicNavigationTest {
         assertNull(restored.section)
     }
 
+    @Test fun selectionIsLimitedToTheVisibleCollectionEvenWhenTheLibraryStillContainsASong() {
+        val scope = MusicSelectionScope()
+        val selection = mutableListOf("A", "B")
+        scope.bind(setOf("A", "B"), selection)
+        assertTrue(scope.accepts(selection.toSet()))
+        scope.bind(null, selection)
+        assertFalse(scope.accepts(selection.toSet()))
+        assertEquals(listOf("A", "B"), selection)
+        scope.bind(setOf("B", "C"), selection)
+        assertEquals(listOf("B"), selection)
+        assertFalse(scope.accepts(setOf("A", "B")))
+        scope.bind(emptySet(), selection)
+        assertTrue(selection.isEmpty())
+        assertFalse(scope.accepts(emptySet()))
+    }
+
+    @Test fun onlyAnExplicitSearchTapRequestsTheKeyboard() {
+        val nav = MusicNavigation(MusicDestination.LIBRARY)
+        nav.startSearch()
+        assertTrue(nav.searchFocusRequested)
+        nav.query = "台风"
+        assertFalse(recreate(nav).searchFocusRequested)
+        nav.consumeSearchFocus()
+        assertTrue(nav.searching)
+        assertFalse(nav.searchFocusRequested)
+        nav.closeSearch()
+        nav.startSearch()
+        assertTrue(nav.searchFocusRequested)
+        nav.select(MusicDestination.HOME)
+        assertFalse(nav.searchFocusRequested)
+    }
+
+    @Test fun barLabelsStayShortWhilePageTitlesRemainDescriptive() {
+        for (pin in musicShortcutOptions) {
+            assertTrue(MusicDestination.SHORTCUT.barLabel(pin).length <= 3)
+            assertEquals(pin.label, MusicDestination.SHORTCUT.label(pin))
+        }
+        assertEquals("最近", MusicDestination.SHORTCUT.barLabel(MusicSection.RECENT))
+    }
+
     @Test fun searchIsTransientAndReturnsToItsActualOrigin() {
         for (start in MusicDestination.entries) {
             val nav = MusicNavigation(start)

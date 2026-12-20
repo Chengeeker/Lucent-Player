@@ -43,10 +43,15 @@ internal suspend fun greenMusicArtworkSeed(bytes: ByteArray): Int? = withContext
         try {
             val pixels = IntArray(scaled.width * scaled.height)
             scaled.getPixels(pixels, 0, scaled.width, 0, 0, scaled.width, scaled.height)
-            Score.score(QuantizerCelebi.quantize(pixels, 128), 1).firstOrNull()
+            chooseMusicSeed(QuantizerCelebi.quantize(pixels, 128))
         } finally { if (scaled !== bitmap) scaled.recycle() }
     } finally { bitmap.recycle() }
 }
+
+// Score falls back to a fixed blue by default. Zero is transparent and cannot be a
+// quantized opaque color, so a monochrome cover can keep the application theme instead.
+internal fun chooseMusicSeed(population: Map<Int, Int>): Int? =
+    Score.score(population, 1, 0).firstOrNull()?.takeIf { it != 0 }
 
 internal fun greenMusicArtworkScheme(seed: Int, dark: Boolean): ColorScheme {
     val s = SchemeTonalSpot(Hct.fromInt(seed), dark, 0.0)

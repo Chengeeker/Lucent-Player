@@ -12,6 +12,9 @@ internal enum class MusicDestination {
         SHORTCUT -> shortcut.label
     }
 
+    fun barLabel(shortcut: MusicSection) =
+        if (this == SHORTCUT && shortcut == MusicSection.RECENT) "最近" else label(shortcut)
+
     companion object {
         // Search used to have its own tab. Do not open the keyboard on an old startup preference.
         fun from(name: String?) = if (name == "SEARCH") LIBRARY else entries.find { it.name == name } ?: HOME
@@ -28,6 +31,20 @@ internal fun musicShortcutFrom(name: String?) =
 
 internal fun librarySections(shortcut: MusicSection) =
     listOf(MusicSection.SONGS, MusicSection.ALBUMS, MusicSection.ARTISTS, MusicSection.FOLDERS) - shortcut
+
+/** A pending search or refresh has no actionable list. Keep the checks while loading,
+ * then discard selections that vanished from this particular collection. */
+internal class MusicSelectionScope {
+    private var visible: Set<String>? = null
+
+    fun bind(urls: Set<String>?, selected: MutableList<String>) {
+        if (visible === urls) return
+        visible = urls
+        if (urls != null) selected.retainAll(urls)
+    }
+
+    fun accepts(selected: Set<String>) = selected.isNotEmpty() && visible?.containsAll(selected) == true
+}
 
 @Stable
 internal class MusicNavigation(start: MusicDestination, shortcut: MusicSection = MusicSection.ARTISTS) {
@@ -63,8 +80,17 @@ internal class MusicNavigation(start: MusicDestination, shortcut: MusicSection =
         }
     }
 
-    fun startSearch() { searching = true }
+    // Keep the query across recreation, but never replay a keyboard request on restore or
+    // when dismissing a sheet, the player, the lock screen or the selection toolbar.
+    var searchFocusRequested by mutableStateOf(false)
+        private set
+    fun startSearch() {
+        searching = true
+        searchFocusRequested = true
+    }
+    fun consumeSearchFocus() { searchFocusRequested = false }
     fun closeSearch() {
+        consumeSearchFocus()
         searching = false
         query = ""
     }

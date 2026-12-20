@@ -66,9 +66,8 @@ internal fun SongLyricHost(
         content()
         if (open) {
             val state by app.music.state.collectAsState()
-            val track = state.current
-            if (track != null) SongLyricDialog(app, track, prefs) { open = false }
-            else SideEffect { open = false }
+            // A saved edit may be restored before the MediaController has reconnected.
+            SongLyricDialog(app, state.current, prefs) { open = false }
         }
     }
 }

@@ -68,7 +68,7 @@ internal fun MusicModeBar(navigation: MusicNavigation, selecting: Boolean, onAct
         ReviewBottomBar(-1, true, style.glass, style.translucent, listOf("属性", "删除"), actions, actions, onAction)
     } else {
         ReviewBottomBar(navigation.destination.ordinal, true, style.glass, style.translucent,
-            names = MusicDestination.entries.map { it.label(navigation.shortcut) },
+            names = MusicDestination.entries.map { it.barLabel(navigation.shortcut) },
             inactive = listOf(Icons.Outlined.Home, Icons.Outlined.LibraryMusic, navigation.shortcut.shortcutIcon(false)),
             active = listOf(Icons.Filled.Home, Icons.Filled.LibraryMusic, navigation.shortcut.shortcutIcon(true)),
         ) { target ->
@@ -96,7 +96,10 @@ private fun musicDay(): LocalDate {
     return date
 }
 
-private data class MusicPage(val destination: MusicDestination, val section: MusicSection?, val detail: String?)
+private data class MusicPage(val destination: MusicDestination, val section: MusicSection?, val detail: String?) {
+    // Pinning a section moves it to another tab without replacing the visible grid.
+    val contentKey get() = detail ?: section?.name ?: MusicDestination.HOME.name
+}
 
 @Composable
 internal fun MusicBrowser(
@@ -105,7 +108,7 @@ internal fun MusicBrowser(
     miniVisible: Boolean, musicDismissed: Boolean, currentId: String?, showPlayNext: Boolean,
     selecting: Boolean, selected: List<String>, onRefresh: () -> Unit, onSettings: () -> Unit,
     onSelect: (String) -> Unit, onSelectAll: (List<MusicTrack>) -> Unit, onCancelSelection: () -> Unit,
-    onRestoreMusic: () -> Unit, onAudio: (List<MusicTrack>, Int, Boolean, Boolean) -> Unit,
+    onSelectionScope: (Set<String>?) -> Unit, onRestoreMusic: () -> Unit, onAudio: (List<MusicTrack>, Int, Boolean, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -131,7 +134,7 @@ internal fun MusicBrowser(
     }
     val recent = remember(library, prefs.recentSongs) { library?.resolve(prefs.recentSongs).orEmpty() }
     val favoriteUrls = prefs.favoriteSongs
-    var favorites by remember(library) { mutableStateOf(emptyList<MusicTrack>()) }
+    var favorites by remember(library, favoriteUrls) { mutableStateOf<List<MusicTrack>?>(null) }
     LaunchedEffect(library, favoriteUrls) {
         favorites = withContext(Dispatchers.Default) { library?.tracks.orEmpty().filter { it.url in favoriteUrls } }
     }
@@ -145,9 +148,11 @@ internal fun MusicBrowser(
     }
 
     val destination = navigation.destination
-    LaunchedEffect(active) {
-        // The mini player can open directly above a focused search field.
-        if (!active && navigation.searching) focus.clearFocus()
+    LaunchedEffect(active, selecting) {
+        if ((!active || selecting) && navigation.searching) {
+            navigation.consumeSearchFocus()
+            focus.clearFocus()
+        }
     }
     val detail = navigation.detail
     val page = MusicPage(destination, navigation.section, detail)
@@ -159,11 +164,11 @@ internal fun MusicBrowser(
         focus.clearFocus()
         navigation.back()
     }
-    val contentBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+    val barClearance = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
         96.dp + selectionBarClearance(miniVisible)
     AnimatedContent(
         targetState = page,
-        contentKey = { p -> Triple(p.destination, p.detail, p.section.takeIf { p.destination == MusicDestination.HOME }) },
+        contentKey = { it.contentKey },
         modifier = Modifier.fillMaxSize().clipToBounds()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         transitionSpec = {
@@ -179,6 +184,10 @@ internal fun MusicBrowser(
     ) { screen ->
         val searching = navigation.searching && screen == page && screen.detail == null
         val showingResults = searching && query.isNotEmpty()
+        // imePadding already reduces the viewport. Only reserve the still-visible part of the bars.
+        val contentBottom = if (searching)
+            (barClearance - WindowInsets.ime.asPaddingValues().calculateBottomPadding()).coerceAtLeast(16.dp)
+        else barClearance
         val homeChild = screen.destination == MusicDestination.HOME && screen.section != null
         val home = screen.destination == MusicDestination.HOME && !homeChild && screen.detail == null && !showingResults
         val section = screen.section.takeIf { screen.detail == null && !showingResults }
@@ -208,10 +217,16 @@ internal fun MusicBrowser(
         val tracks = when {
             screen.detail != null -> group?.tracks.orEmpty()
             showingResults -> results.orEmpty()
-            section == MusicSection.FAVORITES -> favorites
+            section == MusicSection.FAVORITES -> favorites.orEmpty()
             section == MusicSection.RECENT -> recent
             section == MusicSection.SONGS -> library?.tracks.orEmpty()
             else -> emptyList()
+        }
+        if (screen == page) {
+            val ready = library != null && (!showingResults || results != null) &&
+                (section != MusicSection.FAVORITES || favorites != null)
+            val allowed = if (selecting && ready) remember(tracks) { tracks.mapTo(hashSetOf()) { it.url } } else null
+            SideEffect { onSelectionScope(allowed) }
         }
         val scope = rememberCoroutineScope()
         val interactive = active && page == screen
@@ -251,10 +266,12 @@ internal fun MusicBrowser(
                     previous = query
                 }
             }
-            MusicBrowserScaffold(prefs, contentBottom, interactive && !selecting,
+            MusicBrowserScaffold(prefs, contentBottom, interactive && !selecting, topRequest = navigation.topRequest,
                 modifier = if (searching) Modifier.imePadding() else Modifier, header = {
                 if (searching && !selecting) MusicSearchField(
                     navigation.query, update = { navigation.query = it },
+                    active = interactive, requestFocus = navigation.searchFocusRequested,
+                    onFocusRequested = navigation::consumeSearchFocus,
                     close = { focus.clearFocus(); navigation.closeSearch() },
                 ) else if (home && !selecting) MusicHomeHeader(
                     search = navigation::startSearch,
@@ -266,7 +283,7 @@ internal fun MusicBrowser(
                     back = if (screen.detail != null || homeChild) navigation::back else null,
                     onSearch = if (screen.detail == null && !homeChild) navigation::startSearch else null,
                     selectedCount = if (selecting) selected.size else null,
-                    onSelectAll = { onSelectAll(tracks) }, onCancelSelection = onCancelSelection,
+                    onSelectAll = { if (interactive && tracks.isNotEmpty()) onSelectAll(tracks) }, onCancelSelection = onCancelSelection,
                     onRestore = onRestoreMusic.takeIf { musicDismissed }, onSettings = { focus.clearFocus(); onSettings() },
                     onLocate = if (currentId == null || tracks.isEmpty()) null else ({
                         scope.launch {
@@ -304,7 +321,7 @@ internal fun MusicBrowser(
                             MusicBrowserMessage("暂无音乐", "请检查音乐文件夹规则，或将歌曲添加到本机后刷新。", onRefresh = onRefresh)
                         else -> MusicCollectionGrid(
                             grid, contentBottom, music, prefs, section, groups, group, tracks,
-                            showingResults, query, results == null, error, onRefresh,
+                            showingResults, results == null, error, onRefresh,
                             currentId, showPlayNext, selecting, selected, onSelect = {
                                 if (interactive) { focus.clearFocus(); onSelect(it) }
                             },
@@ -316,7 +333,7 @@ internal fun MusicBrowser(
             }
         }
         // Preserve each top-level scroll position without retaining an entry for every album opened.
-        if (screen.detail == null) holder.SaveableStateProvider("${screen.destination}:${screen.section}", body)
+        if (screen.detail == null) holder.SaveableStateProvider(screen.contentKey, body)
         else body()
     }
 }
