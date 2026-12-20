@@ -106,13 +106,13 @@ internal fun MusicLyricSettings(prefs: AlbumPreferences) {
     MusicGroup("歌词显示", Icons.Outlined.Lyrics) {
         LucentToggle("封面下显示歌词", prefs.musicCoverLyrics, prefs::updateMusicCoverLyrics)
         LucentToggle("显示译文", prefs.musicShowTranslation, prefs::updateMusicShowTranslation)
-        LyricSourceSettings(prefs)
         MusicChoice("字号", prefs.musicLyricsFontSize,
             listOf(16, 18, 20, 24, 28, 32, 36, 40).map { LucentChoice(it, "$it sp") },
             prefs::updateMusicLyricsFontSize)
         MusicChoice("逐字高亮", prefs.musicLyricKaraoke,
             MusicKaraokeMode.entries.map { LucentChoice(it, it.label, it.description) },
             prefs::updateMusicLyricKaraoke)
+        LyricSourceSettings(prefs)
     }
     LucentCard {
         MusicDisclosure("排版与效果", if (style == LyricStyle.PICTURE) "字重、多彩歌词和间奏进度"
