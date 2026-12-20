@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -296,13 +298,15 @@ private fun PhotoNameDialog(
     ReviewAlertDialog(onDismissRequest = dismiss, fitKeyboard = true, title = { Text(title) },
         text = {
             val focus = rememberEditorFocus(autofocus.value) { autofocus.value = false }
-            OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().focusRequester(focus),
-                label = { Text("名称") },
-                suffix = if (suffix.isEmpty()) null else { { Text(suffix) } },
-                isError = value.isNotBlank() && name == null,
-                supportingText = if (value.isNotBlank() && name == null) { { Text("请输入有效的名称。") } } else null,
-                singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { name?.let(confirm) }))
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().focusRequester(focus),
+                    label = { Text("名称") },
+                    suffix = if (suffix.isEmpty()) null else { { Text(suffix) } },
+                    isError = value.isNotBlank() && name == null,
+                    supportingText = if (value.isNotBlank() && name == null) { { Text("请输入有效的名称。") } } else null,
+                    singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { name?.let(confirm) }))
+            }
         }, dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
         confirmButton = { TextButton(enabled = name != null, onClick = { name?.let(confirm) }) { Text("确定") } })
 }

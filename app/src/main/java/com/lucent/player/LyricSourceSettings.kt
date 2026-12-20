@@ -123,6 +123,9 @@ internal fun SongLyricDialog(
     val scope = rememberCoroutineScope()
     // The queue can advance independently while the user is writing.
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    // Keep a reference while editing, without putting a second long lyric in the saved-state Bundle.
+    var original by remember { mutableStateOf<String?>(null) }
+    var confirmDiscard by remember { mutableStateOf(false) }
     var editUrl by rememberSaveable { mutableStateOf("") }
     var editTitle by rememberSaveable { mutableStateOf("") }
     var requestKeyboard by remember { mutableStateOf(false) }
@@ -200,7 +203,13 @@ internal fun SongLyricDialog(
         "${kotlin.math.abs(offset) / 1000f} 秒"
     ReviewAlertDialog(
         fitKeyboard = true,
-        onDismissRequest = { if (!busy) { if (editing != null) editing = null else close() } },
+        onDismissRequest = {
+            if (!busy) when {
+                editor == null -> close()
+                editor == original -> editing = null
+                else -> confirmDiscard = true
+            }
+        },
         title = { Text(if (editor == null) "本曲歌词" else "编辑歌词") },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -208,12 +217,12 @@ internal fun SongLyricDialog(
                 if (editor != null) {
                     if (track == null) Text("保存后将更新上方歌曲的本机歌词。")
                     else if (songUrl != track.url) Text("已切歌，保存仍会更新上方歌曲。", color = MaterialTheme.colorScheme.primary)
-                    Text("可写纯文本或 LRC，只保存在本机。编辑副本只保留行时间、原文和译文。恢复自动查找会删除副本。")
                     OutlinedTextField(value = editor, onValueChange = { if (it.length <= 64000) editing = it },
                         modifier = Modifier.fillMaxWidth().focusRequester(
                             rememberEditorFocus(requestKeyboard) { requestKeyboard = false }),
                         minLines = 4, maxLines = 10, readOnly = busy,
                         label = { Text("歌词正文") })
+                    Text("支持纯文本或 LRC。本机副本只保留行时间、原文和译文。恢复自动查找会删除副本。")
                 } else {
                     Text(if (loading) "正在读取歌词…" else lyrics.lyricSourceLabel("没有匹配的歌词") +
                         if (lyrics.isTimed) " · ${lyrics.lines.size} 行" else "", color = MaterialTheme.colorScheme.primary)
@@ -227,7 +236,8 @@ internal fun SongLyricDialog(
                                 editUrl = songUrl
                                 editTitle = songTitle
                                 requestKeyboard = true
-                                editing = editableLyrics(lyrics)
+                                original = editableLyrics(lyrics)
+                                editing = original
                             }
                         }, enabled = editable && !loading) { Text(if (lyrics.hasText) "编辑" else "填写歌词") }
                         if (!loading && lyrics.hasText) TextButton(onClick = hapticClick {
@@ -292,6 +302,10 @@ internal fun SongLyricDialog(
             else update { files.edit(editor) }
         }, enabled = !busy && (editor == null || editable && editor.isNotBlank())) { Text(if (editor == null) "完成" else "保存") } },
         dismissButton = { if (editor != null) TextButton(onClick = hapticClick { editing = null }, enabled = !busy) { Text("取消") } },
+    )
+    if (confirmDiscard && editor != null) DiscardEditorDialog(
+        keepEditing = { confirmDiscard = false },
+        discard = { confirmDiscard = false; editing = null },
     )
     if (replacing && currentCopy != null) {
         ReviewAlertDialog(onDismissRequest = { replacing = false }, title = { Text("替换本曲的主歌词？") },

@@ -68,10 +68,18 @@ fun ReviewAlertDialog(onDismissRequest: () -> Unit, confirmButton: @Composable (
     val colors = MaterialTheme.colorScheme
     ReviewDialogWindow(onDismissRequest, fitKeyboard) {
         BoxWithConstraints {
-            val short = fitKeyboard && maxHeight < 340.dp
+            val short = fitKeyboard && maxHeight < 560.dp
             val compact = short && maxHeight < 212.dp
             val padding = if (short) PaddingValues(horizontal = 20.dp, vertical = 6.dp) else contentPadding
-            Surface(shape = shape, color = colors.surfaceContainerHigh) {
+            // A horizontal phone with the IME open can have less than 120 dp above
+            // the keyboard. Leave that height to the editor, without reparenting it.
+            val inlineActions = compact && maxWidth >= 440.dp
+            val actionWidth = maxWidth * .45f
+            val buttons: @Composable () -> Unit = {
+                dismissButton?.invoke()
+                confirmButton()
+            }
+            val body: @Composable () -> Unit = {
                 Column {
                     if (title != null && !compact) Box(Modifier.padding(
                         start = 24.dp, top = if (short) 10.dp else 24.dp, end = 24.dp,
@@ -82,12 +90,25 @@ fun ReviewAlertDialog(onDismissRequest: () -> Unit, confirmButton: @Composable (
                     if (text != null) Box(Modifier.weight(1f, fill = false).padding(padding)) {
                         ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, color = colors.onSurfaceVariant), text)
                     }
-                    val side = if (short) 16.dp else 24.dp
-                    FlowRow(
-                        Modifier.fillMaxWidth().padding(start = side, end = side, bottom = if (short) 4.dp else 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    ) {
-                        dismissButton?.invoke(); confirmButton()
+                    if (!inlineActions) {
+                        val side = if (short) 16.dp else 24.dp
+                        FlowRow(
+                            Modifier.fillMaxWidth().padding(start = side, end = side, bottom = if (short) 4.dp else 24.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        ) { buttons() }
+                    }
+                }
+            }
+            Surface(shape = shape, color = colors.surfaceContainerHigh) {
+                if (!fitKeyboard) body() else Row(
+                    Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f)) { body() }
+                    if (inlineActions) {
+                        FlowRow(
+                            Modifier.widthIn(max = actionWidth).padding(end = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        ) { buttons() }
                     }
                 }
             }

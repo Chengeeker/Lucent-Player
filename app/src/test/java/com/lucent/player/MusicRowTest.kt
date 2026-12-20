@@ -22,6 +22,46 @@ class MusicRowTest {
         assertFalse(animateMusicLocate(true, 95, 0, 5))
     }
 
+    @Test fun artistCoverKeepsReleaseOrderWhenOnlyTheSecondAlbumWasCached() = runBlocking {
+        val candidates = artistArtworkCandidates(listOf(song(1), song(2), song(3)))
+        val reads = mutableListOf<MusicTrack>()
+        val cache = MusicTagCache {
+            reads += it
+            EmbeddedMusicTags(cover = byteArrayOf(it.url.last().digitToInt().toByte()))
+        }
+        cache.load(song(2))
+        assertNull(artistCover(candidates, cacheOnly = true, read = cache::peek))
+        val grid = artistCover(candidates, cacheOnly = false) { cache.load(it) }
+        assertArrayEquals(byteArrayOf(1), grid?.artwork)
+        cache.load(song(3))
+        assertEquals(grid, artistCover(candidates, cacheOnly = true, read = cache::peek))
+        assertEquals(listOf(song(2), song(1), song(3)), reads)
+    }
+
+    @Test fun artistCoverSkipsConfirmedMissingArtworkAndStopsAtTheFirstUsableRelease() = runBlocking {
+        val candidates = artistArtworkCandidates(listOf(song(1), song(2), song(3)))
+        val cache = MusicTagCache {
+            if (it == song(1)) EmbeddedMusicTags() else EmbeddedMusicTags(cover = byteArrayOf(2))
+        }
+        cache.load(song(2))
+        val grid = artistCover(candidates, cacheOnly = false) { cache.load(it) }
+        assertArrayEquals(byteArrayOf(2), grid?.artwork)
+        assertEquals(grid, artistCover(candidates, cacheOnly = true, read = cache::peek))
+        assertNull(cache.peek(song(3)))
+        assertEquals(grid, artistCover(candidates, cacheOnly = false) {
+            if (it == song(1)) null else cache.peek(it)
+        })
+        assertSame(candidates.first(), artistCover(candidates, cacheOnly = false) { null })
+    }
+
+    @Test fun existingArtistArtworkNeverRequiresATagRead() {
+        val first = song(1).copy(artwork = byteArrayOf(1))
+        val candidates = artistArtworkCandidates(listOf(first, song(2)))
+        for (cacheOnly in listOf(true, false)) {
+            assertSame(first, artistCover(candidates, cacheOnly) { error("Already has artwork") })
+        }
+    }
+
     @Test fun coldQueueRowsHaveTheirOwnCoversAndBoundedStorage() = runBlocking {
         var reads = 0
         val cache = MusicTagCache {
