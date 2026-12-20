@@ -14,7 +14,7 @@ class LyricDisplayFeaturesTest {
     @Test fun onlyStructuredNonblankFieldsEnableControls() {
         val none = LyricDisplayFeatures()
         assertEquals(none, MusicLyrics().displayFeatures())
-        assertEquals(none, MusicLyrics(picture = byteArrayOf(1)).displayFeatures())
+        assertEquals(none, MusicLyrics(plain = "普通文本歌词").displayFeatures())
         assertEquals(none, MusicLyrics(listOf(MusicLyricLine(0, "风", "  ", marks =
             LyricMarks(" ", "\n", " ", "\t", " ", " ")))).displayFeatures())
         for (mark in listOf(LyricMarks(section = "副歌"), LyricMarks(chords = "Am"), LyricMarks(melody = "A4"))) {
