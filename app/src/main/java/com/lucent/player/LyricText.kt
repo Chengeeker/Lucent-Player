@@ -126,7 +126,10 @@ internal fun lyricLine(
     val line = raw.trim()
     val label = heading.find(line)?.value.orEmpty()
     val verse = line.removePrefix(label).trimStart()
-    val voice = singer.find(verse)
+    val voice = singer.find(verse)?.takeUnless {
+        // A foreign phrase before a Chinese colon can be the lyric itself.
+        '：' in it.value && splitBilingualLyric(verse) != null
+    }
     val text = verse.removePrefix(voice?.value.orEmpty())
     val chords = chord.findAll(text).take(32).joinToString("  ") { it.groupValues[1] }
     val content = if (chords.isEmpty()) text else chord.replace(text, "").trim()
@@ -145,16 +148,47 @@ internal fun lyricLine(
     return MusicLyricLine(timeMs, content, translation.take(1024), if (good) tokens else emptyList(), until, notes)
 }
 
+// Cleaning tags and validating timestamps must happen before splitting. The
+// painter uses UTF-16 positions in the cleaned original, never the translation.
+private fun MusicLyricLine.separateTranslation(nextTime: Long?): MusicLyricLine {
+    val pair = splitBilingualLyric(text) ?: return this
+    // A separately authored translation is stronger evidence than a script change.
+    if (translation.isNotBlank() && translation.trim() != pair.translation) return this
+    var cursor = 0
+    val kept = words.mapNotNull { word ->
+        val start = cursor
+        cursor += word.text.length
+        val from = maxOf(start, pair.originalStart)
+        val to = minOf(cursor, pair.originalEnd)
+        when {
+            from >= to -> null
+            start == from && cursor == to -> word
+            else -> word.copy(text = text.substring(from, to))
+        }
+    }
+    // Removing a timestamped translation must not end the line at the first
+    // Chinese token. Preserve the original line's endpoint or its next cue.
+    val until = endMs ?: words.lastOrNull()?.endMs
+        ?: nextTime?.takeIf { kept.lastOrNull()?.endMs != null }
+    return copy(text = pair.original, translation = pair.translation, words = kept, endMs = until)
+}
+
 internal fun timedLyrics(rows: List<MusicLyricLine>, credits: List<String> = emptyList()): MusicLyrics {
-    val lines = rows.take(MAX_LYRIC_LINES).sortedBy { it.timeMs }.groupBy { it.timeMs }.map { (_, group) ->
-        val lead = group.first()
-        if (group.size == 1) return@map lead
-        val (voices, other) = group.drop(1).filter { it.text != lead.text }.partition {
+    val groups = rows.take(MAX_LYRIC_LINES).sortedBy { it.timeMs }.groupBy { it.timeMs }.values.toList()
+    val lines = groups.mapIndexed { index, group ->
+        val first = group.first()
+        val nextTime = groups.getOrNull(index + 1)?.first()?.timeMs
+        val lead = first.separateTranslation(nextTime)
+        if (group.size == 1) return@mapIndexed lead
+        val (voices, other) = group.drop(1).filter { it.text != first.text }.partition {
             it.marks.singer.isNotEmpty() && it.marks.singer != lead.marks.singer
         }
         val harmony = (listOf(lead.marks.harmony) + voices.map { "${it.marks.singer} · ${it.text}" })
             .filter(String::isNotBlank).distinct().joinToString(" / ").take(1024)
-        val translated = (listOf(lead.translation) + other.map { it.text }).filter(String::isNotBlank)
+        val translated = (listOf(lead.translation) + other.map {
+            val row = it.separateTranslation(nextTime)
+            if (row.text == lead.text) row.translation else it.text
+        }).filter(String::isNotBlank)
             .distinct().joinToString(" / ").take(1024)
         lead.copy(translation = translated, marks = lead.marks.copy(harmony = harmony))
     }
@@ -177,7 +211,9 @@ private fun MusicLyrics.companionTexts(other: MusicLyrics): List<String> {
 internal fun canMatchLyricCompanion(main: MusicLyrics, other: MusicLyrics): Boolean =
     main.companionTexts(other).any { it.isNotBlank() }
 
-internal fun MusicLyrics.withCompanion(other: MusicLyrics, pronunciation: Boolean = false): MusicLyrics {
+internal fun MusicLyrics.withCompanion(
+    other: MusicLyrics, pronunciation: Boolean = false, fillMissingOnly: Boolean = false,
+): MusicLyrics {
     val matches = companionTexts(other)
     if (matches.none { it.isNotBlank() }) return this
     return copy(lines = lines.mapIndexed { index, row ->
@@ -185,9 +221,51 @@ internal fun MusicLyrics.withCompanion(other: MusicLyrics, pronunciation: Boolea
         when {
             text.isBlank() -> row
             pronunciation -> row.copy(marks = row.marks.copy(pronunciation = text))
+            fillMissingOnly && row.translation.isNotBlank() -> row
             else -> row.copy(translation = text)
         }
     })
+}
+
+/** Plain text keeps its original order and remains scrollable without a timeline. */
+internal fun untimedLyrics(
+    rows: List<String>, credits: List<String>, authored: Map<Int, String> = emptyMap(),
+): MusicLyrics {
+    val result = mutableListOf<String>()
+    val translations = mutableSetOf<Int>()
+    var chars = 0
+    var i = 0
+    while (i < rows.size && chars < 128 * 1024) {
+        val row = rows[i++]
+        chars += row.length + 1
+        val translation = authored[i - 1]
+        if (translation != null) {
+            result += row
+            translations += result.size
+            result += translation
+            chars += translation.length + 1
+            continue
+        }
+        val pair = splitBilingualLyric(row)
+        if (pair != null) {
+            result += pair.original
+            translations += result.size
+            result += pair.translation
+        } else {
+            result += row
+            // Recognize consecutive foreign/Chinese rows only in that order.
+            if (i in authored) continue
+            val next = rows.getOrNull(i) ?: continue
+            val adjacent = splitBilingualLyric("$row\n$next") ?: continue
+            if (adjacent.original != row.trim() || adjacent.translation != next.trim()) continue
+            translations += result.size
+            result += next
+            chars += next.length + 1
+            i++
+        }
+    }
+    val plain = result.joinToString("\n").take(128 * 1024)
+    return MusicLyrics(plain = plain, credits = credits, plainTranslationRows = translations)
 }
 
 private fun parseLrc(input: String): MusicLyrics {
@@ -264,8 +342,7 @@ private fun parseLrc(input: String): MusicLyrics {
         }
         if (lastStart != lines.size) section = ""
     }
-    return if (lines.isEmpty()) MusicLyrics(plain = plain.joinToString("\n").take(128 * 1024), credits = credits)
-        else timedLyrics(lines, credits)
+    return if (lines.isEmpty()) untimedLyrics(plain, credits) else timedLyrics(lines, credits)
 }
 
 private fun parseChordBook(input: String): MusicLyrics {

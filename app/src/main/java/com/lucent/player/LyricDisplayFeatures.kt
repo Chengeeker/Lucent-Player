@@ -19,9 +19,9 @@ internal fun MusicLyrics.lyricSourceLabel(empty: String): String = when {
     else -> empty
 }
 
-/** Inspect the original song, before forDisplay hides any optional lines. Plain text stays verbatim. */
+/** Inspect the original song, before forDisplay hides any optional lines. Plain text has no synthetic time axis. */
 internal fun MusicLyrics.displayFeatures(): LyricDisplayFeatures {
-    var translation = false
+    var translation = plainTranslationRows.isNotEmpty()
     var pronunciation = false
     var harmony = false
     var annotations = false

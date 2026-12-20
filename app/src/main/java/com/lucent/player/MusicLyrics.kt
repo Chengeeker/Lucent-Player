@@ -41,6 +41,8 @@ data class MusicLyricLine(
 data class MusicLyrics(
     val lines: List<MusicLyricLine> = emptyList(), val plain: String = "",
     val source: String = "", val credits: List<String> = emptyList(),
+    // Untimed translations keep their row numbers, never invented playback times.
+    internal val plainTranslationRows: Set<Int> = emptySet(),
 ) {
     val isTimed: Boolean get() = lines.isNotEmpty()
     val hasText: Boolean get() = isTimed || plain.isNotBlank()
@@ -137,6 +139,11 @@ internal fun MusicLyricLine.singingAt(position: Long): Boolean =
 
 internal fun currentMusicLyricLine(lyrics: MusicLyrics, position: Long): MusicLyricLine? =
     lyrics.lines.getOrNull(lyrics.lines.lyricAnchor(position))?.takeIf { it.singingAt(position) }
+
+internal fun MusicLyrics.previewTranslation(position: Long): String? =
+    if (isTimed) currentMusicLyricLine(this, position)?.translation?.takeIf { it.isNotBlank() }
+    else if (1 in plainTranslationRows) plain.lineSequence().drop(1).firstOrNull()
+    else null
 
 internal fun instrumentalLabel(lines: List<MusicLyricLine>, time: Long): String = when {
     lines.isEmpty() -> "暂无歌词"

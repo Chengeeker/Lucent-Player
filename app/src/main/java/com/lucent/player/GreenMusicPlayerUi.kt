@@ -47,7 +47,11 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -175,10 +179,7 @@ internal fun GreenMusicMiniPlayer(
     val state by music.state.collectAsState()
     val track = state.current ?: return
     val glassTokens = rememberMiniPlayerGlassTokens()
-    val rawLyric by music.lyrics.collectAsState()
-    val lyric = remember(rawLyric, prefs.musicShowTranslation) {
-        rawLyric.forDisplay(prefs.musicShowTranslation)
-    }
+    val lyric by music.lyrics.collectAsState()
     val playbackPosition by music.position.collectAsState()
     val position = lyricClock(playbackPosition, prefs.musicLyricOffsetMs + prefs.lyricOptions.songOffset(track.url))
     val scope = rememberCoroutineScope()
@@ -321,12 +322,8 @@ internal fun GreenMusicMiniPlayer(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = reviewWeight(FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 color = glassTokens.primary)
-                            Text(if (step == 0) {
-                                    val currentLine = currentMusicLyricLine(lyric, position)
-                                    val original = currentLyric(lyric, position, song.artist)
-                                    currentLine?.translation?.takeIf { it.isNotBlank() }
-                                        ?.let { original + " / " + it } ?: original
-                                } else song.artist,
+                            // A single compact subtitle has room for the sung line only.
+                            Text(if (step == 0) currentLyric(lyric, position, song.artist) else song.artist,
                                 color = glassTokens.secondary,
                                 style = MaterialTheme.typography.bodySmall, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis)
@@ -525,6 +522,19 @@ internal fun lyricCurrentScrollPx(
 ): Float = (geometry.startsPx.getOrNull(index) ?: 0f) +
     firstVisibleItemScrollOffset.coerceAtLeast(0)
 
+internal fun plainLyricText(lyric: MusicLyrics, size: Int, secondary: Color): AnnotatedString {
+    if (lyric.plain.isBlank()) return AnnotatedString("这首歌没有可读取的歌词")
+    if (lyric.plainTranslationRows.isEmpty()) return AnnotatedString(lyric.plain)
+    val translationStyle = SpanStyle(color = secondary, fontSize = (size * .68f).sp, fontWeight = FontWeight.Normal)
+    return buildAnnotatedString {
+        lyric.plain.lineSequence().forEachIndexed { index, row ->
+            if (index != 0) append('\n')
+            if (index in lyric.plainTranslationRows) withStyle(translationStyle) { append(row) }
+            else append(row)
+        }
+    }
+}
+
 @Composable
 private fun GreenMusicLyricPanel(
     lyric: MusicLyrics, position: Long, duration: Long,
@@ -538,7 +548,10 @@ private fun GreenMusicLyricPanel(
     if (lyric.lines.isEmpty()) {
         Box(modifier.verticalScroll(rememberScrollState()).padding(24.dp),
             contentAlignment = Alignment.Center) {
-            Text(lyric.plain.ifBlank { "这首歌没有可读取的歌词" }, Modifier.fillMaxWidth(),
+            val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+            val size = prefs.musicLyricsFontSize
+            val text = remember(lyric, size, secondary) { plainLyricText(lyric, size, secondary) }
+            Text(text, Modifier.fillMaxWidth(),
                 textAlign = if (lyric.plain.isBlank()) TextAlign.Center else lyricAlign,
                 fontSize = prefs.musicLyricsFontSize.sp,
                 lineHeight = (prefs.musicLyricsFontSize * 1.5f).sp,
@@ -1048,14 +1061,13 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                                         textAlign = TextAlign.Center,
                                         style = MaterialTheme.typography.bodyMedium,
                                         maxLines = if (compactPortrait) 1 else 2, overflow = TextOverflow.Ellipsis)
-                                    if (!loadingLyrics) currentMusicLyricLine(lyric, lyricPosition)
-                                        ?.translation?.takeIf { it.isNotBlank() }?.let { translation ->
-                                            Text(translation, textAlign = TextAlign.Center,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                lineHeight = 19.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = if (compactPortrait) 1 else 2, overflow = TextOverflow.Ellipsis)
-                                        }
+                                    if (!loadingLyrics) lyric.previewTranslation(lyricPosition)?.let { translation ->
+                                        Text(translation, textAlign = TextAlign.Center,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            lineHeight = 19.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = if (compactPortrait) 1 else 2, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                             }
                         }

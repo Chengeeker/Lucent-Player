@@ -42,9 +42,15 @@ internal enum class MusicTool(val title: String) {
 internal fun lyricClock(playbackMs: Long, offsetMs: Int): Long = playbackMs + offsetMs
 internal fun lyricSeek(lineMs: Long, offsetMs: Int): Long = (lineMs - offsetMs).coerceAtLeast(0L)
 
-internal fun MusicLyrics.forDisplay(showTranslation: Boolean): MusicLyrics =
-    if (showTranslation || lines.none { it.translation.isNotEmpty() }) this
-    else copy(lines = lines.map { if (it.translation.isEmpty()) it else it.copy(translation = "") })
+internal fun MusicLyrics.forDisplay(showTranslation: Boolean): MusicLyrics = when {
+    showTranslation -> this
+    plainTranslationRows.isNotEmpty() -> copy(
+        plain = plain.lineSequence().filterIndexed { i, _ -> i !in plainTranslationRows }.joinToString("\n"),
+        plainTranslationRows = emptySet(),
+    )
+    lines.none { it.translation.isNotEmpty() } -> this
+    else -> copy(lines = lines.map { if (it.translation.isEmpty()) it else it.copy(translation = "") })
+}
 
 @Composable
 internal fun MusicScreenAwake(active: Boolean) {

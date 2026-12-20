@@ -1,13 +1,103 @@
 package com.lucent.player
 
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.geometry.Rect
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MusicPlayerTransitionTest {
+    @Test fun aSongTapNeverShowsANewMiniBeforeOpeningThePlayer() {
+        for (entry in MusicPlayerEntry.entries) {
+            for (hasTrack in listOf(false, true)) for (dismissed in listOf(false, true)) {
+                val origin = songOpenOrigin(entry, hasTrack, dismissed)
+                val hadMini = entry.mini && hasTrack && !dismissed
+                when (entry) {
+                    MusicPlayerEntry.MINI -> assertNull(origin)
+                    MusicPlayerEntry.EXPAND -> assertEquals(
+                        if (hadMini) PlayerOpenOrigin.MINI else PlayerOpenOrigin.BROWSER, origin,
+                    )
+                    MusicPlayerEntry.FULL -> assertEquals(PlayerOpenOrigin.BROWSER, origin)
+                }
+                // The queue has just published its first track. The expansion request
+                // will be consumed after composition, so this frame matters too.
+                assertEquals(!entry.expand || hadMini,
+                    shouldShowMiniPlayer(true, true, entry.mini, false, false, origin))
+                assertFalse(shouldShowMiniPlayer(false, true, entry.mini, false, false, origin))
+                assertFalse(shouldShowMiniPlayer(true, true, entry.mini, true, false))
+                assertEquals(entry.mini, shouldShowMiniPlayer(true, true, entry.mini, false, false))
+            }
+        }
+    }
+
+    @Test fun browserAndMiniUseTheSameCurveAndBackReversesAnOpeningInPlace() = runBlocking {
+        withTimeout(5_000) {
+            val frames = Channel<Long>()
+            val clock = object : MonotonicFrameClock {
+                override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R = onFrame(frames.receive())
+            }
+            suspend fun frame(milliseconds: Long) {
+                frames.send(milliseconds * 1_000_000)
+                yield()
+            }
+            val targets = mutableListOf<Boolean>()
+            val player = PlayerExpansion(false, true, 1f, this + clock) { targets.add(it) }
+            player.request(true, PlayerOpenOrigin.BROWSER)
+            assertTrue(player.moving && player.openingFromBrowser)
+            assertEquals(0f, player.progress, 0f)
+            frame(0)
+            frame(90)
+            val opening = player.progress
+            assertTrue(opening > 0f && opening < 1f)
+            player.request(false)
+            assertEquals(opening, player.progress, 0f)
+            frame(100)
+            frame(150)
+            assertTrue(player.progress > 0f && player.progress < opening)
+            frame(600)
+            assertFalse(player.moving)
+            assertEquals(0f, player.progress, 0f)
+            player.request(true)
+            assertFalse(player.openingFromBrowser)
+            frame(700)
+            frame(790)
+            assertEquals(opening, player.progress, .001f)
+            frame(1200)
+            assertEquals(1f, player.progress, 0f)
+            assertFalse(player.moving)
+            assertEquals(listOf(true, false, true), targets)
+        }
+    }
+
+    @Test fun restorationAndDisabledMotionDoNotReplayASongTap() = runBlocking {
+        val restored = PlayerExpansion(true, true, 1f, this) { error("Unexpected navigation") }
+        assertEquals(1f, restored.progress, 0f)
+        assertFalse(restored.moving || restored.openingFromBrowser)
+        val targets = mutableListOf<Boolean>()
+        val player = PlayerExpansion(false, false, 1f, this) { targets.add(it) }
+        player.request(true, PlayerOpenOrigin.BROWSER)
+        assertEquals(1f, player.progress, 0f)
+        assertFalse(player.moving || player.openingFromBrowser)
+        player.request(false)
+        assertEquals(0f, player.progress, 0f)
+        assertEquals(listOf(true, false), targets)
+    }
+
+    @Test fun aHiddenMiniUsesTheSameCoverAnchorAboveTheBottomBar() {
+        val compact = playerCapsule(400f, 800f, 1f, 24f, 48f, 0f)
+        assertEquals(Rect(22f, 658f, 60f, 696f), compact.compactArtwork(1f, rtl = false))
+        assertEquals(Rect(340f, 658f, 378f, 696f), compact.compactArtwork(1f, rtl = true))
+        val landscape = playerCapsule(1600f, 800f, 2f, 0f, 0f, 0f)
+        assertEquals(Rect(44f, 660f, 120f, 736f), landscape.compactArtwork(2f, rtl = false))
+    }
+
     @Test fun dragMovesTheTopOnePixelPerPixelAndReversesWithoutChangingPage() = runBlocking {
         val requests = mutableListOf<Boolean>()
         val player = PlayerExpansion(false, true, 2f, this) { requests.add(it) }

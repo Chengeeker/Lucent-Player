@@ -257,8 +257,8 @@ internal suspend fun resolveSongLyrics(app: AlbumApplication, track: MusicTrack,
                 val source = (if (directory) "歌词目录 · " else "同目录 · ") + file.name.substringAfterLast('.').uppercase()
                 parseLyricFile(bytes, file.name).copy(source = source)
             } ?: continue
-            if (lyric.hasText) return if (lyric.isTimed && inside.isTimed && lyric.lines.none { it.translation.isNotBlank() })
-                lyric.withCompanion(inside) else lyric
+            if (lyric.hasText) return if (lyric.isTimed && inside.isTimed && lyric.lines.any { it.translation.isBlank() })
+                lyric.withCompanion(inside, fillMissingOnly = true) else lyric
         }
         return null
     }
