@@ -4,12 +4,44 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BilingualLyricsTest {
-    private fun checkSplit(source: String, original: String, translation: String) {
+    private fun checkSplit(source: String, original: String, translation: String, explicit: Boolean? = null) {
         val result = requireNotNull(splitBilingualLyric(source)) { source }
         assertEquals(source, original, result.original)
         assertEquals(source, translation, result.translation)
         assertEquals(source, source.indexOf(original), result.originalStart)
         assertEquals(source, original, source.substring(result.originalStart, result.originalEnd))
+        if (explicit != null) assertEquals(source, explicit, result.explicit)
+    }
+
+    @Test fun narrowSeparatorsPreservePunctuationAndTheOriginalUtf16Range() {
+        val original = "🎶 I whisper: “It’s late—let’s go,”"
+        val translation = "我低声说：“天晚了——走吧。”"
+        for (space in listOf("\u2009", "\u200A", "\u202F", "\u200B", " \u200B\u2009 ")) {
+            checkSplit("  $original$space$translation  ", original, translation, explicit = true)
+            checkSplit("We sailed on,${space}“继续航行，”", "We sailed on,", "“继续航行，”", explicit = true)
+            checkSplit("The sign read:${space}路牌上写着：", "The sign read:", "路牌上写着：", explicit = true)
+        }
+        checkSplit("  远处的钟声\u200BThe distant bells  ", "The distant bells", "远处的钟声", explicit = true)
+        checkSplit("Keep going,\u2009「继续前行。」", "Keep going,", "「继续前行。」", explicit = true)
+        checkSplit("The bell rang,\u200B钟响了（两次）", "The bell rang,", "钟响了（两次）", explicit = true)
+        checkSplit("The\u2009tide returns 潮水回来了", "The\u2009tide returns", "潮水回来了", explicit = false)
+    }
+
+    @Test fun ordinaryCommasNeedContextAndPunctuationInsideAClauseIsNotASeparator() {
+        checkSplit("The lamps glow, 灯火明亮，", "The lamps glow,", "灯火明亮，", explicit = false)
+        checkSplit("I said: come closer, “靠近点。”", "I said: come closer,", "“靠近点。”", explicit = false)
+        checkSplit("Look—here we go 你看——出发了", "Look—here we go", "你看——出发了", explicit = false)
+        checkSplit("Listen: the rain / 听啊：下雨了", "Listen: the rain", "听啊：下雨了", explicit = true)
+        for (source in listOf("Hold me, 亲爱的！", "Wait for me，朋友", "Look here,宝贝")) {
+            assertNull(source, splitBilingualLyric(source))
+        }
+    }
+
+    @Test fun narrowSpacesDoNotOverrideNamesUnfinishedPhrasesOrCredits() {
+        for (source in listOf(
+            "Taylor Swift\u2009的歌", "London\u200A伦敦", "You are my\u202F唯一", "Welcome to\u200B北京",
+            "作词：\u2009The quiet lake", "编曲\u200BThe quiet lake", "I miss you\u2009和声：想你",
+        )) assertNull(source, splitBilingualLyric(source))
     }
 
     @Test fun englishPhraseBeforeChineseKeepsWordsAndPunctuationIntact() {

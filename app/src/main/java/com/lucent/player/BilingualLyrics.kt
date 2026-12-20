@@ -11,7 +11,10 @@ internal data class BilingualLyric(
     val explicit: Boolean,
 )
 
-private val boundary = Regex("""[/／|｜\r\n\t—–－→]+| - |[:：]""")
+private const val narrowSpaces = "\u2009\u200A\u202F\u200B"
+private val boundary = Regex("""[/／|｜\r\n\t→]+|[$narrowSpaces]+|[—–－]+| - |[:：]""")
+private val extraSeparator = Regex("""[/／|｜\r\n\t→]""")
+private val directAddresses = setOf("宝贝", "寶貝", "亲爱的", "親愛的", "朋友", "朋友们", "朋友們")
 private val brackets = mapOf('(' to ')', '（' to '）', '[' to ']', '［' to '］', '【' to '】', '「' to '」')
 private val lyricWord = Regex("""\p{L}[\p{L}\p{M}'’-]*""")
 private val shortPhrases = setOf("hello", "goodbye", "bye", "thanks", "sorry", "farewell", "goodnight",
@@ -36,6 +39,31 @@ private fun firstHan(text: String): Int {
     return -1
 }
 
+private fun Char.isLyricSpace() = isWhitespace() || this == '\u200B'
+
+// Look between scripts, not at the first colon or dash in a sentence.
+// Kana can precede kanji within a Japanese original, so keep its marked form.
+private fun languageBoundary(value: String, han: Int): MatchResult? {
+    var end = han
+    while (end > 0) {
+        val cp = Character.codePointBefore(value, end)
+        if (Character.isLetter(cp)) {
+            val script = UnicodeScript.of(cp)
+            if (script == UnicodeScript.HIRAGANA || script == UnicodeScript.KATAKANA) return boundary.find(value)
+            break
+        }
+        end -= Character.charCount(cp)
+    }
+    if (end == 0) return boundary.find(value)
+    return boundary.findAll(value, end).takeWhile { it.range.first < han }.maxByOrNull {
+        when (value[it.range.first]) {
+            in "/／|｜\r\n\t→" -> 3
+            in narrowSpaces -> 2
+            else -> 1
+        }
+    }
+}
+
 private fun isChineseLine(value: String): Boolean {
     var count = 0
     var hasWords = false
@@ -48,10 +76,10 @@ private fun isChineseLine(value: String): Boolean {
         if (cp > Char.MAX_VALUE.code || cp.toChar() !in "哦啊噢喔啦咿呀嘿哈哎哼嗯哇呜嗨嘟耶哟") hasWords = true
         count++
     }
-    return count >= 2 && hasWords && value !in captions
+    return count >= 2 && hasWords && value.substringBefore('：').substringBefore(':').trim() !in captions
 }
 
-private fun isForeignLine(value: String, marked: Boolean): Boolean {
+private fun isForeignLine(value: String, marked: Boolean, guardPhrase: Boolean = !marked): Boolean {
     var script: UnicodeScript? = null
     var letters = 0
     var hasHan = false
@@ -78,12 +106,12 @@ private fun isForeignLine(value: String, marked: Boolean): Boolean {
 
     val words = lyricWord.findAll(value).map { it.value }.toList()
     if (words.all { it.lowercase() in backingWords }) return false
-    if (!marked && words.last().lowercase() in unfinishedPhrase) return false
+    if (guardPhrase && words.last().lowercase() in unfinishedPhrase) return false
     val opening = words.first().lowercase()
     if (words.size == 1) return opening in shortPhrases
     // A pair of title-cased words may be a name, including before a speaker colon.
     val looksLikeName = words.size == 2 && words.all { it.first().isUpperCase() && it.any(Char::isLowerCase) }
-    return marked || !looksLikeName || opening in shortPhrases || opening == "good"
+    return !guardPhrase || !looksLikeName || opening in shortPhrases || opening == "good"
 }
 
 /**
@@ -91,43 +119,58 @@ private fun isForeignLine(value: String, marked: Boolean): Boolean {
  * translation. The caller also checks the timing and the rest of the song.
  */
 internal fun splitBilingualLyric(text: String): BilingualLyric? {
-    val start = text.indexOfFirst { !it.isWhitespace() }
+    val start = text.indexOfFirst { !it.isLyricSpace() }
     if (start < 0) return null
-    val value = text.substring(start).trimEnd()
+    val value = text.substring(start).trimEnd { it.isLyricSpace() }
     val han = firstHan(value)
     if (han < 0) return null
 
-    val marker = boundary.find(value)
+    val marker = languageBoundary(value, han)
     val bracket = value.indexOfLast { brackets[it] == value.last() }
     val cut = when {
         marker != null -> marker.range.first
         bracket > 0 -> bracket
+        han > 0 && value[han - 1] in "“‘《〈『" -> han - 1
         else -> han
     }
     if (cut <= 0) return null
-    val first = value.substring(0, cut).trimEnd()
+    val first = value.substring(0, cut).trimEnd { it.isLyricSpace() }
     var secondStart = if (marker == null) cut else marker.range.last + 1
-    while (secondStart < value.length && value[secondStart].isWhitespace()) secondStart++
+    while (secondStart < value.length && value[secondStart].isLyricSpace()) secondStart++
     if (first.isEmpty() || secondStart == value.length) return null
     var end = value.length
     val bracketed = brackets[value[secondStart]] == value.last()
-    if (bracketed) {
+    if (bracketed && value[secondStart] != '「') {
         secondStart++
         end--
-        while (secondStart < end && value[secondStart].isWhitespace()) secondStart++
+        while (secondStart < end && value[secondStart].isLyricSpace()) secondStart++
     }
-    val second = value.substring(secondStart, end).trimEnd()
-    if (second.isEmpty() || boundary.containsMatchIn(second)) return null
-    if (first.last() in brackets || second.last() in brackets.values) return null
+    val second = value.substring(secondStart, end).trimEnd { it.isLyricSpace() }
+    if (second.isEmpty() || extraSeparator.containsMatchIn(second)) return null
+    if (first.last() in brackets) return null
+    if (second.last() in brackets.values && second.none { brackets[it] == second.last() }) return null
     val marked = if (marker != null) value[cut] !in ":：" else bracket > 0
-    if (!marked && first.last() in ",，、") return null
-    if (isChineseLine(second) && isForeignLine(first, marked))
+    val narrow = marker != null && value[cut] in narrowSpaces
+    // A comma plus a normal space is only a candidate for a repeated layout.
+    if (!marked && first.last() in ",，、" &&
+        (first.length == cut || second.trimEnd { !it.isLetter() } in directAddresses)) return null
+    if (isChineseLine(second) && isForeignLine(first, marked, guardPhrase = !marked || narrow))
         return BilingualLyric(first, second, start, start + first.length, marker != null || bracketed)
     if (!marked || !isChineseLine(first)) return null
     // Parenthesized kana or tone-marked pinyin after Han is often a reading.
     if (bracketed && second.any { it in "āǎēěīǐōǒūǔǖǘǚǜ" }) return null
-    if (!isForeignLine(second, marked = !bracketed)) return null
+    if (!isForeignLine(second, marked = !bracketed, guardPhrase = bracketed || narrow)) return null
     return BilingualLyric(second, first, start + secondStart, start + secondStart + second.length, true)
+}
+
+private val lyricCredit = Regex("""(?i)^(?:作词|作詞|作曲|编曲|編曲|填词|填詞|词|詞|曲|演唱|制作人|製作人|作词人|作曲人|歌词翻译|歌詞翻譯|lyrics by|composed by|arranged by)\s*[:：]\s*\S""")
+
+internal fun isLyricCredit(text: String) = lyricCredit.containsMatchIn(text)
+
+/** Ignore punctuation-only variants when deciding whether a second row is a translation. */
+internal fun sameLyricWords(first: String, second: String): Boolean {
+    val left = first.filter(Char::isLetterOrDigit)
+    return left.isNotEmpty() && left.equals(second.filter(Char::isLetterOrDigit), ignoreCase = true)
 }
 
 /** A single code switch, even in a repeated chorus, is not a bilingual layout. */
@@ -137,21 +180,31 @@ internal class BilingualPattern {
     private var first: String? = null
     private var varied = false
     private val confirmed = mutableSetOf<Pair<String, String>>()
+    private val run = ArrayDeque<Pair<String, String>>(3)
 
-    fun observe(original: String?, translation: String? = null) {
+    fun observe(original: String?, translation: String?, explicit: Boolean = true) {
         total++
-        if (original == null) return
-        paired++
-        if (translation != null) confirmed += original to translation
-        if (!varied) {
-            val phrase = original.filter(Char::isLetterOrDigit)
-            if (first == null) first = phrase
-            else if (!phrase.equals(first, ignoreCase = true)) varied = true
+        if (original == null || translation == null) {
+            run.clear()
+            return
         }
+        paired++
+        val pair = original to translation
+        if (explicit) confirmed += pair
+        val phrase = original.filter(Char::isLetterOrDigit)
+        if (first == null) first = phrase
+        else if (!phrase.equals(first, ignoreCase = true)) varied = true
+
+        // Some files only translate one verse. Three different consecutive
+        // pairs establish that local layout without relabeling the rest of the song.
+        if (run.size == 3) run.removeFirst()
+        run.addLast(pair)
+        if (run.size == 3 && run.distinctBy { it.first.filter(Char::isLetterOrDigit).lowercase() }.size == 3)
+            confirmed.addAll(run)
     }
 
     fun observeCandidate(pair: BilingualLyric?) {
-        observe(pair?.original, pair?.takeIf { it.explicit }?.translation)
+        observe(pair?.original, pair?.translation, pair?.explicit == true)
     }
 
     // A subtitle can alternate between two rows and one joined row for the

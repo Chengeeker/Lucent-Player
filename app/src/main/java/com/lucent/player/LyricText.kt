@@ -171,12 +171,15 @@ private fun MusicLyricLine.separateTranslation(pair: BilingualLyric, nextTime: L
 }
 
 internal fun timedLyrics(rows: List<MusicLyricLine>, credits: List<String> = emptyList()): MusicLyrics {
-    val groups = rows.take(MAX_LYRIC_LINES).sortedBy { it.timeMs }.groupBy { it.timeMs }.values.toList()
+    val timedGroups = rows.take(MAX_LYRIC_LINES).sortedBy { it.timeMs }.groupBy { it.timeMs }.values.toList()
+    val inlineCredits = timedGroups.mapNotNull { it.firstOrNull()?.text?.takeIf(::isLyricCredit) }
+    val groups = timedGroups.filterNot { it.firstOrNull()?.text?.let(::isLyricCredit) == true }
     val pattern = BilingualPattern()
     val candidates = groups.map { group ->
         val first = group.first()
+        if (isLyricCredit(first.text)) return@map null
         val companion = first.translation.takeIf { it.isNotBlank() } ?: group.firstOrNull {
-            it.text != first.text && (it.marks.singer.isEmpty() || it.marks.singer == first.marks.singer)
+            !sameLyricWords(it.text, first.text) && (it.marks.singer.isEmpty() || it.marks.singer == first.marks.singer)
         }?.text
         val pair = splitBilingualLyric(first.text)
         val candidate = when {
@@ -198,7 +201,7 @@ internal fun timedLyrics(rows: List<MusicLyricLine>, credits: List<String> = emp
         val lead = if (pair != null && pattern.accepts(pair))
             first.separateTranslation(pair, nextTime) else first
         if (group.size == 1) return@mapIndexed lead
-        val (voices, other) = group.drop(1).filter { it.text != first.text }.partition {
+        val (voices, other) = group.drop(1).filter { !sameLyricWords(it.text, first.text) }.partition {
             it.marks.singer.isNotEmpty() && it.marks.singer != lead.marks.singer
         }
         val harmony = (listOf(lead.marks.harmony) + voices.map { "${it.marks.singer} · ${it.text}" })
@@ -214,7 +217,7 @@ internal fun timedLyrics(rows: List<MusicLyricLine>, credits: List<String> = emp
             .distinct().joinToString(" / ").take(1024)
         lead.copy(translation = translated, marks = lead.marks.copy(harmony = harmony))
     }
-    return MusicLyrics(lines, credits = credits.distinct().take(32))
+    return MusicLyrics(lines, credits = (credits + inlineCredits).distinct().take(32))
 }
 
 private fun MusicLyrics.companionTexts(other: MusicLyrics): List<String> {
@@ -235,8 +238,13 @@ private fun MusicLyrics.companionTexts(other: MusicLyrics): List<String> {
     if (!other.isTimed && plainLines.size != lines.size) return emptyList()
     return lines.mapIndexed { index, row ->
         val line = byTime[row.timeMs]
-        val text = if (line != null) line.text.takeUnless { it == row.text } ?: line.translation
-            else plainLines.getOrNull(index)?.trim().orEmpty()
+        val text = when {
+            line == null -> plainLines.getOrNull(index)?.trim().orEmpty()
+            line.text == row.text -> line.translation
+            // An embedded bilingual track can punctuate the same original differently.
+            sameLyricWords(line.text, row.text) -> line.translation
+            else -> line.text
+        }
         text.takeUnless { it == row.text }.orEmpty().take(1024)
     }
 }
@@ -279,8 +287,8 @@ internal fun untimedLyrics(
             pattern.observe(row.takeIf { isAuthoredBilingualPair(it, translation) }, translation)
             continue
         }
-        if (row.isBlank() || heading.matches(row)) continue
-        val next = rows.getOrNull(limit)?.takeUnless { limit in authored }
+        if (row.isBlank() || heading.matches(row) || isLyricCredit(row)) continue
+        val next = rows.getOrNull(limit)?.takeUnless { limit in authored || isLyricCredit(it) }
         val inline = splitBilingualLyric(row)
         val pair = when {
             inline != null && inline.translation == next -> inline.copy(explicit = true)
@@ -393,7 +401,8 @@ private fun parseLrc(input: String): MusicLyrics {
         }
         if (lastStart != lines.size) section = ""
     }
-    return if (lines.isEmpty()) untimedLyrics(plain, credits) else timedLyrics(lines, credits)
+    if (lines.isEmpty()) return untimedLyrics(plain, credits)
+    return timedLyrics(lines, credits + plain.asSequence().filter(::isLyricCredit).take(32).toList())
 }
 
 private fun parseChordBook(input: String): MusicLyrics {

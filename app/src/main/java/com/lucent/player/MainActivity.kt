@@ -442,10 +442,13 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         miniDismissed = false
         if (!prefs.musicMiniPlayer) songOpen = PlayerOpenOrigin.BROWSER
     }
-    fun playSongs(tracks: List<MusicTrack>, start: Int, albumOrder: Boolean, shuffleAll: Boolean = false) {
+    fun playSongs(
+        tracks: List<MusicTrack>, start: Int, albumOrder: Boolean, shuffleAll: Boolean = false,
+        card: SongCardOrigin? = null,
+    ) {
         if (locked || !canPlayMusic || start !in tracks.indices) return
         val entry = MusicPlayerEntry.from(prefs.musicMiniPlayer, prefs.musicOpenPlayer)
-        val origin = songOpenOrigin(entry, musicState.current != null, miniDismissed)
+        val origin = songOpenOrigin(entry, musicState.current != null, miniDismissed, card)
         songOpen = null
         if (origin == null) {
             miniRevealFromBottom = miniDismissed
@@ -492,8 +495,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     }
     val primaryBarVisible = (tabs.size > 1 || pureMusic) && readableMedia.isNotEmpty() && !locked && routes.last().name == "root"
     val playerVisible = musicExpanded && canPlayMusic && musicState.current != null && !locked && gallery == null
-    val miniVisible = shouldShowMiniPlayer(canPlayMusic,
-        musicState.current != null, prefs.musicMiniPlayer, musicExpanded, miniDismissed, songOpen)
+    // Preserve the underlying list's bottom clearance while a player is covering it.
+    // Removing that space at the last row moves the card after we captured its position.
+    val miniVisible = shouldShowMiniPlayer(canPlayMusic, musicState.current != null,
+        prefs.musicMiniPlayer, expanded = false, dismissed = miniDismissed)
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val paneWidth = maxWidth
         val wide = supportsMediaPanes(paneWidth, maxHeight)
@@ -560,7 +565,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                              galleryCurrentIndex = index
                              gallery = media to index
                          },
-                        onAudio = { tracks, start -> playSongs(tracks, start, albumOrder = false) })
+                        onAudio = { tracks, start, card -> playSongs(tracks, start, albumOrder = false, card = card) })
                 }
                 "settings" -> SettingsHome(prefs, lock, ::back, ::open,
                     if (pureMusic && canPlayMusic) entries else emptyList())
@@ -734,7 +739,7 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
     musicDismissed: Boolean, currentMusicId: String?, showPlayNext: Boolean,
     onRestoreMusic: () -> Unit,
     onGallery: (List<GalleryMedia>, Int, Map<Int, GalleryOrigin>, suspend (Int) -> Unit) -> Unit,
-    onAudio: (List<MusicTrack>, Int) -> Unit) {
+    onAudio: (List<MusicTrack>, Int, SongCardOrigin?) -> Unit) {
     val context = LocalContext.current
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     val motion = LocalLucentStyle.current.motion
@@ -1116,14 +1121,18 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                             LaunchedEffect(artworkBytes) {
                                 if (artworkBytes != null) artwork = withContext(Dispatchers.Default) { decodeMusicArtwork(artworkBytes) }
                             }
+                            val anchor = rememberSongCardAnchor(LucentTokens.cardRadius, 14.dp)
                             MusicLibraryCard(musicBackdrop, Modifier.padding(3.dp)) {
                                 Row(
-                                    Modifier.fillMaxWidth()
+                                    Modifier.fillMaxWidth().then(anchor.cardModifier)
                                         .combinedClickable(
                                             onClick = {
                                                 if (path == location) {
                                                     audioTapTick()
-                                                    if (selecting) onSelection(item) else onAudio(audioQueue, index)
+                                                    if (selecting) onSelection(item) else {
+                                                        cacheSongCardCover(track, artwork)
+                                                        onAudio(audioQueue, index, anchor.snapshot())
+                                                    }
                                                 }
                                             },
                                             onLongClick = { if (path == location) { pressTick(); onSelection(item) } }
@@ -1131,7 +1140,8 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                                         .padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    GreenMusicCover(track, Modifier.size(48.dp), 14.dp, decodedForList = artwork, listArtworkReady = true)
+                                    GreenMusicCover(track, Modifier.size(48.dp).then(anchor.artworkModifier), 14.dp,
+                                        decodedForList = artwork, listArtworkReady = true)
                                     Spacer(Modifier.width(12.dp))
                                     if (!selecting && musicTrack.scopeId == currentMusicId) {
                                         Icon(Icons.Rounded.GraphicEq, "当前歌曲", Modifier.size(19.dp),

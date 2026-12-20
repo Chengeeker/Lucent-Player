@@ -47,6 +47,14 @@ data class MusicLyrics(
     val isTimed: Boolean get() = lines.isNotEmpty()
     val hasText: Boolean get() = isTimed || plain.isNotBlank()
 
+    // Read the first sung phrase only once, even on a page updated by the playback clock.
+    internal val plainPreview by lazy {
+        val rows = plain.lines()
+        val index = rows.indexOfFirst { it.isNotBlank() && !isLyricCredit(it) }
+        if (index < 0) null else rows[index] to rows.getOrNull(index + 1)
+            ?.takeIf { index + 1 in plainTranslationRows }
+    }
+
     // Assign once per song in performance order. Hashing names gave 男 and 女 the same color.
     internal val singerOrder: Map<String, Int> by lazy {
         buildMap<String, Int> {
@@ -142,8 +150,7 @@ internal fun currentMusicLyricLine(lyrics: MusicLyrics, position: Long): MusicLy
 
 internal fun MusicLyrics.previewTranslation(position: Long): String? =
     if (isTimed) currentMusicLyricLine(this, position)?.translation?.takeIf { it.isNotBlank() }
-    else if (1 in plainTranslationRows) plain.lineSequence().drop(1).firstOrNull()
-    else null
+    else plainPreview?.second
 
 internal fun instrumentalLabel(lines: List<MusicLyricLine>, time: Long): String = when {
     lines.isEmpty() -> "暂无歌词"

@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -22,12 +23,16 @@ internal interface PlayerDrag {
 }
 
 /** A song tap can start a transition even before a compact player has ever been laid out. */
-internal enum class PlayerOpenOrigin { BROWSER, MINI }
+internal sealed interface PlayerOpenOrigin {
+    data object BROWSER : PlayerOpenOrigin
+    data object MINI : PlayerOpenOrigin
+}
 
 internal fun songOpenOrigin(
-    entry: MusicPlayerEntry, hasTrack: Boolean, miniDismissed: Boolean,
+    entry: MusicPlayerEntry, hasTrack: Boolean, miniDismissed: Boolean, card: SongCardOrigin? = null,
 ): PlayerOpenOrigin? = when {
     !entry.expand -> null
+    card != null -> card
     entry.mini && hasTrack && !miniDismissed -> PlayerOpenOrigin.MINI
     else -> PlayerOpenOrigin.BROWSER
 }
@@ -75,14 +80,21 @@ internal class PlayerExpansion(
         private set
     var moving by mutableStateOf(false)
         private set
-    var openingFromBrowser by mutableStateOf(false)
-        private set
+    private var origin by mutableStateOf<PlayerOpenOrigin>(PlayerOpenOrigin.MINI)
+    val openingFromBrowser get() = origin != PlayerOpenOrigin.MINI
+    val songCard get() = origin as? SongCardOrigin
     var travelPx by mutableFloatStateOf(0f)
     var miniArtwork by mutableStateOf(Rect.Zero)
     var fullArtwork by mutableStateOf(Rect.Zero)
-    val top get() = travelPx * (1f - progress)
-    val artworkFrame get() = playerArtworkFrame(miniArtwork, fullArtwork, progress)
-    val headerOffset get() = if (moving && fullArtwork.width > 0f && miniArtwork.width > 0f)
+    val top get() = (songCard?.card?.top ?: travelPx) * (1f - progress)
+    val startArtwork get() = songCard?.artwork ?: miniArtwork
+    // Use the same eased fraction for the bounds of the card and the cover.
+    // A mini's extra upward arc can cut off the cover when a card is near the top.
+    val artworkFrame get() = songCard?.let { lerp(it.artwork, fullArtwork, progress) }
+        ?: playerArtworkFrame(miniArtwork, fullArtwork, progress)
+    val controlsOffset get() = if (songCard != null && fullArtwork.width > 0f)
+        artworkFrame.bottom - fullArtwork.bottom else top
+    val headerOffset get() = if (moving && fullArtwork.width > 0f && startArtwork.width > 0f)
         minOf(top, artworkFrame.top - fullArtwork.top) else top
     // The title follows the cover. Reveal the toolbar only once its icons
     // clear the rounded upper edge, independently of the title's opacity.
@@ -120,7 +132,7 @@ internal class PlayerExpansion(
         settle?.cancel()
         isDragging = false
         // An early Back must retrace the same path, including the initial fade.
-        if (open) openingFromBrowser = origin == PlayerOpenOrigin.BROWSER
+        if (open) this.origin = origin
         if (target != open) {
             target = open
             onTarget(open)
@@ -130,7 +142,7 @@ internal class PlayerExpansion(
         if (!motion || remaining < .001f) {
             progress = destination
             moving = false
-            openingFromBrowser = false
+            this@PlayerExpansion.origin = PlayerOpenOrigin.MINI
             return
         }
         moving = true
@@ -141,7 +153,7 @@ internal class PlayerExpansion(
             )) { value, _ -> progress = value }
             progress = destination
             moving = false
-            openingFromBrowser = false
+            this@PlayerExpansion.origin = PlayerOpenOrigin.MINI
         }
     }
 
