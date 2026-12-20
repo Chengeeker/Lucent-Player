@@ -44,7 +44,6 @@ internal fun GreenMusicAlbumLyricsSwitcher(
     val latestChange by rememberUpdatedState(onChange)
     val activeLyrics by rememberUpdatedState(lyricsVisible)
     val motion = dev.chengeeker.lucent.LocalLucentStyle.current.motion
-    val displacement = remember(trackKey) { Animatable(0f) }
     var fingerX by remember(trackKey) { mutableFloatStateOf(0f) }
     var dragging by remember(trackKey) { mutableStateOf(false) }
     val easing = remember { CubicBezierEasing(.215f, .61f, .355f, 1f) }
@@ -53,6 +52,11 @@ internal fun GreenMusicAlbumLyricsSwitcher(
     // rounded outline is the clip during this flight; keep the pager clip otherwise.
     BoxWithConstraints(if (moving) modifier else modifier.clipToBounds()) {
         val width = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+        // A track or window change should start on the visible page. Normal taps and
+        // drag reversals keep driving the same animation from its current position.
+        val displacement = remember(trackKey, width) {
+            Animatable(musicPageTarget(lyricsVisible && expanded, width))
+        }
 
         LaunchedEffect(trackKey, lyricsVisible, expanded, width, motion, dragging) {
             if (!expanded) {
