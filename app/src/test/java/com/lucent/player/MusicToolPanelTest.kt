@@ -88,6 +88,35 @@ class MusicToolPanelTest {
         ui.runOnIdle { assertEquals(1, heights.size) }
     }
 
+    @Test fun collapsingExtrasClosesTheGapAboveTheNextSettingWithoutAnEmptyAnimation() {
+        ui.setContent {
+            CompositionLocalProvider(LocalLucentStyle provides LucentStyle(motion = true)) {
+                MaterialTheme {
+                    Column {
+                        MusicDisclosure("歌词附加内容", "注音与和声") {
+                            repeat(3) { LucentRow("歌词项 $it") }
+                        }
+                        LucentRow("歌词时间与来源")
+                    }
+                }
+            }
+        }
+        val header = ui.onNodeWithText("歌词附加内容")
+        fun nextTop() = ui.onNodeWithText("歌词时间与来源").fetchSemanticsNode().boundsInRoot.top
+        val before = nextTop()
+        header.performClick()
+        ui.onNodeWithText("歌词项 2").assertIsDisplayed()
+        ui.mainClock.autoAdvance = false
+        try {
+            header.performClick()
+            ui.mainClock.advanceTimeBy(48L)
+            ui.onNodeWithText("歌词项 2").assertDoesNotExist()
+            assertEquals(before, nextTop(), .5f)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun lyricsConsumeEdgeGesturesBeforeTheyReachTheSheet() {
         var leakedDistance = 0f
         var leakedVelocity = 0f
