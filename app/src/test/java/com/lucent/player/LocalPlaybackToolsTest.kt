@@ -203,6 +203,63 @@ class LocalPlaybackToolsTest {
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
+class QueueLyricsSyncTest {
+    private val first = MusicTrack("a", "original", "a.mp3", title = "A", artwork = byteArrayOf(1))
+    private val old = LyricFile("old", "b.lrc", "1")
+    private val second = MusicTrack("b", "original", "b.mp3", lyricsUrl = old.url, lyricFiles = listOf(old))
+    private val state = MusicPlaybackState(listOf(first, second), 0, playing = true, shuffle = true, speed = 1.25f)
+    private val added = LyricFile("new", "a.ttml", "2")
+    private fun source(track: MusicTrack, vararg files: LyricFile) = LocalMedia(
+        track.url, track.filename, false, "rescanned", lyricsUrl = files.firstOrNull()?.url, lyricFiles = files.toList(),
+    )
+
+    @Test fun additionsAndRemovalsUpdateAllRowsWithoutReplacingThePlayingSource() {
+        val available = mapOf("a" to source(first, added), "b" to source(second))
+        val after = state.withLibraryLyrics(available)!!
+        assertEquals(state.copy(songs = listOf(
+            first.copy(lyricsUrl = added.url, lyricFiles = listOf(added)),
+            second.copy(lyricsUrl = null, lyricFiles = emptyList()),
+        )), after)
+        assertNotSame(state.current, after.current)
+        assertSame(first.artwork, after.current!!.artwork)
+        assertEquals(first.scopeId, after.current!!.scopeId)
+        assertSame(after, after.withLibraryLyrics(available))
+    }
+
+    @Test fun versionOnlyUpdateOfAnotherTrackLeavesCurrentLyricsAlone() {
+        val changed = old.copy(version = "2")
+        val after = state.withLibraryLyrics(mapOf("b" to source(second, changed), "a" to source(first)))!!
+        assertSame(state.current, after.current)
+        assertEquals(listOf(changed), after.songs.last().lyricFiles)
+    }
+
+    @Test fun hiddenSongStillInvalidatesWholeQueueWithoutPartialChanges() {
+        assertNull(state.withLibraryLyrics(mapOf("a" to source(first, added))))
+        assertSame(first, state.current)
+        assertNull(first.lyricsUrl)
+    }
+
+    @Test fun timelineRefreshAndReorderingKeepNewCandidatesOverStaleMediaExtras() {
+        val after = state.withLibraryLyrics(mapOf("a" to source(first, added), "b" to source(second)))!!
+        val items = state.songs.map { MediaItem.Builder().setMediaId(it.scopeId).build() }.toMutableList()
+        val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, args ->
+            when (method.name) {
+                "getMediaItemCount" -> items.size
+                "getMediaItemAt" -> items[args!![0] as Int]
+                else -> error("Unexpected player command ${method.name}")
+            }
+        } as Player
+        assertSame(after.songs, player.recoverMusicQueue(after.songs, null))
+        items.reverse()
+        val reordered = player.recoverMusicQueue(after.songs, null)
+        assertSame(after.current, reordered.last())
+        assertEquals(listOf(added), reordered.last().lyricFiles)
+        assertNull(reordered.first().lyricsUrl)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = android.app.Application::class)
 class AlbumPlayOrderTest {
     private var shuffle = true
     private var listener: Player.Listener? = null

@@ -30,11 +30,58 @@ private fun unescape(text: String) = text.replace("&lt;", "<").replace("&gt;", "
 
 private fun cueText(value: String) = unescape(htmlTag.replace(rubyTag.replace(value, ""), ""))
 
+private val languageHint = Regex("""(?i)<(?:lang\s+|p\b[^>]{0,128}?\bclass\s*=\s*['"]?)([\w-]{2,32})""")
+private val translationHint = Regex("""(?i)^(?:\[(?:译文|翻译|translation)]|(?:译文|翻译|translation)\s*[:：])\s*""")
+
+// An ordinary subtitle line break is not a translation marker. Prefer explicit
+// language hints. For unmarked bilingual captions, only split distinct scripts.
+private fun writingSystem(text: String): Character.UnicodeScript? {
+    var script: Character.UnicodeScript? = null
+    for (letter in text) {
+        if (!letter.isLetter()) continue
+        val current = when (val value = Character.UnicodeScript.of(letter.code)) {
+            Character.UnicodeScript.COMMON, Character.UnicodeScript.INHERITED -> continue
+            Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HIRAGANA -> Character.UnicodeScript.HAN
+            else -> value
+        }
+        if (script != null && current != script) return null
+        script = current
+    }
+    return script
+}
+
+private fun splitSubtitleText(lines: List<String>, clean: (String) -> String): Pair<String, String> {
+    val first = lines.first()
+    if (lines.size == 1) return first to ""
+    val language = languageHint.find(first)?.groupValues?.get(1)
+    val script = writingSystem(clean(first))
+    val original = mutableListOf(first)
+    val translation = mutableListOf<String>()
+    for (line in lines.drop(1)) {
+        val text = clean(line)
+        val other = languageHint.find(line)?.groupValues?.get(1)
+        val label = translationHint.find(text)?.value
+        val translated = when {
+            label != null -> true
+            language != null && other != null -> !language.equals(other, ignoreCase = true)
+            script != null -> writingSystem(text)?.let { it != script } == true
+            else -> false
+        }
+        if (translated) translation += text.removePrefix(label.orEmpty()) else original += line
+    }
+    return original.joinToString("\n") to translation.joinToString("\n")
+}
+
 private fun subtitleLine(start: Long, end: Long?, lines: List<String>): MusicLyricLine? {
     if (end != null && end <= start) return null
-    val values = lines.flatMap { lineBreak.split(it) }.filter { it.isNotBlank() }
-    val main = values.firstOrNull() ?: return null
-    val voice = voiceTag.find(main)?.groupValues?.get(1).orEmpty()
+    val values = lines.flatMap { lineBreak.split(it) }.filter { cueText(it).isNotBlank() }
+    val first = values.firstOrNull() ?: return null
+    val voice = voiceTag.find(first)?.groupValues?.get(1).orEmpty()
+    val (otherVoices, rest) = values.drop(1).partition {
+        val who = voiceTag.find(it)?.groupValues?.get(1)
+        who != null && who != voice
+    }
+    val (main, translation) = splitSubtitleText(listOf(first) + rest, ::cueText)
     val ruby = rubyTag.findAll(main).joinToString(" ") { it.groupValues[1] }
     val color = htmlColor.find(main)?.groupValues?.get(1)?.let(::subtitleColor)
     val timeMarks = inlineTime.findAll(main).toList()
@@ -52,14 +99,10 @@ private fun subtitleLine(start: Long, end: Long?, lines: List<String>): MusicLyr
         val tail = cueText(main.substring(cursor))
         if (tail.isNotEmpty()) words += MusicLyricWord(tail, time, end)
     }
-    val (otherVoices, translations) = values.drop(1).partition {
-        val who = voiceTag.find(it)?.groupValues?.get(1)
-        who != null && who != voice
-    }
     return lyricLine(start, cueText(main), end, words,
         LyricMarks(singer = voice, pronunciation = ruby,
             harmony = otherVoices.joinToString(" / ") { cueText(it) }, color = color),
-        translations.joinToString("\n") { cueText(it) })
+        translation)
 }
 
 internal fun parseSubtitleLyrics(body: String): MusicLyrics {
@@ -99,7 +142,7 @@ internal fun parseSubtitleLyrics(body: String): MusicLyrics {
 
 internal fun parseSamiLyrics(body: String): MusicLyrics {
     val sync = Regex("""(?i)<sync\b[^>]{0,160}?\bstart\s*=\s*['"]?(\d{1,9})[^>]{0,160}>""")
-    val paragraph = Regex("""(?i)</?p\b[^>]{0,160}>""")
+    val paragraph = Regex("""(?i)(?=<p\b)""")
     val marks = sync.findAll(body).take(MAX_LYRIC_LINES + 1).toList()
     val rows = mutableListOf<MusicLyricLine>()
     for ((i, marker) in marks.withIndex()) {
@@ -155,7 +198,7 @@ internal fun parseAssLyrics(body: String): MusicLyrics {
         val end = lyricTime(read("end")) ?: continue
         if (end <= start) continue
         val lines = read("text").replace("\\h", " ").split("\\N", "\\n")
-        val main = lines.first()
+        val (main, translation) = splitSubtitleText(lines) { assOverrides.replace(it, "") }
         if (drawing.containsMatchIn(main)) continue
         val words = mutableListOf<MusicLyricWord>()
         val markers = assOverrides.findAll(main).filter { assTiming.containsMatchIn(it.value) }.toList()
@@ -170,7 +213,7 @@ internal fun parseAssLyrics(body: String): MusicLyrics {
         val color = assColor.find(main)?.groupValues?.get(1)?.let(::assRgb) ?: colors[read("style")]
         lyricLine(start, assOverrides.replace(main, ""), end, words,
             LyricMarks(singer = read("name").ifBlank { read("actor") }.take(80), color = color),
-            lines.drop(1).joinToString("\n") { assOverrides.replace(it, "") })?.let(rows::add)
+            translation)?.let(rows::add)
     }
     return timedLyrics(rows)
 }

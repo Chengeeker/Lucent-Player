@@ -118,8 +118,22 @@ internal fun musicLyricGraphemes(text: String): List<String> {
     return result
 }
 
+/** Keep the scroll anchor during instrumental passages, but stop singing at an explicit end. */
+internal fun List<MusicLyricLine>.lyricAnchor(position: Long): Int =
+    binarySearchBy(position) { it.timeMs }.let { if (it >= 0) it else -it - 2 }
+
+internal fun MusicLyricLine.singingAt(position: Long): Boolean =
+    position >= timeMs && position < (endMs ?: words.lastOrNull()?.endMs ?: Long.MAX_VALUE)
+
 internal fun currentMusicLyricLine(lyrics: MusicLyrics, position: Long): MusicLyricLine? =
-    lyrics.lines.lastOrNull { it.timeMs <= position }
+    lyrics.lines.getOrNull(lyrics.lines.lyricAnchor(position))?.takeIf { it.singingAt(position) }
+
+internal fun instrumentalLabel(lines: List<MusicLyricLine>, time: Long): String = when {
+    lines.isEmpty() -> "暂无歌词"
+    time < lines.first().timeMs -> "前奏"
+    time >= lines.last().timeMs -> "尾奏"
+    else -> "间奏"
+}
 
 
 private fun intBE(a: ByteArray, i: Int): Int = if (i < 0 || i + 4 > a.size) -1 else

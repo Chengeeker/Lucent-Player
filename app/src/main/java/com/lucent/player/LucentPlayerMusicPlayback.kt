@@ -39,6 +39,18 @@ data class MusicPlaybackState(
     val speed: Float = 1f, val error: String? = null,
 ) { val current: MusicTrack? get() = songs.getOrNull(index) }
 
+/** A missing URL invalidates the queue. Only sidecars may change while Media3 owns the source. */
+internal fun MusicPlaybackState.withLibraryLyrics(visible: Map<String, LocalMedia>): MusicPlaybackState? {
+    var revised: MutableList<MusicTrack>? = null
+    for ((position, track) in songs.withIndex()) {
+        val item = visible[track.url] ?: return null
+        if (item.lyricsUrl == track.lyricsUrl && item.lyricFiles == track.lyricFiles) continue
+        if (revised == null) revised = songs.toMutableList()
+        revised[position] = track.copy(lyricsUrl = item.lyricsUrl, lyricFiles = item.lyricFiles)
+    }
+    return if (revised == null) this else copy(songs = revised)
+}
+
 /** Suspend an existing shuffle choice only for one ordered pass through an album. */
 internal class AlbumPlayOrder : Player.Listener {
     private var held: Player? = null
@@ -399,6 +411,16 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
             position.value = 0L; duration.value = 0L; lyrics.value = MusicLyrics()
         } else refresh()
     }
+    internal fun syncQueueLyrics(visible: Map<String, LocalMedia>): Boolean {
+        val before = mutable.value
+        val after = before.withLibraryLyrics(visible) ?: return false
+        if (after !== before) {
+            mutable.value = after
+            if (after.current !== before.current) reloadLyrics()
+        }
+        return true
+    }
+
     internal fun reloadLyrics() {
         lastMetadataKey = null
         updateMetadata()
@@ -415,6 +437,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
             lyricsLoading.value = true
             try {
                 val tags = warmTags(track) ?: EmbeddedMusicTags()
+                ensureActive()
                 if (mutable.value.current?.scopeId != track.scopeId) return@launch
                 val updated = track.copy(title = tags.title.ifBlank { track.title },
                     artist = tags.artist.ifBlank { track.artist }, album = tags.album.ifBlank { track.album },

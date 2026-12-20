@@ -90,7 +90,9 @@ class MainActivity : FragmentActivity() {
                 Box(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize().then(if (session.locked) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier)) {
                         val external = externalViewIntent
-                        if (external == null) AlbumScreen(application as AlbumApplication, prefs, lock, this@MainActivity, session)
+                        if (external == null) SongLyricHost(application as AlbumApplication, prefs, session.locked) {
+                            AlbumScreen(application as AlbumApplication, prefs, lock, this@MainActivity, session)
+                        }
                         else if (!session.locked) key(external) {
                             ExternalMediaScreen(external, ::finish)
                         }

@@ -29,6 +29,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal val LocalLyricsLocked = compositionLocalOf { false }
+
 private class LyricDocumentPicker : ActivityResultContracts.OpenDocument() {
     override fun createIntent(context: Context, input: Array<String>): Intent =
         super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
@@ -42,7 +44,6 @@ internal fun LyricSourceSettings(prefs: AlbumPreferences) {
     val state by music.state.collectAsState()
     val track = state.current
     val options = prefs.lyricOptions
-    var manage by rememberSaveable { mutableStateOf(false) }
     MusicGroup("歌词样式与来源", Icons.Outlined.AutoAwesome) {
         MusicChoice("歌词样式", options.style, listOf(
             LucentChoice(LyricStyle.AUTO, "跟随播放器", "音乐专属模式使用沉浸，其余使用经典"),
@@ -50,13 +51,12 @@ internal fun LyricSourceSettings(prefs: AlbumPreferences) {
             LucentChoice(LyricStyle.IMMERSIVE, "沉浸", "封面取色、逐字高亮与对唱"),
             LucentChoice(LyricStyle.PICTURE, "图文", "在歌词配图或专辑封面上显示当前句"),
         ), options::setMode)
-        if (track != null) LucentRow("本曲歌词", track.title, onClick = { manage = true })
+        if (track != null) LucentRow("本曲歌词", track.title, onClick = LocalOpenLyrics.current)
         MusicChoice("查找顺序", options.order, LyricOrder.entries.map { LucentChoice(it, it.label) }) {
             options.choose(it)
             music.reloadLyrics()
         }
     }
-    if (manage && track != null) SongLyricDialog(app, track, prefs) { manage = false }
 }
 
 @Composable
@@ -102,18 +102,27 @@ internal fun SongLyricDialog(
     val options = prefs.lyricOptions
     val music = app.music
     val lyrics by music.lyrics.collectAsState()
+    val loading by music.lyricsLoading.collectAsState()
     val scope = rememberCoroutineScope()
-    val files = remember(track.url) { SongLyricFiles(app, track.url) }
+    // The queue can advance independently while the user is writing.
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var editUrl by rememberSaveable { mutableStateOf("") }
+    var editTitle by rememberSaveable { mutableStateOf("") }
+    val editor = editing
+    val songUrl = if (editor != null) editUrl else track.url
+    val songTitle = if (editor != null) editTitle else track.title
+    val files = remember(songUrl) { SongLyricFiles(app, songUrl) }
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
     var requested by rememberSaveable { mutableStateOf("") }
-    var editing by remember(track.url) { mutableStateOf<String?>(null) }
-    var reset by remember(track.url) { mutableStateOf<LyricSlot?>(null) }
+    var replaceOnImport by rememberSaveable { mutableStateOf(false) }
+    var replacing by remember(songUrl) { mutableStateOf(false) }
+    var reset by remember(songUrl) { mutableStateOf<LyricSlot?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    var slots by remember(track.url) { mutableStateOf(emptyMap<LyricSlot, String>()) }
+    var slots by remember(files, revision) { mutableStateOf<Map<LyricSlot, String>?>(null) }
     LaunchedEffect(files, revision) {
         slots = withContext(Dispatchers.IO) {
-            LyricSlot.entries.mapNotNull { slot -> files.read(slot)?.let { slot to it.name } }.toMap()
+            LyricSlot.entries.mapNotNull { slot -> files.savedName(slot)?.let { slot to it } }.toMap()
         }
     }
     fun notify(text: String) { Toast.makeText(app, text, Toast.LENGTH_SHORT).show() }
@@ -124,12 +133,16 @@ internal fun SongLyricDialog(
             try {
                 action()
                 revision++
-                if (music.state.value.current?.url == track.url) {
-                    editing = null
+                editing = null
+                if (music.state.value.current?.url == songUrl) {
                     music.reloadLyrics()
                     notify("已更新本曲歌词")
-                }
+                } else notify("已更新《$songTitle》的歌词")
             } catch (cancel: CancellationException) { throw cancel }
+            catch (mismatch: LyricCompanionMismatch) {
+                notify(if (mismatch.timedMain) "时间或行数与主歌词不匹配，原设置已保留。"
+                    else "请先选择带时间轴的主歌词。原设置已保留。")
+            }
             catch (_: Exception) { notify("未能读取，请检查格式和大小。原设置已保留。") }
             finally { busy = false }
         }
@@ -137,23 +150,40 @@ internal fun SongLyricDialog(
     val launcher = rememberLauncherForActivityResult(LyricDocumentPicker()) { uri ->
         val slot = LyricSlot.entries.find { it.name == pending }
         if (uri != null && slot != null) {
-            if (requested != track.url) notify("歌曲已切换，请重新选择文件")
-            else update { files.importFile(slot, uri) }
+            if (requested != songUrl || requested != music.state.value.current?.url) {
+                notify("歌曲已切换，请重新选择文件")
+            } else {
+                val replace = replaceOnImport
+                val main = music.lyrics.value
+                update { files.importFile(slot, uri, main, replace) }
+            }
         }
         pending = null
+        replaceOnImport = false
     }
+    // Keep the launcher registered behind the app lock, but never show a separate dialog window.
+    if (LocalLyricsLocked.current) return
+    fun pick(slot: LyricSlot, replace: Boolean = false) {
+        requested = songUrl
+        pending = slot.name
+        replaceOnImport = replace
+        runCatching { launcher.launch(arrayOf(if (slot == LyricSlot.PICTURE) "image/*" else "*/*")) }
+            .onFailure { pending = null; notify("无法打开文件选择器") }
+    }
+    val editable = !busy && slots != null
+    val currentCopy = slots?.get(LyricSlot.MAIN)
     val offset = options.songOffset(track.url)
-    val editor = editing
     ReviewAlertDialog(
         onDismissRequest = { if (!busy) { if (editing != null) editing = null else close() } },
         title = { Text(if (editor == null) "本曲歌词" else "编辑歌词") },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                Text(songTitle, style = MaterialTheme.typography.titleMedium, maxLines = 2)
                 if (editor != null) {
-                    Text("可写纯文本或 LRC。只保存在本机，恢复自动查找即可撤销。编辑副本只保留行时间、原文和译文。")
+                    if (songUrl != track.url) Text("已切歌，保存仍会更新上方歌曲。", color = MaterialTheme.colorScheme.primary)
+                    Text("可写纯文本或 LRC，只保存在本机。编辑副本只保留行时间、原文和译文。恢复自动查找会删除副本。")
                     OutlinedTextField(value = editor, onValueChange = { if (it.length <= 64000) editing = it },
-                        modifier = Modifier.fillMaxWidth(), minLines = 6, maxLines = 10,
+                        modifier = Modifier.fillMaxWidth(), minLines = 6, maxLines = 10, readOnly = busy,
                         label = { Text("歌词正文") })
                 } else {
                     Text(lyrics.source.ifBlank { "没有匹配的歌词" } +
@@ -164,8 +194,12 @@ internal fun SongLyricDialog(
                         TextButton(onClick = hapticClick {
                             if (lyrics.plain.length > 64000 || lyrics.lines.sumOf { it.text.length + it.translation.length + 30 } > 64000)
                                 notify("歌词过长，请使用文件导入")
-                            else editing = editableLyrics(lyrics)
-                        }, enabled = !busy) { Text("编辑") }
+                            else {
+                                editUrl = track.url
+                                editTitle = track.title
+                                editing = editableLyrics(lyrics)
+                            }
+                        }, enabled = editable && !loading) { Text("编辑") }
                         TextButton(onClick = hapticClick {
                             val text = lyrics.forDisplay(prefs.musicShowTranslation).displayText(options)
                             app.getSystemService(ClipboardManager::class.java)
@@ -192,17 +226,14 @@ internal fun SongLyricDialog(
                         style = MaterialTheme.typography.bodySmall)
                     for (slot in LyricSlot.entries) {
                         TextButton(onClick = hapticClick {
-                            requested = track.url
-                            pending = slot.name
-                            runCatching { launcher.launch(arrayOf(if (slot == LyricSlot.PICTURE) "image/*" else "*/*")) }
-                                .onFailure { notify("无法打开文件选择器") }
-                        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                            if (slot == LyricSlot.MAIN && currentCopy != null) replacing = true else pick(slot)
+                        }, enabled = editable, modifier = Modifier.fillMaxWidth()) {
                             Icon(if (slot == LyricSlot.PICTURE) Icons.Outlined.Image else Icons.Outlined.NoteAdd, null)
                             Spacer(Modifier.width(10.dp))
                             Text(slot.label, Modifier.weight(1f))
                             Icon(Icons.Outlined.ChevronRight, null)
                         }
-                        val name = slots[slot]
+                        val name = slots?.get(slot)
                         if (name != null) TextButton(onClick = hapticClick { reset = slot }, enabled = !busy) {
                             Text(if (slot == LyricSlot.MAIN) "恢复自动查找 · $name" else "移除 · $name", maxLines = 2)
                         }
@@ -212,13 +243,25 @@ internal fun SongLyricDialog(
             }
         },
         confirmButton = { TextButton(onClick = hapticClick {
-            if (editor == null) close() else update { files.edit(editor) }
-        }, enabled = !busy && (editor == null || editor.isNotBlank())) { Text(if (editor == null) "完成" else "保存") } },
-        dismissButton = { if (editor != null) TextButton(onClick = hapticClick { editing = null }) { Text("取消") } },
+            if (editor == null) close()
+            else if (currentCopy != null) replacing = true
+            else update { files.edit(editor) }
+        }, enabled = !busy && (editor == null || editable && editor.isNotBlank())) { Text(if (editor == null) "完成" else "保存") } },
+        dismissButton = { if (editor != null) TextButton(onClick = hapticClick { editing = null }, enabled = !busy) { Text("取消") } },
     )
+    if (replacing && currentCopy != null) {
+        ReviewAlertDialog(onDismissRequest = { replacing = false }, title = { Text("替换本曲的主歌词？") },
+            text = { Text("新歌词将覆盖本机副本「$currentCopy」。原文件会保留，覆盖后无法恢复旧副本。") },
+            confirmButton = { LucentAction(if (editor == null) "选择文件" else "替换", {
+                replacing = false
+                if (editor == null) pick(LyricSlot.MAIN, replace = true)
+                else update { files.edit(editor, replaceMain = true) }
+            }, primary = false) },
+            dismissButton = { LucentAction("取消", { replacing = false }, primary = false) })
+    }
     reset?.let { slot ->
         ReviewAlertDialog(onDismissRequest = { reset = null }, title = { Text("移除本曲的${slot.label}副本？") },
-            text = { Text("原文件会保留，移除后自动查找可用内容。") },
+            text = { Text("只会删除本机副本，原文件会保留。已编辑的内容无法恢复。") },
             confirmButton = { LucentAction("移除", { reset = null; update { files.clear(slot) } }, primary = false) },
             dismissButton = { LucentAction("取消", { reset = null }, primary = false) })
     }

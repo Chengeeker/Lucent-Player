@@ -62,12 +62,13 @@ internal class LyricOptions(context: Context) {
     fun useInterlude(value: Boolean) { interlude = value; storage.edit().putBoolean("interlude", value).apply() }
     fun useDirectory(context: Context, next: Uri?) {
         val old = tree?.let(Uri::parse)
-        if (next == old) return
         val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
         if (next != null) {
             require(next.scheme == "content" && DocumentsContract.isTreeUri(next))
             context.contentResolver.takePersistableUriPermission(next, read)
         }
+        // Picking the same directory can renew a grant revoked since the last selection.
+        if (next == old) return
         tree = next?.toString()
         storage.edit().putString("tree", tree).apply()
         if (old != null) runCatching { context.contentResolver.releasePersistableUriPermission(old, read) }
@@ -118,16 +119,26 @@ private suspend fun <T> loadOrNull(action: suspend () -> T): T? = try {
 catch (_: Exception) { null }
 
 internal data class LyricAttachment(val name: String, val bytes: ByteArray)
+internal class LyricCompanionMismatch(val timedMain: Boolean) : IllegalArgumentException()
 
 // A user-picked file is copied only after successful validation. No write access to the original.
 internal class SongLyricFiles(private val app: AlbumApplication, url: String) {
     private val key = UUID.nameUUIDFromBytes(url.toByteArray())
     private fun slot(which: LyricSlot) = AtomicFile(app.filesDir.resolve("lyrics/$key-${which.name}"))
+    private fun AtomicFile.hasCopy() = baseFile.exists() || java.io.File(baseFile.path + ".bak").exists()
     private companion object { val lock = Any() }
+
+    fun savedName(which: LyricSlot): String? = synchronized(lock) {
+        val file = slot(which)
+        if (!file.hasCopy()) return@synchronized null
+        // Also let the user remove or replace a damaged copy.
+        runCatching { DataInputStream(file.openRead().buffered()).use { it.readUTF() } }
+            .getOrDefault("无法读取的副本")
+    }
 
     fun read(which: LyricSlot): LyricAttachment? = synchronized(lock) {
         val file = slot(which)
-        if (!file.baseFile.exists() && !java.io.File(file.baseFile.path + ".bak").exists()) return@synchronized null
+        if (!file.hasCopy()) return@synchronized null
         runCatching {
             DataInputStream(file.openRead().buffered()).use { input ->
                 val name = input.readUTF()
@@ -138,8 +149,10 @@ internal class SongLyricFiles(private val app: AlbumApplication, url: String) {
         }.getOrNull()
     }
 
-    private fun save(which: LyricSlot, data: LyricAttachment) = synchronized(lock) {
+    private fun save(which: LyricSlot, data: LyricAttachment, replaceMain: Boolean) = synchronized(lock) {
         val file = slot(which)
+        // The picker can stay open while another dialog writes a copy for the same track.
+        if (which == LyricSlot.MAIN && !replaceMain) check(!file.hasCopy())
         val stream = file.startWrite()
         try {
             val out = DataOutputStream(stream.buffered())
@@ -158,7 +171,9 @@ internal class SongLyricFiles(private val app: AlbumApplication, url: String) {
         synchronized(lock) { slot(which).delete() }
     }
 
-    suspend fun importFile(which: LyricSlot, uri: Uri) = withContext(Dispatchers.IO) {
+    suspend fun importFile(
+        which: LyricSlot, uri: Uri, main: MusicLyrics, replaceMain: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
         require(uri.scheme == "content")
         val resolver = app.contentResolver
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -169,17 +184,22 @@ internal class SongLyricFiles(private val app: AlbumApplication, url: String) {
             it.lyricBytes(if (picture) 8 * MAX_LYRIC_BYTES else MAX_LYRIC_BYTES)
         }
         val result = if (picture) requireNotNull(LocalMusicMetadata(app).compactArtwork(bytes)) else {
-            require(parseLyricFile(bytes, name).hasText)
+            val parsed = parseLyricFile(bytes, name)
+            require(parsed.hasText)
+            if (which == LyricSlot.TRANSLATION || which == LyricSlot.PHONETIC) {
+                if (!canMatchLyricCompanion(main, parsed)) throw LyricCompanionMismatch(main.isTimed)
+            }
             bytes
         }
         coroutineContext.ensureActive()
-        save(which, LyricAttachment(name, result))
+        save(which, LyricAttachment(name, result), replaceMain)
     }
 
-    suspend fun edit(text: String) = withContext(Dispatchers.IO) {
+    suspend fun edit(text: String, replaceMain: Boolean = false) = withContext(Dispatchers.IO) {
         val bytes = text.toByteArray()
         require(text.isNotBlank() && text.length <= 64000 && parseLyricFile(bytes, "编辑.lrc").hasText)
-        save(LyricSlot.MAIN, LyricAttachment("本机编辑.lrc", bytes))
+        coroutineContext.ensureActive()
+        save(LyricSlot.MAIN, LyricAttachment("本机编辑.lrc", bytes), replaceMain)
     }
 }
 

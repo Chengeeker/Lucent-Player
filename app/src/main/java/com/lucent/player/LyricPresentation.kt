@@ -1,8 +1,7 @@
 package com.lucent.player
 
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -11,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,6 +24,39 @@ import androidx.compose.ui.unit.sp
 import dev.chengeeker.lucent.review.hapticClick
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+internal val LocalOpenLyrics = staticCompositionLocalOf<() -> Unit> { {} }
+
+/** Keep the picker registered even when leaving for DocumentsUI locks the player. */
+@Composable
+internal fun SongLyricHost(
+    app: AlbumApplication, prefs: AlbumPreferences, locked: Boolean, content: @Composable () -> Unit,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val show = remember { { open = true } }
+    CompositionLocalProvider(LocalOpenLyrics provides show, LocalLyricsLocked provides locked) {
+        content()
+        if (open) {
+            val state by app.music.state.collectAsState()
+            val track = state.current
+            if (track != null) SongLyricDialog(app, track, prefs) { open = false }
+            else SideEffect { open = false }
+        }
+    }
+}
+
+/** Smooth normal player ticks only. Never sweep backwards over a freshly selected line. */
+@Composable
+internal fun karaokeClock(position: Long, motion: Boolean): Float {
+    val target = position.toFloat()
+    if (!motion) return target
+    val time = remember { Animatable(target) }
+    LaunchedEffect(position) {
+        if (target - time.value in 0f..800f) time.animateTo(target, tween(220, easing = LinearEasing))
+        else time.snapTo(target)
+    }
+    return time.value.takeIf { target - it in 0f..800f } ?: target
+}
 
 internal fun immersiveLyricScheme(base: ColorScheme): ColorScheme {
     val hsv = FloatArray(3)
@@ -77,7 +110,7 @@ internal fun LyricHints(line: MusicLyricLine, options: LyricOptions, centered: B
 
 internal fun interludeProgress(lines: List<MusicLyricLine>, time: Long): Float? {
     if (time < 0L || lines.isEmpty()) return null
-    val index = lines.binarySearchBy(time) { it.timeMs }.let { if (it >= 0) it else -it - 2 }
+    val index = lines.lyricAnchor(time)
     val next = lines.getOrNull(index + 1)?.timeMs ?: return null
     val previous = lines.getOrNull(index)
     val start = if (previous == null) 0L else previous.endMs ?: previous.words.lastOrNull()?.endMs ?: return null
@@ -102,7 +135,7 @@ internal fun LyricToolbar(lyrics: MusicLyrics, time: Long, prefs: AlbumPreferenc
         }
         if (progress != null && !compact) Row(Modifier.width(80.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("间奏", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+            Text(instrumentalLabel(lyrics.lines, time), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.weight(1f), color = colors.primary)
         }
         IconButton(onClick = hapticClick {
@@ -128,14 +161,13 @@ internal fun PictureLyrics(
         value = null
         value = withContext(Dispatchers.Default) { decodeMusicArtwork(bytes) }
     }
-    val current = lyrics.lines.indexOfLast { it.timeMs <= time }.coerceAtLeast(0)
-    val line = lyrics.lines.getOrNull(current)
-    val words = remember(line, duration, prefs.musicLyricKaraoke, prefs.style.motion) {
-        if (line != null && prefs.style.motion) musicKaraokeWords(lyrics.lines, current, duration, prefs.musicLyricKaraoke)
+    val current = lyrics.lines.lyricAnchor(time)
+    val line = lyrics.lines.getOrNull(current)?.takeIf { it.singingAt(time) }
+    val words = remember(lyrics.lines, line, duration, prefs.musicLyricKaraoke) {
+        if (line != null) musicKaraokeWords(lyrics.lines, current, duration, prefs.musicLyricKaraoke)
         else emptyList()
     }
-    val position by animateFloatAsState(time.toFloat(),
-        if (prefs.style.motion) tween(220, easing = LinearEasing) else snap(), label = "picture-words")
+    val position = karaokeClock(time, prefs.style.motion && words.isNotEmpty())
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val side = minOf(maxWidth, maxHeight, 540.dp)
         val small = side < 230.dp
@@ -155,7 +187,8 @@ internal fun PictureLyrics(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(if (small) 3.dp else 8.dp)) {
                         if (line == null) {
-                            Text(lyrics.plain.ifBlank { "暂无歌词，可在下方导入" },
+                            Text(if (lyrics.isTimed) instrumentalLabel(lyrics.lines, time)
+                                else lyrics.plain.ifBlank { "暂无歌词，可在下方导入" },
                                 fontSize = textSize.sp, lineHeight = (textSize * 1.3f).sp, color = Color.White,
                                 textAlign = TextAlign.Center)
                         } else {
