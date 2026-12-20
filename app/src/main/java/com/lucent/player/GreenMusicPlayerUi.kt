@@ -188,7 +188,7 @@ internal fun GreenMusicMiniPlayer(
     val playbackPosition by music.position.collectAsState()
     val position = lyricClock(playbackPosition, prefs.musicLyricOffsetMs + prefs.lyricOptions.songOffset(track.url))
     val scope = rememberCoroutineScope()
-    var showMiniQueue by remember { mutableStateOf(false) }
+    var showMiniQueue by remember(prefs.pureMusic) { mutableStateOf(false) }
     val nextIndex = remember(state.index, state.songs.size, state.shuffle) {
         if (state.songs.isEmpty()) 0 else (state.index + 1) % state.songs.size
     }
@@ -209,7 +209,6 @@ internal fun GreenMusicMiniPlayer(
         }
     }
     val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
-    BackHandler(enabled = showMiniQueue) { showMiniQueue = false }
     // Attach this observer to the STATIC outer Box, not to the translating
     // Surface. Only touches beginning in the compact bottom row can pull;
     // the inline queue above remains free for normal vertical scrolling.
@@ -281,6 +280,9 @@ internal fun GreenMusicMiniPlayer(
                         animationSpec = tween(260, easing = CubicBezierEasing(.215f, .61f, .355f, 1f)),
                     ) + fadeOut(tween(140)),
                 ) {
+                    // Switching library modes can mount a new browser while the mini bar stays alive.
+                    // Register with the open queue so Back closes it before the page beneath it.
+                    BackHandler(enabled = showMiniQueue) { showMiniQueue = false }
                     InlineMiniMusicQueue(
                         music = music,
                         songs = state.songs,
