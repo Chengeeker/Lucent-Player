@@ -59,11 +59,27 @@ class MiniSettingsLayoutContractTest {
         }
     }
 
+    @Test fun onlyTheOptInMusicPlayerReclaimsUnusedLyricSpace() {
+        val empty = MusicLyrics(plain = "  ")
+        val plain = MusicLyrics(plain = "风从海上来")
+        val timed = MusicLyrics(lines = listOf(MusicLyricLine(2000L, "风从海上来", "Wind from the sea")))
+        assertTrue(showCoverLyrics(true, false, empty))
+        assertFalse(showCoverLyrics(true, true, empty))
+        for (pure in listOf(false, true)) {
+            assertTrue(showCoverLyrics(true, pure, timed))
+            assertTrue(showCoverLyrics(true, pure, plain))
+            assertFalse(showCoverLyrics(false, pure, timed))
+            assertFalse(showCoverLyrics(false, pure, plain))
+            assertFalse(showCoverLyrics(false, pure, empty))
+        }
+    }
+
     @Test fun playerSettingsReserveMiniSpaceAndTheCoverRemainsAnEntryToLyrics() {
         assertTrue(source("MusicSettings.kt").contains("28.dp + selectionBarClearance(miniVisible)"))
         val album = segment(source("GreenMusicPlayerUi.kt"), "album = {", "lyrics = {")
-        assertTrue(album.contains("if (prefs.musicCoverLyrics) Box("))
-        assertTrue(album.substringBefore("if (prefs.musicCoverLyrics) Box(").contains("showLyrics = true"))
+        assertTrue(album.contains("showCoverLyrics(prefs.musicCoverLyrics, prefs.pureMusic, lyric)"))
+        assertTrue(album.contains("if (preview) Box("))
+        assertTrue(album.substringBefore("if (preview) Box(").contains("showLyrics = true"))
         val removal = segment(source("LucentPlayerMusicService.kt"), "override fun onTaskRemoved", "override fun onDestroy")
         assertTrue(removal.contains("getBoolean(\"musicStopOnTaskRemoved\", false)"))
         assertTrue(removal.contains("music.cancelSleepTimer()"))

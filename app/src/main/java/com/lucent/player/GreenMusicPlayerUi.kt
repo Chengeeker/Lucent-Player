@@ -160,6 +160,9 @@ private fun currentLyric(lyrics: MusicLyrics, now: Long, fallback: String): Stri
         ?: lyrics.plain.takeUnless { lyrics.isTimed }?.lineSequence()?.firstOrNull { it.isNotBlank() }
         ?: fallback.ifBlank { "暂无歌词" }
 
+internal fun showCoverLyrics(enabled: Boolean, pureMusic: Boolean, lyrics: MusicLyrics): Boolean =
+    enabled && (!pureMusic || lyrics.isTimed || lyrics.plain.isNotBlank())
+
 /** Compact mini-player: no progress rail; only metadata and playback actions. */
 internal val miniPlayerCompactRowHeight = 58.dp
 
@@ -835,6 +838,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
         .drawBehind { drawRect(gradient, alpha = playerTintAlpha(player.progress)) }
         .safeDrawingPadding()) {
         val dual = useLandscapePlayer(maxWidth, maxHeight)
+        val compactPortrait = prefs.pureMusic && !dual && maxHeight < 600.dp
         val pullDown = if ((!dual && showLyrics) || showQueue || tool != null) Modifier
             else Modifier.playerPullDown(player)
         BackHandler(enabled = expanded) { if (showLyrics && !dual) showLyrics = false else onBack() }
@@ -864,7 +868,9 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                     Text(track.title, fontSize = if (compact) 18.sp else 24.sp, lineHeight = if (compact) 22.sp else 29.sp,
                         fontWeight = FontWeight.Bold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(4.dp))
-                    Text(track.artist.ifBlank { "未知歌手" },
+                    val artist = track.artist.ifBlank { "未知歌手" }
+                    Text(if (prefs.pureMusic && track.album.isNotBlank() && track.album != artist)
+                        "$artist · ${track.album}" else artist,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -973,7 +979,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                     moving = player.moving,
                 )
             } else {
-                songTitle(false)
+                songTitle(compactPortrait)
                 GreenMusicAlbumLyricsSwitcher(
                     trackKey = track.scopeId,
                     lyricsVisible = showLyrics,
@@ -984,7 +990,8 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                     album = {
                         // Keep this node mounted even while lyrics are displayed.
                         // Decoding the cover again on return caused a brief placeholder flash.
-                        // Reserve the bilingual subtitle area only when it is visible.
+                        // Avoid repeating the artist in a second, empty lyric area in music mode.
+                        val preview = showCoverLyrics(prefs.musicCoverLyrics, prefs.pureMusic, lyric)
                         Column(Modifier.fillMaxSize(),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp),
@@ -992,13 +999,12 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                                 BoxWithConstraints(Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center) {
                                     val available = minOf(maxWidth, maxHeight).coerceAtLeast(1.dp)
-                                    val coverSize = if (prefs.musicCoverLyrics) minOf(available, 320.dp) else available
+                                    val coverSize = if (preview) minOf(available, 320.dp) else available
                                     artwork(coverSize, Modifier.clickable(onClick = hapticClick { showLyrics = true }))
                                 }
                             }
-                            // Exactly the same position for monolingual and bilingual
-                            // lyrics: reserve enough height for two lines of each.
-                            if (prefs.musicCoverLyrics) Box(Modifier.fillMaxWidth().height(112.dp),
+                            // Reserve a stable height for both languages as the active line changes.
+                            if (preview) Box(Modifier.fillMaxWidth().height(if (compactPortrait) 76.dp else 112.dp),
                                 contentAlignment = Alignment.Center) {
                                 Column(Modifier.fillMaxWidth().then(controls)
                                     .clickable(onClick = hapticClick { showLyrics = true })
@@ -1006,17 +1012,17 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(if (loadingLyrics) "正在读取歌词…"
-                                        else currentLyric(lyric, lyricPosition, track.artist),
+                                        else currentLyric(lyric, lyricPosition, if (prefs.pureMusic) "前奏" else track.artist),
                                         textAlign = TextAlign.Center,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        maxLines = if (compactPortrait) 1 else 2, overflow = TextOverflow.Ellipsis)
                                     if (!loadingLyrics) currentMusicLyricLine(lyric, lyricPosition)
                                         ?.translation?.takeIf { it.isNotBlank() }?.let { translation ->
                                             Text(translation, textAlign = TextAlign.Center,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 lineHeight = 19.sp,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                maxLines = if (compactPortrait) 1 else 2, overflow = TextOverflow.Ellipsis)
                                         }
                                 }
                             }
