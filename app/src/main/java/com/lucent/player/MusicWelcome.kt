@@ -31,6 +31,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -71,11 +72,11 @@ internal fun MusicHomeHeader(
 
 /** The same crop and contrast treatment are used in the editor and on Home. */
 @Composable
-internal fun MusicProfilePreview(profile: MusicProfile, modifier: Modifier = Modifier) {
+internal fun MusicProfilePreview(profile: MusicProfile, modifier: Modifier = Modifier, heightLimit: Dp = 250.dp) {
     BoxWithConstraints(modifier) {
         val small = maxWidth < 300.dp
-        val height = (maxWidth / 2.1f).coerceIn(120.dp, 250.dp)
-            .coerceAtLeast(94.dp * LocalDensity.current.fontScale.coerceAtMost(1.65f))
+        val height = (maxWidth / 2.1f).coerceAtLeast(120.dp).coerceAtMost(heightLimit)
+            .coerceAtLeast(74.dp * LocalDensity.current.fontScale.coerceAtMost(1.65f))
         val scrim = Color(0xFF120F1C)
         val shadow = Shadow(Color.Black.copy(alpha = .48f), Offset(0f, 1.5f), 5f)
         Box(Modifier.fillMaxWidth().height(height).clip(bannerShape)
@@ -118,59 +119,64 @@ internal fun MusicProfilePreview(profile: MusicProfile, modifier: Modifier = Mod
 
 @Composable
 internal fun MusicWelcome(
-    wide: Boolean, hasSongs: Boolean, open: (String) -> Unit, shuffleAll: () -> Unit,
+    wide: Boolean, headroom: Dp, hasSongs: Boolean, open: (String) -> Unit, shuffleAll: () -> Unit,
 ) {
     val profile = LocalMusicProfile.current
     val edit = LocalMusicProfileEditor.current
+    val compact = headroom < 190.dp
+    val heightLimit = if (wide) headroom.coerceIn(98.dp, 250.dp) else 250.dp
     val banner: @Composable () -> Unit = {
         MusicProfilePreview(profile, Modifier.fillMaxWidth().clip(bannerShape)
             .lucentClick(role = Role.Button, onClick = edit)
-            .semantics { contentDescription = "编辑昵称、头像和首页封面" })
+            .semantics { contentDescription = "编辑昵称、头像和首页封面" }, heightLimit)
     }
     if (!hasSongs) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Box(Modifier.widthIn(max = 560.dp)) { banner() }
+            Box(Modifier.widthIn(max = heightLimit * 2.24f)) { banner() }
         }
         return
     }
     val actions: @Composable () -> Unit = {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val stacked = maxWidth < 262.dp * LocalDensity.current.fontScale
-            val gutter = if (maxWidth < 320.dp) 10.dp else 16.dp
+            val gutter = if (compact) 8.dp else if (maxWidth < 320.dp) 10.dp else 16.dp
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gutter)) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gutter)) {
-                    Shortcut(Icons.Outlined.History, "历史记录", stacked) { open(HISTORY_KEY) }
-                    Shortcut(Icons.Outlined.LibraryAdd, "最近添加", stacked) { open(ADDED_KEY) }
+                    Shortcut(Icons.Outlined.History, "历史记录", stacked, compact) { open(HISTORY_KEY) }
+                    Shortcut(Icons.Outlined.LibraryAdd, "最近添加", stacked, compact) { open(ADDED_KEY) }
                 }
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gutter)) {
-                    Shortcut(Icons.AutoMirrored.Outlined.TrendingUp, "最常播放", stacked) { open(TOP_KEY) }
-                    Shortcut(Icons.Rounded.Shuffle, "随机播放", stacked, shuffleAll)
+                    Shortcut(Icons.AutoMirrored.Outlined.TrendingUp, "最常播放", stacked, compact) { open(TOP_KEY) }
+                    Shortcut(Icons.Rounded.Shuffle, "随机播放", stacked, compact, shuffleAll)
                 }
             }
         }
     }
-    if (wide) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        Box(Modifier.weight(1f)) { banner() }
-        Box(Modifier.weight(1f)) { actions() }
-    } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    if (wide) BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = ((maxWidth - 24.dp) / 2).coerceAtMost(heightLimit * 2.36f)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Box(Modifier.width(width)) { banner() }
+            Box(Modifier.weight(1f)) { actions() }
+        }
+    } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 20.dp)) {
         banner()
         actions()
     }
 }
 
 @Composable
-private fun RowScope.Shortcut(icon: ImageVector, label: String, stacked: Boolean, action: () -> Unit) {
+private fun RowScope.Shortcut(icon: ImageVector, label: String, stacked: Boolean, compact: Boolean, action: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val content: @Composable () -> Unit = {
         Icon(icon, null, Modifier.size(21.dp), tint = colors.primary)
         Text(label, color = colors.onSurface, style = MaterialTheme.typography.titleMedium,
             fontWeight = reviewWeight(FontWeight.Medium), maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
-    Box(Modifier.weight(1f).heightIn(min = 56.dp).fillMaxHeight().clip(RoundedCornerShape(18.dp))
+    Box(Modifier.weight(1f).heightIn(min = if (compact) 48.dp else 56.dp).fillMaxHeight().clip(RoundedCornerShape(18.dp))
         .background(colors.surfaceContainer).lucentClick(role = Role.Button, onClick = action),
         contentAlignment = Alignment.Center) {
-        if (stacked) Column(Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+        if (stacked) Column(Modifier.padding(horizontal = 6.dp, vertical = if (compact) 5.dp else 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) { content() }
         else Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) { content() }

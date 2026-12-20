@@ -64,8 +64,8 @@ internal fun MusicHome(
             contentPadding = PaddingValues(bottom = bottom), verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             item(key = "welcome") {
-                Box(Modifier.padding(start = padding, end = padding, top = 12.dp)) {
-                    MusicWelcome(wide, library.tracks.isNotEmpty(), openGroup, shuffleAll)
+                Box(Modifier.padding(start = padding, end = padding, top = if (heroHeight < 120.dp) 4.dp else 12.dp)) {
+                    MusicWelcome(wide, heroHeight + 16.dp, library.tracks.isNotEmpty(), openGroup, shuffleAll)
                 }
             }
             if (library.tracks.isEmpty()) {
@@ -88,9 +88,6 @@ internal fun MusicHome(
                     }
                 }
             }
-            if (!wide && mix.isNotEmpty()) item(key = "mix") {
-                DailyMixHero(music, mix, heroHeight, padding, play) { openGroup(MIX_KEY) }
-            }
             if (recent.isNotEmpty()) item(key = "recent") {
                 MusicShelf("最近播放", padding, { openSection(MusicSection.RECENT) }) {
                     itemsIndexed(recent.take(12), key = { _, song -> song.url }) { index, song ->
@@ -106,6 +103,9 @@ internal fun MusicHome(
                         }
                     }
                 }
+            }
+            if (!wide && mix.isNotEmpty()) item(key = "mix") {
+                DailyMixHero(music, mix, heroHeight, padding, play) { openGroup(MIX_KEY) }
             }
             item(key = "albums") {
                 MusicShelf("专辑", padding, { openSection(MusicSection.ALBUMS) }) {

@@ -137,14 +137,24 @@ internal fun mixCoverSongs(mix: List<MusicTrack>): List<MusicTrack> =
 internal fun songSuggestions(newest: List<MusicTrack>, day: LocalDate, round: Int): List<MusicTrack> {
     val pool = newest.take(40).distinctBy { it.url }
     if (pool.size < 2) return pool
-    val step = if (pool.size <= 8) 1 else 8
-    val start = Math.floorMod(day.toEpochDay() + round.toLong() * step, pool.size.toLong()).toInt()
-    val rotated = pool.drop(start) + pool.take(start)
-    val albums = hashSetOf<String>()
-    val (unique, more) = rotated.partition { song ->
-        albums.add(if (song.album.isBlank()) song.url else song.albumKey())
+    val seed = Math.floorMod(day.toEpochDay(), pool.size.toLong()).toInt()
+    val albums = (pool.drop(seed) + pool.take(seed))
+        .groupBy { if (it.album.isBlank()) it.url else it.albumKey() }.values
+    // Interleave albums once, then page through tracks. Picking distinct albums
+    // independently on every refresh could immediately bring back the same songs.
+    val ordered = buildList<MusicTrack> {
+        var depth = 0
+        while (size < pool.size) {
+            for (album in albums) album.getOrNull(depth)?.let { add(it) }
+            depth++
+        }
     }
-    return (unique + more).take(8)
+    val count = minOf(8, ordered.size)
+    val start = Math.floorMod(round.toLong() * count, ordered.size.toLong()).toInt()
+    // Rotate full batches so albums do not get stuck in the same visual slot.
+    val overlaps = ordered.size > count && ordered.size < count * 2
+    val turn = if (overlaps) 0 else Math.floorMod(round, count)
+    return List(count) { ordered[(start + (it + turn) % count) % ordered.size] }
 }
 
 internal fun searchMusic(tracks: List<MusicTrack>, query: String): List<MusicTrack> {

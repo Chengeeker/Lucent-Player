@@ -18,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -223,9 +224,8 @@ private fun MusicProfileDialog(
         title = { Text("编辑个人封面") },
         text = {
             val focus = LocalFocusManager.current
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                MusicProfilePreview(profile, Modifier.fillMaxWidth())
+            val config = LocalConfiguration.current
+            val fields: @Composable () -> Unit = {
                 OutlinedTextField(
                     value = profile.nickname, onValueChange = draft::rename, enabled = ready,
                     modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("昵称") },
@@ -257,12 +257,35 @@ private fun MusicProfileDialog(
                 model.error?.let {
                     Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = colors.error)
                 }
+            }
+            val editActions: @Composable () -> Unit = {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = hapticClick(draft::restore), enabled = ready && profile != MusicProfile()) {
                         Text("恢复默认")
                     }
                     TextButton(onClick = hapticClick(draft::undo), enabled = ready && draft.canUndo) {
                         Text("撤销")
+                    }
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // Keep the keyboard from switching the editor layout while the user types.
+                if (maxWidth >= 440.dp && config.screenWidthDp > config.screenHeightDp) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MusicProfilePreview(profile, Modifier.fillMaxWidth())
+                            editActions()
+                        }
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)) { fields() }
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MusicProfilePreview(profile, Modifier.fillMaxWidth())
+                        fields()
+                        editActions()
                     }
                 }
             }
