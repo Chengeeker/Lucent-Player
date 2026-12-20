@@ -33,7 +33,7 @@ private fun MusicTrack.albumKey(albumArtist: String = ""): String {
 }
 
 /** Only the already authorized, folder-filtered music page may contribute tracks.
- * The index supplies grouping metadata only, never additional playable items. */
+ * The index supplies metadata only, never additional playable items. */
 internal class MusicCatalog(
     media: List<LocalMedia>,
     index: List<IndexedMedia>,
@@ -42,6 +42,7 @@ internal class MusicCatalog(
     val tracks = folderAudioQueue(media, sort.mode, sort.descending)
     private val byUrl = tracks.associateBy { it.url }
 
+    val recentlyAdded: List<MusicTrack>
     val albums: List<MusicGroup>
     val artists: List<MusicGroup>
     val folders: List<MusicGroup>
@@ -50,6 +51,9 @@ internal class MusicCatalog(
 
     init {
         val metadata = index.asSequence().filter { it.item.url in byUrl }.associateBy { it.item.url }
+        // Keep ties and unknown dates stable across library sorts, including equal IDs on other volumes.
+        recentlyAdded = tracks.sortedWith(compareByDescending<MusicTrack> { metadata[it.url]?.addedAtSeconds }
+            .thenBy { it.url })
         fun List<MusicGroup>.ordered(): List<MusicGroup> {
             if (sort.mode != AlbumSort.NAME) return this
             val byTitle = compareBy<MusicGroup> { it.title.groupName() }.thenBy { it.key }
@@ -128,6 +132,20 @@ internal fun dailyMix(tracks: List<MusicTrack>, day: LocalDate): List<MusicTrack
 
 internal fun mixCoverSongs(mix: List<MusicTrack>): List<MusicTrack> =
     mix.distinctBy { if (it.album.isBlank()) it.url else it.albumKey() }.take(5)
+
+/** A small, stable window of recent additions. Refresh advances the window without rescanning. */
+internal fun songSuggestions(newest: List<MusicTrack>, day: LocalDate, round: Int): List<MusicTrack> {
+    val pool = newest.take(40).distinctBy { it.url }
+    if (pool.size < 2) return pool
+    val step = if (pool.size <= 8) 1 else 8
+    val start = Math.floorMod(day.toEpochDay() + round.toLong() * step, pool.size.toLong()).toInt()
+    val rotated = pool.drop(start) + pool.take(start)
+    val albums = hashSetOf<String>()
+    val (unique, more) = rotated.partition { song ->
+        albums.add(if (song.album.isBlank()) song.url else song.albumKey())
+    }
+    return (unique + more).take(8)
+}
 
 internal fun searchMusic(tracks: List<MusicTrack>, query: String): List<MusicTrack> {
     val words = query.tagText().split(Regex("\\s+")).filter(String::isNotEmpty)

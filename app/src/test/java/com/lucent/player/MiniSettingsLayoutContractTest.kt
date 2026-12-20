@@ -16,34 +16,89 @@ class MiniSettingsLayoutContractTest {
     private fun segment(body: String, start: String, end: String): String =
         body.substringAfter(start).substringBefore(end)
 
-    @Test fun relatedControlsStayTogetherAndLyricsHaveOneSharedEditor() {
+    @Test fun playbackControlsStayTogetherAndOnlySecondaryOptionsAreCollapsed() {
         val page = source("MusicSettings.kt")
         val main = segment(page, "internal fun MusicSettingsPage(", "internal fun LyricSettingsPage(")
-        val groups = listOf(
-            "播放" to listOf("KeepBackground", "StopOnTaskRemoved", "SkipSilence"),
-            "播放页" to listOf("KeepScreenOn", "RoundCover", "ProgressWavy"),
-            "迷你播放器" to listOf("MiniPlayer", "OpenPlayer", "MiniRecovery"),
-            "歌曲列表" to listOf("ListFilename", "ShowPlayNext"),
-            "显示与排版" to listOf("CoverLyrics", "ShowTranslation", "LyricsCenter", "LyricsFontSize", "LyricsWeight"),
-            "播放效果" to listOf("LyricsBlur", "LyricsStagger", "LyricKaraoke"),
-        )
-        for ((name, preferences) in groups) {
-            val group = page.substringAfter("MusicGroup(\"$name\"", "").substringBefore("MusicGroup(")
-            assertTrue(name, group.isNotEmpty())
-            for (preference in preferences) {
-                assertTrue("$name / $preference", group.contains("prefs::updateMusic$preference"))
-            }
-            if ("MusicChoice(" in group) {
-                assertTrue(name, group.lastIndexOf("LucentToggle(") < group.indexOf("MusicChoice("))
-            }
+        val playback = segment(main, "MusicGroup(\"播放\"", "MusicGroup(\"播放页\"")
+        val controls = segment(main, "MusicGroup(\"播放页\"", "MusicDisclosure(")
+        val details = main.substringAfter("MusicDisclosure(\"外观与歌曲列表\"", "")
+        val actions = listOf("KeepBackground", "StopOnTaskRemoved", "SkipSilence")
+            .map { playback.indexOf("prefs::updateMusic$it") }
+        assertTrue(actions.first() >= 0 && actions.zipWithNext().all { (a, b) -> a < b })
+        assertFalse(source("MusicTools.kt").contains("musicSkipSilence"))
+        assertTrue(controls.contains("prefs::updateMusicKeepScreenOn"))
+        assertTrue(controls.contains("MusicPlayerEntry.from(prefs.musicMiniPlayer, prefs.musicOpenPlayer)"))
+        assertTrue(controls.contains("prefs.updateMusicPlayerEntry(it.mini, it.expand)"))
+        assertFalse(main.contains("prefs::updateMusicMiniPlayer"))
+        assertFalse(main.contains("prefs::updateMusicOpenPlayer"))
+        assertTrue(controls.contains("LucentRow(\"歌词设置\", onClick = onLyrics)"))
+        for (preference in listOf("RoundCover", "ProgressWavy", "ListFilename", "ShowPlayNext")) {
+            assertTrue(preference, details.contains("prefs::updateMusic$preference"))
         }
-        assertTrue(main.contains("if (prefs.musicMiniPlayer) {"))
-        assertTrue(main.contains("LucentRow(\"歌词设置\", onClick = onLyrics)"))
+        assertTrue(details.lastIndexOf("LucentToggle(") < details.indexOf("MusicChoice("))
+        assertTrue(details.substringAfter("if (prefs.musicMiniPlayer) {", "").contains("prefs::updateMusicMiniRecovery"))
         assertFalse(main.contains("LyricOffsetSetting("))
+    }
+
+    @Test fun lyricsShareOnePageAndPictureModeExcludesScrollingOnlyEffects() {
+        val page = source("MusicSettings.kt")
+        val lyrics = segment(page, "internal fun MusicLyricSettings(", "internal fun MusicDisclosure(")
+        val common = lyrics.substringBefore("MusicDisclosure(")
+        for (preference in listOf("CoverLyrics", "ShowTranslation", "LyricsFontSize", "LyricKaraoke")) {
+            assertTrue(preference, common.contains("prefs::updateMusic$preference"))
+        }
+        assertTrue(common.lastIndexOf("LucentToggle(") < common.indexOf("MusicChoice("))
+        assertTrue(common.contains("LyricSourceSettings(prefs)"))
+        val scrolling = segment(lyrics, "if (style != LyricStyle.PICTURE) {", "\n            }")
+        assertTrue(scrolling.contains("options::useCenter"))
+        assertFalse(lyrics.contains("prefs::updateMusicLyricsStagger"))
+        for (preference in listOf("LyricsCenter", "LyricsBlur")) {
+            assertTrue(preference, scrolling.contains("prefs::updateMusic$preference"))
+        }
+        assertTrue(lyrics.substringAfter("MusicDisclosure(", "").contains("prefs::updateMusicLyricsWeight"))
+        for (option in listOf("Color", "Interlude", "Pronunciation", "Harmony", "Annotations")) {
+            assertTrue(option, lyrics.contains("options::use$option"))
+        }
+        val sourcePage = source("LyricSourceSettings.kt")
+        val primary = segment(sourcePage, "internal fun LyricSourceSettings(", "internal fun LyricExtraSettings(")
+        assertTrue(primary.contains("MusicChoice(\"歌词样式\""))
+        assertTrue(primary.contains("LocalOpenLyrics.current"))
+        assertTrue(lyrics.contains("LyricExtraSettings(prefs)"))
+        val advanced = sourcePage.substringAfter("MusicDisclosure(\"同步与来源\"", "")
+        assertTrue(advanced.contains("LyricOffsetSetting(prefs)"))
+        assertTrue(advanced.contains("options.choose(it)"))
+        assertTrue(advanced.contains("onClick = LocalOpenLyricDirectory.current"))
+        assertFalse(sourcePage.contains("LocalFolderPicker()"))
+        val host = segment(source("LyricPresentation.kt"), "internal fun SongLyricHost(", "internal fun karaokeClock(")
+        assertTrue(host.substringBefore("CompositionLocalProvider(")
+            .contains("rememberLauncherForActivityResult(remember { LocalFolderPicker() })"))
+        assertTrue(host.contains("LocalOpenLyricDirectory provides chooseFolder"))
+        assertTrue(host.contains("picker.launch(null)"))
+        val result = segment(host, "LaunchedEffect(locked, pendingFolder)", "CompositionLocalProvider(")
+        assertTrue(result.substringAfter("if (locked) return@LaunchedEffect", "")
+            .contains("prefs.lyricOptions.useDirectory(app, folder)"))
+        assertTrue(result.contains("app.music.reloadLyrics()"))
         assertTrue(page.contains("MusicPreferences(\"歌词设置\", miniVisible, onBack) { MusicLyricSettings(prefs) }"))
-        assertTrue(page.contains("LyricOffsetSetting(prefs)"))
         assertTrue(source("MusicTools.kt").contains("MusicTool.LYRICS -> MusicLyricSettings(prefs)"))
         assertTrue(source("MainActivity.kt").contains("\"musicLyrics\" -> LyricSettingsPage("))
+    }
+
+    @Test fun collapsedChildrenAreRemovedAndInactiveMediaDoesNotClutterSettings() {
+        val disclosure = segment(source("MusicSettings.kt"), "internal fun MusicDisclosure(", "internal fun MusicGroup(")
+        assertTrue(disclosure.contains("rememberSaveable"))
+        assertTrue(disclosure.contains("stateDescription"))
+        assertTrue(disclosure.contains("Role.Button"))
+        assertTrue(disclosure.contains("if (expanded) content()"))
+        val settings = source("SettingsScreens.kt")
+        val home = segment(settings, "internal fun SettingsHome(", "internal fun DefaultTabSettingsPage(")
+        assertTrue(home.contains("if (prefs.canChooseStartPage)"))
+        assertTrue(home.contains("if (prefs.canManageMusic)"))
+        assertTrue(home.contains("LucentSection(\"隐私与安全\")"))
+        assertTrue(settings.contains("if (!prefs.musicOnly) LucentSection(\"图库布局\")"))
+        assertTrue(settings.contains("if (prefs.canChooseTabLayout && !LocalLyricsLocked.current)"))
+        assertTrue(settings.contains("mediaPermissionSummary(prefs.enabledMedia, access)"))
+        assertTrue(segment(settings, "LucentSection(\"文件夹规则\")", "LucentSection(\"系统权限\")")
+            .contains("enabledKinds.forEach"))
     }
 
     @Test fun presetsUseBalancedRowsAndMakeSpaceForLargerLabels() {

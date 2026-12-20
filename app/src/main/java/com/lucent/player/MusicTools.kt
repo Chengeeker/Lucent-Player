@@ -94,7 +94,7 @@ internal fun MusicToolSheet(
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             when (tool) {
                 MusicTool.TIMER -> SleepTimerControls(music, dismiss)
-                MusicTool.SOUND -> MusicSoundControls(music, prefs)
+                MusicTool.SOUND -> MusicSoundControls(music)
                 MusicTool.LYRICS -> MusicLyricSettings(prefs)
             }
         }
@@ -132,7 +132,7 @@ private fun SleepTimerControls(music: LucentPlayerMusicPlayback, dismiss: () -> 
 }
 
 @Composable
-private fun MusicSoundControls(music: LucentPlayerMusicPlayback, prefs: AlbumPreferences) {
+private fun MusicSoundControls(music: LucentPlayerMusicPlayback) {
     val state by music.state.collectAsState()
     val tools = (LocalContext.current.applicationContext as AlbumApplication).playbackTools
     val scope = rememberCoroutineScope()
@@ -167,9 +167,6 @@ private fun MusicSoundControls(music: LucentPlayerMusicPlayback, prefs: AlbumPre
         onReset = { tools.saveVolume(100) }, resetValue = 100, resetLabel = "恢复应用音量",
         onPreview = tools::previewVolume, onChange = tools::saveVolume)
     state.current?.let { LoopControls(music, tools, it.scopeId) }
-    LucentCard {
-        LucentToggle("跳过静音", prefs.musicSkipSilence, prefs::updateMusicSkipSilence)
-    }
 }
 
 internal fun loopTime(ms: Long): String {
@@ -234,16 +231,14 @@ private fun LoopControls(music: LucentPlayerMusicPlayback, tools: LocalPlaybackT
 
 @Composable
 internal fun LyricOffsetSetting(prefs: AlbumPreferences) {
-    LucentCard {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            MusicAdjustment("全局歌词校时", prefs.musicLyricOffsetMs / 100, -50..50, {
-                when {
-                    it == 0 -> "同步"
-                    it > 0 -> "提前 ${it / 10f} 秒"
-                    else -> "延后 ${-it / 10f} 秒"
-                }
-            }, onReset = { prefs.updateMusicLyricOffsetMs(0) }) { prefs.updateMusicLyricOffsetMs(it * 100) }
-        }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        MusicAdjustment("全局歌词校时", prefs.musicLyricOffsetMs / 100, -50..50, {
+            when {
+                it == 0 -> "同步"
+                it > 0 -> "提前 ${it / 10f} 秒"
+                else -> "延后 ${-it / 10f} 秒"
+            }
+        }, onReset = { prefs.updateMusicLyricOffsetMs(0) }) { prefs.updateMusicLyricOffsetMs(it * 100) }
     }
 }
 

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -37,6 +38,10 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 internal const val MIX_KEY = "daily"
+internal const val HISTORY_KEY = "history"
+internal const val ADDED_KEY = "added"
+internal const val TOP_KEY = "top"
+internal const val SUGGESTIONS_KEY = "suggestions"
 
 @Stable
 internal class MusicNavigation(start: MusicDestination) {
@@ -130,7 +135,7 @@ internal fun MusicBrowser(
     miniVisible: Boolean, musicDismissed: Boolean, currentId: String?, showPlayNext: Boolean,
     selecting: Boolean, selected: List<String>, onRefresh: () -> Unit, onSettings: () -> Unit,
     onSelect: (String) -> Unit, onSelectAll: (List<MusicTrack>) -> Unit, onCancelSelection: () -> Unit,
-    onRestoreMusic: () -> Unit, onAudio: (List<MusicTrack>, Int, Boolean) -> Unit,
+    onRestoreMusic: () -> Unit, onAudio: (List<MusicTrack>, Int, Boolean, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -148,6 +153,10 @@ internal fun MusicBrowser(
         mix = picks
     }
     val library = catalog
+    var suggestionRound by rememberSaveable(day) { mutableIntStateOf(0) }
+    val suggestions = remember(library, day, suggestionRound) {
+        songSuggestions(library?.recentlyAdded.orEmpty(), day, suggestionRound)
+    }
     val recent = remember(library, prefs.recentSongs) { library?.resolve(prefs.recentSongs).orEmpty() }
     val favoriteUrls = prefs.favoriteSongs
     var favorites by remember(library) { mutableStateOf(emptyList<MusicTrack>()) }
@@ -197,10 +206,15 @@ internal fun MusicBrowser(
         val home = screen.destination == MusicDestination.HOME && screen.detail == null
         val searching = screen.destination == MusicDestination.SEARCH && screen.detail == null
         val section = screen.section.takeIf { screen.detail == null }
-        val group = remember(library, screen.detail, mix) {
+        val ranked = if (screen.detail == TOP_KEY) prefs.mostPlayedSongs else emptyList()
+        val group = remember(library, screen.detail, mix, recent, ranked, suggestions) {
             when (val key = screen.detail) {
                 null -> null
                 MIX_KEY -> MusicGroup(MIX_KEY, "今日混音", "每天更新", mix)
+                HISTORY_KEY -> MusicGroup(key, "历史记录", "最近播放", recent)
+                ADDED_KEY -> MusicGroup(key, "最近添加", "按入库时间排列", library?.recentlyAdded.orEmpty())
+                TOP_KEY -> MusicGroup(key, "最常播放", "按播放次数排列", library?.resolve(ranked).orEmpty())
+                SUGGESTIONS_KEY -> MusicGroup(key, "新歌混音", "从最近添加中挑选", suggestions)
                 else -> library?.group(key)
             }
         }
@@ -220,13 +234,12 @@ internal fun MusicBrowser(
             section == MusicSection.SONGS -> library?.tracks.orEmpty()
             else -> emptyList()
         }
-        val waiting = (library == null || loading) && library?.tracks.isNullOrEmpty()
         val scope = rememberCoroutineScope()
         val interactive = active && page == screen
-        fun requestPlayback(queue: List<MusicTrack>, start: Int, albumOrder: Boolean) {
+        fun requestPlayback(queue: List<MusicTrack>, start: Int, albumOrder: Boolean, shuffleAll: Boolean = false) {
             if (interactive && !selecting) {
                 focus.clearFocus()
-                onAudio(queue, start, albumOrder)
+                onAudio(queue, start, albumOrder, shuffleAll)
             }
         }
         val play: (List<MusicTrack>, Int) -> Unit = { queue, start -> requestPlayback(queue, start, albumOrder = false) }
@@ -247,8 +260,12 @@ internal fun MusicBrowser(
                 }
             }
             Column(Modifier.fillMaxSize().then(if (searching) Modifier.imePadding() else Modifier)) {
-                MusicBrowserHeader(
-                    title = group?.title ?: screen.destination.label, date = day.takeIf { home },
+                if (home && !selecting) MusicHomeHeader(
+                    search = { navigation.select(MusicDestination.SEARCH) },
+                    favorites = { navigation.library(MusicSection.FAVORITES) },
+                    restore = onRestoreMusic.takeIf { musicDismissed }, settings = onSettings,
+                ) else MusicBrowserHeader(
+                    title = group?.title ?: screen.destination.label,
                     back = if (screen.detail != null) navigation::back else null,
                     selectedCount = if (selecting) selected.size else null,
                     onSelectAll = { onSelectAll(tracks) }, onCancelSelection = onCancelSelection,
@@ -275,15 +292,18 @@ internal fun MusicBrowser(
                     resetKey = screen,
                 ) {
                     when {
-                        waiting -> MusicBrowserMessage("正在读取音乐", busy = true)
+                        library == null || (loading && library.tracks.isEmpty()) ->
+                            MusicBrowserMessage("正在读取音乐", busy = true)
+                        home -> MusicHome(
+                            grid, contentBottom, music, mix, recent, library, error, onRefresh, play,
+                            openGroup = { navigation.detail = it }, openSection = navigation::library,
+                            suggestions = suggestions, refreshSuggestions = { suggestionRound++ },
+                            shuffleAll = { requestPlayback(library.tracks, 0, albumOrder = false, shuffleAll = true) },
+                        )
                         error != null && library.tracks.isEmpty() ->
                             MusicBrowserMessage("无法读取音乐", error, onRefresh = onRefresh)
                         library.tracks.isEmpty() ->
                             MusicBrowserMessage("暂无音乐", "请检查音乐文件夹规则，或将歌曲添加到本机后刷新。", onRefresh = onRefresh)
-                        home -> MusicHome(
-                            grid, contentBottom, music, mix, recent, library, error, onRefresh, play,
-                            openGroup = { navigation.detail = it }, openSection = navigation::library,
-                        )
                         else -> MusicCollectionGrid(
                             grid, contentBottom, music, prefs, section, groups, group, tracks,
                             searching, query, results == null, error, onRefresh,

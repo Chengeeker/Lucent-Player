@@ -26,6 +26,25 @@ import dev.chengeeker.lucent.review.NavigationGlassChoice
 import dev.chengeeker.lucent.review.hapticClick
 import kotlin.math.roundToInt
 
+internal val AlbumPreferences.canChooseStartPage: Boolean
+    get() = if (pureMusic) MusicDestination.entries.size > 1 else visibleTabs.size > 1
+
+internal val AlbumPreferences.canChooseTabLayout: Boolean
+    get() = enabledMedia.containsAll(LibraryTab.MIXED.kinds)
+
+internal val AlbumPreferences.canManageMusic: Boolean
+    get() = MediaKind.AUDIO in enabledMedia || lyricOptions.tree != null
+
+internal fun mediaPermissionSummary(enabled: Set<MediaKind>, access: MediaAccess): String =
+    MediaKind.entries.filter { it in enabled || access.canRead(it) }.joinToString(" · ") { kind ->
+        val status = when {
+            access.hasFullAccess(kind) -> "已授权"
+            access.canRead(kind) -> "部分授权"
+            else -> "未授权"
+        }
+        kind.label + status + if (kind in enabled) "" else "（未显示）"
+    }
+
 @Composable
 private fun SettingsScaffold(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     BackdropHost(overlay = { LucentHeader(title, onBack) }) {
@@ -41,10 +60,15 @@ internal fun SettingsHome(prefs: AlbumPreferences, lock: AppLock, onBack: () -> 
     SettingsScaffold("设置", onBack) {
         // Personalisation and music belong to one concise action group.
         LucentSection("偏好与功能") {
-            LucentRow("默认打开位置", if (prefs.pureMusic) prefs.musicStart.label else prefs.effectiveDefaultTab.label,
-                Icons.Outlined.Home, onClick = { open("defaultTab") })
+            if (prefs.canChooseStartPage) {
+                LucentRow("默认打开位置", if (prefs.pureMusic) prefs.musicStart.label else prefs.effectiveDefaultTab.label,
+                    Icons.Outlined.Home, onClick = { open("defaultTab") })
+            }
             LucentRow("个性化", icon = Icons.Outlined.Palette, onClick = { open("appearance") })
-            LucentRow("音乐播放器", icon = Icons.Outlined.LibraryMusic, onClick = { open("musicSettings") })
+            if (prefs.canManageMusic) {
+                LucentRow("音乐播放器", if (MediaKind.AUDIO !in prefs.enabledMedia) "管理已授权的歌词目录" else null,
+                    icon = Icons.Outlined.LibraryMusic, onClick = { open("musicSettings") })
+            }
             LucentRow("媒体库", "显示内容、文件夹规则和权限",
                 Icons.Outlined.Collections, onClick = { open("library") })
         }
@@ -89,37 +113,31 @@ internal fun LibrarySettingsPage(
     onRules: (MediaKind) -> Unit,
 ) {
     SettingsScaffold("媒体库", onBack) {
+        val enabledKinds = MediaKind.entries.filter { it in prefs.enabledMedia }
         LucentCard {
-            val types = MediaKind.entries.filter { it in prefs.enabledMedia }.joinToString("、") { it.label }
+            val types = enabledKinds.joinToString("、") { it.label }
             val summary = when {
                 prefs.pureMusic -> "音乐专属模式"
                 prefs.musicOnly -> "音乐 · 歌曲列表"
-                else -> "$types · ${prefs.tabLayout.label}"
+                prefs.canChooseTabLayout -> "$types · ${prefs.tabLayout.label}"
+                else -> types
             }
             LucentRow("显示内容", summary, Icons.Outlined.PermMedia, onClick = onMediaTypes)
         }
         LucentSection("文件夹规则") {
-            MediaKind.entries.forEach { kind ->
+            enabledKinds.forEach { kind ->
                 val rules = prefs.mediaFolderRules.getValue(kind)
                 val icon = when (kind) {
                     MediaKind.IMAGE -> Icons.Outlined.Photo
                     MediaKind.VIDEO -> Icons.Outlined.VideoLibrary
                     MediaKind.AUDIO -> Icons.Outlined.LibraryMusic
                 }
-                val status = if (kind in prefs.enabledMedia) "" else "已关闭显示 · "
-                LucentRow(kind.label, "$status${rules.mode.label} · ${rules.activeFolders.size} 个目录", icon,
+                LucentRow(kind.label, "${rules.mode.label} · ${rules.activeFolders.size} 个目录", icon,
                     onClick = { onRules(kind) })
             }
         }
         LucentSection("系统权限") {
-            val summary = MediaKind.entries.joinToString(" · ") { kind ->
-                val status = when {
-                    access.hasFullAccess(kind) -> "已授权"
-                    access.canRead(kind) -> "部分授权"
-                    else -> "未授权"
-                }
-                "${kind.label}$status"
-            }
+            val summary = mediaPermissionSummary(prefs.enabledMedia, access)
             LucentRow("媒体读取权限", summary, Icons.Outlined.PermMedia)
             if (prefs.enabledMedia.any { !access.hasFullAccess(it) })
                 LucentRow("更改媒体授权", icon = Icons.Outlined.LockOpen, onClick = authorize)
@@ -150,10 +168,10 @@ internal fun MediaTypesPage(prefs: AlbumPreferences, onBack: () -> Unit, report:
                 LucentToggle("音乐专属模式", prefs.pureMusic, onChange = { enabled ->
                     runCatching { prefs.updatePureMusic(enabled) }
                         .onFailure { report("无法保存音乐专属模式设置，请重试。") }
-                }, subtitle = "关闭时只显示歌曲列表。开启后可切换首页、搜索和曲库，最近播放仅保存在本机。",
+                }, subtitle = "将歌曲列表换成首页、搜索和曲库。最近播放和播放次数仅保存在本机。",
                     icon = Icons.Outlined.Headphones)
             }
-        } else LucentSection("底栏入口") {
+        } else if (prefs.canChooseTabLayout && !LocalLyricsLocked.current) LucentSection("底栏入口") {
             LucentChoiceRow(
                 title = "底栏布局",
                 value = prefs.tabLayout,
@@ -277,7 +295,7 @@ fun AppearancePage(prefs: AlbumPreferences, locked: Boolean, onBack: () -> Unit,
         FontWeightSetting(style.customWeight, style.weight * 100, "Lucent Player", hapticsEnabled = style.haptics,
             onReset = { prefs.updateStyle(style.copy(customWeight = false)) }, onCommit = { prefs.updateStyle(style.copy(weight = it / 100, customWeight = true)) })
         FontSizeSetting(style.font, onCommit = { prefs.updateStyle(style.copy(font = it)) })
-        LucentSection("图库布局") {
+        if (!prefs.musicOnly) LucentSection("图库布局") {
             LucentRow("文件夹每行显示数量", columnChoiceLabel(prefs.folderColumns), Icons.Outlined.Folder, onClick = { open("folderColumns") })
             LucentRow("图片与视频每行显示数量", columnChoiceLabel(prefs.columns), Icons.Outlined.GridView, onClick = { open("columns") })
             LucentToggle("显示文件名称", prefs.showMediaNames, prefs::updateShowMediaNames,
@@ -288,7 +306,8 @@ fun AppearancePage(prefs: AlbumPreferences, locked: Boolean, onBack: () -> Unit,
             }
         }
         LucentSection("显示效果") {
-            LucentToggle("使用液态玻璃效果", style.glass, { prefs.updateStyle(style.copy(glass = it)) }, "应用于图片查看器和悬浮操作栏")
+            LucentToggle("使用液态玻璃效果", style.glass, { prefs.updateStyle(style.copy(glass = it)) },
+                if (prefs.musicOnly) "应用于悬浮操作栏" else "应用于图片查看器和悬浮操作栏")
             if (style.glass && !locked) NavigationGlassChoice(style.translucent, hapticsEnabled = style.haptics) { prefs.updateStyle(style.copy(translucent = it)) }
         }
         LucentSection("屏幕显示") { LucentRow("屏幕帧率设置", if (prefs.refresh == 0) "系统默认" else "${prefs.refresh} Hz", Icons.Outlined.Speed, onClick = { open("refresh") }) }

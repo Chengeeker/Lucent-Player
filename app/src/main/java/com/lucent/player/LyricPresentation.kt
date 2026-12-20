@@ -1,5 +1,8 @@
 package com.lucent.player
 
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -26,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal val LocalOpenLyrics = staticCompositionLocalOf<() -> Unit> { {} }
+internal val LocalOpenLyricDirectory = staticCompositionLocalOf<() -> Unit> { {} }
 
 @Composable
 internal fun PlayerTheme(scheme: ColorScheme, content: @Composable () -> Unit) {
@@ -34,14 +38,35 @@ internal fun PlayerTheme(scheme: ColorScheme, content: @Composable () -> Unit) {
     }
 }
 
-/** Keep the picker registered even when leaving for DocumentsUI locks the player. */
+/** DocumentsUI can lock the player, which disposes the full player and all of its sheets. */
 @Composable
 internal fun SongLyricHost(
     app: AlbumApplication, prefs: AlbumPreferences, locked: Boolean, content: @Composable () -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     val show = remember { { open = true } }
-    CompositionLocalProvider(LocalOpenLyrics provides show, LocalLyricsLocked provides locked) {
+    var pendingFolder by rememberSaveable { mutableStateOf<Uri?>(null) }
+    val picker = rememberLauncherForActivityResult(remember { LocalFolderPicker() }) { pendingFolder = it }
+    val chooseFolder: () -> Unit = remember(picker, locked) {
+        {
+            if (!locked) runCatching { picker.launch(null) }.onFailure {
+                Toast.makeText(app, "无法打开目录选择器", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    LaunchedEffect(locked, pendingFolder) {
+        if (locked) return@LaunchedEffect
+        val folder = pendingFolder ?: return@LaunchedEffect
+        pendingFolder = null
+        runCatching { prefs.lyricOptions.useDirectory(app, folder) }
+            .onSuccess { app.music.reloadLyrics() }
+            .onFailure { Toast.makeText(app, "无法保留该目录的读取权限，请重新选择。", Toast.LENGTH_SHORT).show() }
+    }
+    CompositionLocalProvider(
+        LocalOpenLyrics provides show,
+        LocalOpenLyricDirectory provides chooseFolder,
+        LocalLyricsLocked provides locked,
+    ) {
         content()
         if (open) {
             val state by app.music.state.collectAsState()

@@ -49,7 +49,10 @@ internal fun MusicCollectionGrid(
             searching && pending -> MusicBrowserMessage("正在搜索", busy = true)
             searching -> MusicBrowserMessage("没有匹配的歌曲", "试试更短的关键词或其他写法。")
             section == MusicSection.FAVORITES -> MusicBrowserMessage("还没有收藏", "轻点歌曲旁的爱心，就能在这里找到它。")
-            section == MusicSection.RECENT -> MusicBrowserMessage("暂无播放记录", "开启音乐专属模式后，听过的歌曲会显示在这里。")
+            section == MusicSection.RECENT || group?.key == HISTORY_KEY ->
+                MusicBrowserMessage("暂无播放记录", "开启音乐专属模式后，听过的歌曲会显示在这里。")
+            group?.key == TOP_KEY -> MusicBrowserMessage("还没有常听的歌曲",
+                "在音乐专属模式中，听满 30 秒会记一次。不到 1 分钟的歌曲，听满一半就会记一次。")
             else -> MusicBrowserMessage("没有可用的歌曲", "请检查媒体库中的文件夹规则。", onRefresh = retry)
         }
         return
@@ -71,11 +74,12 @@ internal fun MusicCollectionGrid(
             item(key = "heading", span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     if (error != null) MusicScanError(error, retry)
-                    if (group != null) {
+                    if (group != null && tracks.isNotEmpty() && group.key != HISTORY_KEY && group.key != TOP_KEY) {
                         MusicGroupHeading(group, music, onAudio, onPlayAlbum, selecting)
                     } else if (groups == null && tracks.isNotEmpty()) {
                         MusicQueueActions(
-                            tracks, prefs, section, searching && query.isEmpty(), selecting, onAudio,
+                            tracks, prefs, if (group?.key == HISTORY_KEY) MusicSection.RECENT else section,
+                            searching && query.isEmpty(), group?.key == TOP_KEY, selecting, onAudio,
                         )
                     } else if (groups != null) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -115,6 +119,7 @@ internal fun MusicCollectionGrid(
             } else itemsIndexed(tracks, key = { _, track -> track.url }) { position, song ->
                 MusicSongRow(music, prefs, song, song.scopeId == currentId, selecting,
                     selecting && song.url in selected, showPlayNext,
+                    playCount = if (group?.key == TOP_KEY) prefs.playCounts[song.url] else null,
                     onSelect = { onSelect(song.url) }, onPlay = { onAudio(tracks, position) })
             }
         }
@@ -162,7 +167,7 @@ private fun MusicGroupHeading(
 @Composable
 private fun MusicQueueActions(
     tracks: List<MusicTrack>, prefs: AlbumPreferences, section: MusicSection?, recentSearch: Boolean,
-    selecting: Boolean, play: (List<MusicTrack>, Int) -> Unit,
+    top: Boolean, selecting: Boolean, play: (List<MusicTrack>, Int) -> Unit,
 ) {
     var clearing by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -177,16 +182,22 @@ private fun MusicQueueActions(
                 Spacer(Modifier.width(6.dp))
                 Text("随机播放")
             }
-            if (section == MusicSection.RECENT || recentSearch) {
+            if (top) {
+                LucentIcon(Icons.Outlined.History, "清空播放次数") { clearing = true }
+            } else if (section == MusicSection.RECENT || recentSearch) {
                 LucentIcon(Icons.Outlined.History, "清空最近播放") { clearing = true }
             } else if (section != null) MusicSortMenu(prefs)
         }
     }
     if (clearing) ReviewAlertDialog(
         onDismissRequest = { clearing = false },
-        title = { Text("清空最近播放？") },
-        text = { Text("只清除本机的播放记录，歌曲文件、收藏和当前队列会保留。") },
-        confirmButton = { LucentAction("清空", { prefs.clearRecentSongs(); clearing = false }, primary = false) },
+        title = { Text(if (top) "清空播放次数？" else "清空最近播放？") },
+        text = { Text(if (top) "清除本机所有歌曲的播放次数，保留最近播放和收藏。"
+            else "只清除本机的最近播放，播放次数、歌曲文件、收藏和当前队列会保留。") },
+        confirmButton = { LucentAction("清空", {
+            if (top) prefs.clearPlayCounts() else prefs.clearRecentSongs()
+            clearing = false
+        }, primary = false) },
         dismissButton = { LucentAction("取消", { clearing = false }, primary = false) },
     )
 }
@@ -215,7 +226,8 @@ private fun MusicSortMenu(prefs: AlbumPreferences) {
 @Composable
 private fun MusicSongRow(
     music: LucentPlayerMusicPlayback, prefs: AlbumPreferences, song: MusicTrack, current: Boolean,
-    selecting: Boolean, checked: Boolean, showPlayNext: Boolean, onSelect: () -> Unit, onPlay: () -> Unit,
+    selecting: Boolean, checked: Boolean, showPlayNext: Boolean, playCount: Int?,
+    onSelect: () -> Unit, onPlay: () -> Unit,
 ) {
     val context = LocalContext.current
     val track = rememberMusicRow(music, song)
@@ -245,6 +257,8 @@ private fun MusicSongRow(
                     Icon(Icons.Rounded.GraphicEq, "当前歌曲", Modifier.size(17.dp), tint = colors.primary)
                     Spacer(Modifier.width(5.dp))
                 }
+                if (playCount != null) Text("$playCount 次 · ", style = MaterialTheme.typography.bodySmall,
+                    color = colors.primary, maxLines = 1)
                 Text(track.artist, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

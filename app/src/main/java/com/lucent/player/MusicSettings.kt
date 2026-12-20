@@ -13,13 +13,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import dev.chengeeker.lucent.*
 
 internal fun musicSettingsBottomPadding(miniVisible: Boolean) =
     28.dp + selectionBarClearance(miniVisible)
+
+internal enum class MusicPlayerEntry(val mini: Boolean, val expand: Boolean, val label: String, val description: String) {
+    MINI(true, false, "显示迷你播放器", "留在当前页面继续选歌"),
+    EXPAND(true, true, "展开播放页", "收起后显示迷你播放器"),
+    FULL(false, true, "只用完整播放页", "收起后不显示迷你播放器");
+
+    companion object {
+        // Older versions retained the expand preference even when the mini-player was disabled.
+        fun from(mini: Boolean, expand: Boolean) = when {
+            !mini -> FULL
+            expand -> EXPAND
+            else -> MINI
+        }
+    }
+}
 
 @Composable
 private fun MusicPreferences(
@@ -52,27 +66,29 @@ internal fun MusicSettingsPage(
         }
         MusicGroup("播放页", Icons.Outlined.Album) {
             LucentToggle("播放时保持亮屏", prefs.musicKeepScreenOn, prefs::updateMusicKeepScreenOn)
-            MusicChoice("封面形状", prefs.musicRoundCover,
-                listOf(LucentChoice(false, "圆角方形"), LucentChoice(true, "圆形")),
-                prefs::updateMusicRoundCover)
-            MusicChoice("进度条", prefs.musicProgressWavy,
-                listOf(LucentChoice(false, "直线"), LucentChoice(true, "波浪线")),
-                prefs::updateMusicProgressWavy)
+            val entry = MusicPlayerEntry.from(prefs.musicMiniPlayer, prefs.musicOpenPlayer)
+            MusicChoice("点歌时", entry, MusicPlayerEntry.entries.map { LucentChoice(it, it.label, it.description) }) {
+                if (it != entry) prefs.updateMusicPlayerEntry(it.mini, it.expand)
+            }
             LucentRow("歌词设置", onClick = onLyrics)
         }
-        MusicGroup("迷你播放器", Icons.Outlined.Smartphone) {
-            LucentToggle("显示迷你播放器", prefs.musicMiniPlayer, prefs::updateMusicMiniPlayer,
-                if (prefs.musicMiniPlayer) null else "点歌时直接展开播放页")
-            if (prefs.musicMiniPlayer) {
-                LucentToggle("点歌时展开播放页", prefs.musicOpenPlayer, prefs::updateMusicOpenPlayer)
-                MusicChoice("收起后恢复", prefs.musicMiniRecovery,
-                    MiniPlayerRecovery.entries.map { LucentChoice(it, it.label, it.description) },
-                    prefs::updateMusicMiniRecovery)
+        LucentCard {
+            MusicDisclosure("外观与歌曲列表", if (prefs.musicMiniPlayer)
+                "封面、进度条、迷你播放器和列表选项" else "封面、进度条、歌曲标题和下一首按钮") {
+                LucentToggle("用文件名作标题", prefs.musicListFilename, prefs::updateMusicListFilename)
+                LucentToggle("显示「下一首播放」", prefs.musicShowPlayNext, prefs::updateMusicShowPlayNext)
+                MusicChoice("封面形状", prefs.musicRoundCover,
+                    listOf(LucentChoice(false, "圆角方形"), LucentChoice(true, "圆形")),
+                    prefs::updateMusicRoundCover)
+                MusicChoice("进度条", prefs.musicProgressWavy,
+                    listOf(LucentChoice(false, "直线"), LucentChoice(true, "波浪线")),
+                    prefs::updateMusicProgressWavy)
+                if (prefs.musicMiniPlayer) {
+                    MusicChoice("迷你播放器收起后恢复", prefs.musicMiniRecovery,
+                        MiniPlayerRecovery.entries.map { LucentChoice(it, it.label, it.description) },
+                        prefs::updateMusicMiniRecovery)
+                }
             }
-        }
-        MusicGroup("歌曲列表", Icons.Outlined.QueueMusic) {
-            LucentToggle("用文件名作标题", prefs.musicListFilename, prefs::updateMusicListFilename)
-            LucentToggle("显示「下一首播放」", prefs.musicShowPlayNext, prefs::updateMusicShowPlayNext)
         }
     }
 }
@@ -85,30 +101,58 @@ internal fun LyricSettingsPage(prefs: AlbumPreferences, miniVisible: Boolean, on
 // The player sheet and the settings route expose exactly the same options.
 @Composable
 internal fun MusicLyricSettings(prefs: AlbumPreferences) {
-    LyricSourceSettings(prefs)
-    MusicGroup("显示与排版", Icons.Outlined.TextFields) {
+    val options = prefs.lyricOptions
+    val style = options.style.resolved(prefs.pureMusic)
+    MusicGroup("歌词显示", Icons.Outlined.Lyrics) {
         LucentToggle("封面下显示歌词", prefs.musicCoverLyrics, prefs::updateMusicCoverLyrics)
         LucentToggle("显示译文", prefs.musicShowTranslation, prefs::updateMusicShowTranslation)
-        if (prefs.lyricOptions.style.resolved(prefs.pureMusic) == LyricStyle.IMMERSIVE)
-            LucentToggle("居中对齐", prefs.lyricOptions.centered, prefs.lyricOptions::useCenter)
-        else if (prefs.lyricOptions.style.resolved(prefs.pureMusic) == LyricStyle.CLASSIC)
-            LucentToggle("居中对齐", prefs.musicLyricsCenter, prefs::updateMusicLyricsCenter)
+        LyricSourceSettings(prefs)
         MusicChoice("字号", prefs.musicLyricsFontSize,
             listOf(16, 18, 20, 24, 28, 32, 36, 40).map { LucentChoice(it, "$it sp") },
             prefs::updateMusicLyricsFontSize)
-        MusicChoice("字重", prefs.musicLyricsWeight,
-            (100..900 step 100).map { LucentChoice(it, it.toString()) },
-            prefs::updateMusicLyricsWeight)
-    }
-    MusicGroup("播放效果", Icons.Outlined.Lyrics) {
-        LucentToggle("淡化其他行", prefs.musicLyricsBlur, prefs::updateMusicLyricsBlur)
-        LucentToggle("滚动动画", prefs.musicLyricsStagger, prefs::updateMusicLyricsStagger)
         MusicChoice("逐字高亮", prefs.musicLyricKaraoke,
             MusicKaraokeMode.entries.map { LucentChoice(it, it.label, it.description) },
             prefs::updateMusicLyricKaraoke)
     }
-    LyricOffsetSetting(prefs)
-    LyricExtraSettings(prefs)
+    LucentCard {
+        MusicDisclosure("排版与效果", if (style == LyricStyle.PICTURE) "字重、多彩歌词和间奏进度"
+            else "字重、对齐、行间淡化和多彩歌词") {
+            if (style != LyricStyle.PICTURE) {
+                if (style == LyricStyle.IMMERSIVE)
+                    LucentToggle("居中对齐", options.centered, options::useCenter)
+                else LucentToggle("居中对齐", prefs.musicLyricsCenter, prefs::updateMusicLyricsCenter)
+                LucentToggle("淡化其他行", prefs.musicLyricsBlur, prefs::updateMusicLyricsBlur)
+            }
+            LucentToggle("多彩歌词", options.color, options::useColor, "使用歌词配色或按演唱者区分颜色")
+            LucentToggle("间奏进度", options.interlude, options::useInterlude)
+            MusicChoice("字重", prefs.musicLyricsWeight,
+                (100..900 step 100).map { LucentChoice(it, it.toString()) },
+                prefs::updateMusicLyricsWeight)
+        }
+        MusicDisclosure("歌词标注", "注音、和声、演唱者与乐谱提示") {
+            LucentToggle("注音与音译", options.pronunciation, options::usePronunciation)
+            LucentToggle("和声歌词", options.harmony, options::useHarmony)
+            LucentToggle("段落、演唱者与乐谱提示", options.annotations, options::useAnnotations)
+        }
+        LyricExtraSettings(prefs)
+    }
+}
+
+@Composable
+internal fun MusicDisclosure(title: String, summary: String, content: @Composable () -> Unit) {
+    var expanded by rememberSaveable(title) { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().lucentClick(role = Role.Button) { expanded = !expanded }.semantics {
+        stateDescription = if (expanded) "已展开" else "已收起"
+        if (expanded) collapse { expanded = false; true }
+        else expand { expanded = true; true }
+    }) {
+        LucentRow(title, summary) {
+            Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    // Remove hidden controls from both keyboard focus and hit testing immediately.
+    if (expanded) content()
 }
 
 @Composable
@@ -142,7 +186,7 @@ internal fun <T> MusicChoice(
             }
         }
     }
-    if (choosing) {
+    if (choosing && !LocalLyricsLocked.current) {
         AlertDialog(
             onDismissRequest = { choosing = false },
             title = { Text(title) },

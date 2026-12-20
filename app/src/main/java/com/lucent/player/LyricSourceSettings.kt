@@ -38,49 +38,31 @@ private class LyricDocumentPicker : ActivityResultContracts.OpenDocument() {
 
 @Composable
 internal fun LyricSourceSettings(prefs: AlbumPreferences) {
-    val context = LocalContext.current
-    val app = context.applicationContext as AlbumApplication
-    val music = app.music
-    val state by music.state.collectAsState()
+    val app = LocalContext.current.applicationContext as AlbumApplication
+    val state by app.music.state.collectAsState()
     val track = state.current
     val options = prefs.lyricOptions
-    MusicGroup("歌词样式与来源", Icons.Outlined.AutoAwesome) {
-        MusicChoice("歌词样式", options.style, listOf(
-            LucentChoice(LyricStyle.AUTO, "跟随播放器", "音乐专属模式使用沉浸，其余使用经典"),
-            LucentChoice(LyricStyle.CLASSIC, "经典", "沿用播放器主题"),
-            LucentChoice(LyricStyle.IMMERSIVE, "沉浸", "封面取色、逐字高亮与对唱"),
-            LucentChoice(LyricStyle.PICTURE, "图文", "在歌词配图或专辑封面上显示当前句"),
-        ), options::setMode)
-        if (track != null) LucentRow("本曲歌词", track.title, onClick = LocalOpenLyrics.current)
-        MusicChoice("查找顺序", options.order, LyricOrder.entries.map { LucentChoice(it, it.label) }) {
-            options.choose(it)
-            music.reloadLyrics()
-        }
-    }
+    MusicChoice("歌词样式", options.style, listOf(
+        LucentChoice(LyricStyle.AUTO, "跟随播放器", "音乐专属模式使用沉浸，其余使用经典"),
+        LucentChoice(LyricStyle.CLASSIC, "经典", "沿用播放器主题"),
+        LucentChoice(LyricStyle.IMMERSIVE, "沉浸", "封面取色、逐字高亮与对唱"),
+        LucentChoice(LyricStyle.PICTURE, "图文", "在歌词配图或专辑封面上显示当前句"),
+    ), options::setMode)
+    if (track != null) LucentRow("本曲歌词", track.title, onClick = LocalOpenLyrics.current)
 }
 
 @Composable
 internal fun LyricExtraSettings(prefs: AlbumPreferences) {
     val app = LocalContext.current.applicationContext as AlbumApplication
     val options = prefs.lyricOptions
-    val picker = rememberLauncherForActivityResult(LocalFolderPicker()) { uri ->
-        if (uri != null) runCatching { options.useDirectory(app, uri); app.music.reloadLyrics() }
-            .onFailure { Toast.makeText(app, "无法保留该目录的读取权限，请重新选择。", Toast.LENGTH_SHORT).show() }
-    }
-    MusicGroup("歌词细节", Icons.Outlined.Subtitles) {
-        LucentToggle("多彩歌词", options.color, options::useColor, "使用歌词配色或按演唱者区分颜色")
-        LucentToggle("注音与音译", options.pronunciation, options::usePronunciation)
-        LucentToggle("和声歌词", options.harmony, options::useHarmony)
-        LucentToggle("段落、演唱者与乐谱提示", options.annotations, options::useAnnotations)
-        LucentToggle("间奏进度", options.interlude, options::useInterlude)
-    }
-    MusicGroup("本地歌词", Icons.Outlined.FolderOpen) {
+    MusicDisclosure("同步与来源", "全局校时、查找顺序和歌词目录") {
+        LyricOffsetSetting(prefs)
+        MusicChoice("查找顺序", options.order, LyricOrder.entries.map { LucentChoice(it, it.label) }) {
+            options.choose(it)
+            app.music.reloadLyrics()
+        }
         LucentRow("歌词目录", options.tree?.let { Uri.parse(it).lastPathSegment?.substringAfter(':') }
-            ?: "歌曲所在目录没有匹配时，再查找此目录下的同名歌词", onClick = {
-            runCatching { picker.launch(null) }.onFailure {
-                Toast.makeText(app, "无法打开目录选择器", Toast.LENGTH_SHORT).show()
-            }
-        })
+            ?: "歌曲所在目录没有匹配时，再查找此目录下的同名歌词", onClick = LocalOpenLyricDirectory.current)
         if (options.tree != null) LucentRow("停止使用这个目录", onClick = {
             options.useDirectory(app, null)
             app.music.reloadLyrics()

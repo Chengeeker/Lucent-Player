@@ -2,6 +2,7 @@ package com.lucent.player
 
 import android.content.Intent
 import android.content.Context
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -143,10 +144,26 @@ class AlbumPreferences(private val context: Context) {
         prefs.getString("recentSongs", null).orEmpty().lineSequence().filter(String::isNotBlank).take(100).toList(),
     )
         private set
+    private val counts by lazy { MusicPlayCounts(context) }
+    internal val playCounts get() = counts.values
+    internal val mostPlayedSongs by derivedStateOf { rankedSongUrls(playCounts, recentSongs) }
+    // Invalidates a partially heard song even if the mode is turned back on before the next player event.
+    internal var playCountEpoch = 0L
+        private set
+
+    internal fun recordListen(url: String) {
+        if (pureMusic) counts.increment(url)
+    }
+
+    internal fun clearPlayCounts() {
+        playCountEpoch++
+        counts.clear()
+    }
 
     internal fun updatePureMusic(enabled: Boolean) {
         if (!musicOnly) return
         check(prefs.edit().putBoolean("pureMusic", enabled).commit())
+        if (pureMusic && !enabled) playCountEpoch++
         musicModeEnabled = enabled
     }
 
@@ -176,6 +193,7 @@ class AlbumPreferences(private val context: Context) {
         val next = if (enabled) enabledMedia + kind else enabledMedia - kind
         if (next.isEmpty() || next == enabledMedia) return
         check(prefs.edit().putStringSet("enabledMedia", next.mapTo(mutableSetOf()) { it.key }).commit())
+        if (pureMusic) playCountEpoch++
         enabledMedia = next
     }
 
@@ -257,6 +275,11 @@ class AlbumPreferences(private val context: Context) {
     fun updateShowMediaNames(value: Boolean) { check(prefs.edit().putBoolean("showMediaNames", value).commit()); showMediaNames = value }
     fun updateCompactMediaNames(value: Boolean) { check(prefs.edit().putBoolean("compactMediaNames", value).commit()); compactMediaNames = value }
     fun updateMusicMiniPlayer(value: Boolean) { check(prefs.edit().putBoolean("musicMiniPlayer", value).commit()); musicMiniPlayer = value }
+    fun updateMusicPlayerEntry(mini: Boolean, expand: Boolean) {
+        check(prefs.edit().putBoolean("musicMiniPlayer", mini).putBoolean("musicOpenPlayer", expand).commit())
+        musicMiniPlayer = mini
+        musicOpenPlayer = expand
+    }
     fun updateMusicMiniRecovery(value: MiniPlayerRecovery) {
         check(prefs.edit().putString("musicMiniRecovery", value.key).commit())
         musicMiniRecovery = value
