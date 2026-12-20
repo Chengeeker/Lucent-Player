@@ -311,8 +311,13 @@ internal fun untimedLyrics(
     }
     val result = mutableListOf<String>()
     val translations = mutableSetOf<Int>()
+    val inlineCredits = rows.asSequence().filter(::isLyricCredit).map { it.take(180) }.take(32).toList()
     var i = 0
     while (i < limit) {
+        if (isLyricCredit(rows[i])) {
+            i++
+            continue
+        }
         val pair = pairs[i]?.takeIf(pattern::accepts)
         result += pair?.original ?: rows[i]
         val translation = authored[i] ?: pair?.translation
@@ -324,7 +329,8 @@ internal fun untimedLyrics(
         i++
     }
     val plain = result.joinToString("\n").take(128 * 1024)
-    return MusicLyrics(plain = plain, credits = credits, plainTranslationRows = translations)
+    return MusicLyrics(plain = plain, credits = (credits + inlineCredits).distinct().take(32),
+        plainTranslationRows = translations)
 }
 
 private fun parseLrc(input: String): MusicLyrics {
