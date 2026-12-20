@@ -4,6 +4,8 @@ import android.content.ComponentName
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,6 +17,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -118,6 +121,29 @@ class MusicToolPanelTest {
         } finally {
             ui.mainClock.autoAdvance = true
         }
+    }
+
+    @Test fun restoredExtrasKeepTheirHeightAndTheExistingScrollPosition() {
+        val restoration = StateRestorationTester(ui)
+        restoration.setContent {
+            CompositionLocalProvider(LocalLucentStyle provides LucentStyle(motion = true)) {
+                MaterialTheme {
+                    Column(Modifier.height(280.dp).verticalScroll(rememberScrollState())) {
+                        MusicDisclosure("歌词附加内容", "注音与和声") {
+                            repeat(8) { LucentRow("歌词项 $it") }
+                        }
+                        LucentRow("歌词时间与来源")
+                    }
+                }
+            }
+        }
+        ui.onNodeWithText("歌词附加内容").performClick()
+        val last = ui.onNodeWithText("歌词时间与来源")
+        last.performScrollTo().assertIsDisplayed()
+        val top = last.fetchSemanticsNode().boundsInRoot.top
+        restoration.emulateSavedInstanceStateRestore()
+        ui.onNodeWithText("歌词项 7").assertIsDisplayed()
+        assertEquals(top, last.fetchSemanticsNode().boundsInRoot.top, .5f)
     }
 
     @Test fun lyricsConsumeEdgeGesturesBeforeTheyReachTheSheet() {

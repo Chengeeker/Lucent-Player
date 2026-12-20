@@ -193,22 +193,28 @@ internal fun MusicDisclosure(
     title: String, summary: String, animateExpansion: Boolean = true, content: @Composable () -> Unit,
 ) {
     var expanded by rememberSaveable(title) { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().lucentClick(role = Role.Button) { expanded = !expanded }.semantics {
+    // Restored rows must have their full height on the first measure, or the
+    // surrounding scroll state will lose its saved position. Only animate user input.
+    var reveal by remember(title) { mutableStateOf(MutableTransitionState(expanded)) }
+    val animate = animateExpansion && LocalLucentStyle.current.motion
+    fun setOpen(open: Boolean) {
+        if (open && !expanded) {
+            reveal = MutableTransitionState(!animate).apply { targetState = true }
+        }
+        expanded = open
+    }
+    Box(Modifier.fillMaxWidth().lucentClick(role = Role.Button) { setOpen(!expanded) }.semantics {
         stateDescription = if (expanded) "已展开" else "已收起"
-        if (expanded) collapse { expanded = false; true }
-        else expand { expanded = true; true }
+        if (expanded) collapse { setOpen(false); true }
+        else expand { setOpen(true); true }
     }) {
         LucentRow(title, summary) {
             Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    // Keep the rows and their space together. Animating an already empty column
-    // on collapse leaves a blank card between this header and the next row.
-    if (expanded && animateExpansion && LocalLucentStyle.current.motion) {
-        // Only compose the entrance transition. Even a no-op exit transition
-        // can keep its controls alive for a few frames after collapse.
-        val reveal = remember { MutableTransitionState(false).apply { targetState = true } }
+    // Remove the controls and their space together, even during an interrupted entrance.
+    if (expanded && animate) {
         AnimatedVisibility(
             visibleState = reveal,
             enter = expandVertically(animationSpec = tween(180), expandFrom = Alignment.Top),
