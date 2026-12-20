@@ -138,6 +138,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     var library by remember { mutableStateOf(MediaLibrary()) }
     var libraryReady by remember { mutableStateOf(false) }
     val enabledMedia = prefs.enabledMedia
+    val pureMusic = prefs.pureMusic
+    val musicNavigation = rememberSaveable(pureMusic, saver = MusicNavigation.Saver) { MusicNavigation(prefs.musicStart) }
     val tabs = remember(enabledMedia, prefs.tabLayout) { prefs.visibleTabs }
     val readableMedia = remember(access, enabledMedia) { enabledMedia.filterTo(mutableSetOf<MediaKind>(), access::canRead) }
     val canPlayMusic = MediaKind.AUDIO in readableMedia
@@ -203,7 +205,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         if (requestedTab != tab) requestedTab = tab
         if (tab != LibraryTab.ALBUMS) selectedAlbum = null
     }
-    LaunchedEffect(location) { selecting = false; selected.clear() }
+    LaunchedEffect(location, pureMusic) { selecting = false; selected.clear() }
     fun open(name: String) { if (routes.last().name != name) routes.add(ReviewRoute(nextKey++, name)) }
     fun back() { if (routes.size > 1) routes.removeAt(routes.lastIndex) }
     fun refreshLibrary(force: Boolean = false, recheckSelection: Boolean = false) {
@@ -409,6 +411,46 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             message = "无法发起删除，请检查媒体权限。"
         }
     }
+    fun selectMedia(url: String) {
+        selecting = true
+        if (url in selected) selected.remove(url) else selected.add(url)
+    }
+    fun selectionAction(action: Int) {
+        val urls = selected.toHashSet()
+        val items = entries.filter { it.url in urls }
+        if (items.isEmpty()) return
+        when (action) {
+            0 -> {
+                properties = items
+                propertiesPanel.targetState = true
+            }
+            1 -> requestDelete(items)
+        }
+    }
+    fun restoreMusic() {
+        miniRevealFromBottom = prefs.musicMiniPlayer
+        miniDismissed = false
+        musicExpanded = !prefs.musicMiniPlayer
+    }
+    fun playSongs(tracks: List<MusicTrack>, start: Int) {
+        if (locked || !canPlayMusic || start !in tracks.indices) return
+        miniRevealFromBottom = miniDismissed
+        miniDismissed = false
+        playRequest?.cancel()
+        playRequest = scope.launch {
+            try {
+                music.playQueue(tracks, start)
+                if ((!prefs.musicMiniPlayer || prefs.musicOpenPlayer) &&
+                    music.state.value.current?.scopeId == tracks[start].scopeId) {
+                    musicExpanded = true
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { message = error.message ?: "播放失败，请检查音频格式或文件访问权限" }
+        }
+    }
+    val musicDismissed = canPlayMusic && musicState.current != null && (miniDismissed || !prefs.musicMiniPlayer)
+    val currentMusicId = if (canPlayMusic && !locked) musicState.current?.scopeId else null
+    val showPlayNext = currentMusicId != null && prefs.musicShowPlayNext
     val predictive = Build.VERSION.SDK_INT >= 34 && prefs.predictive && LocalLucentStyle.current.motion
     BackHandler(enabled = selecting && gallery == null && routes.size == 1) { selecting = false; selected.clear() }
     val canPageBack = !selecting && gallery == null && routes.size > 1
@@ -431,7 +473,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     val miniBackdrop = remember(miniBackdropLayer) {
         dev.chengeeker.lucent.review.ReviewBackdrop(miniBackdropLayer)
     }
-    val primaryBarVisible = tabs.size > 1 && readableMedia.isNotEmpty() && !locked && routes.last().name == "root"
+    val primaryBarVisible = (tabs.size > 1 || pureMusic) && readableMedia.isNotEmpty() && !locked && routes.last().name == "root"
     val miniVisible = shouldShowMiniPlayer(canPlayMusic,
         musicState.current != null, prefs.musicMiniPlayer, musicExpanded, miniDismissed)
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -450,6 +492,20 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             when (route.name) {
                 "root" -> {
                     if (readableMedia.isEmpty()) MediaPermissionPage(requestEnabledAccess, ::openPermissionSettings) { open("settings") }
+                    else if (pureMusic) MusicBrowser(
+                        navigation = musicNavigation, prefs = prefs, music = music, media = entries, index = index.orEmpty(),
+                        loading = loading || (!libraryReady && folderError == null), error = folderError,
+                        active = !locked && routes.size == 1 && !musicExpanded && properties == null,
+                        miniVisible = miniVisible, musicDismissed = musicDismissed, currentId = currentMusicId,
+                        showPlayNext = showPlayNext, selecting = selecting, selected = selected,
+                        onRefresh = { refreshLibrary(force = true) }, onSettings = { open("settings") },
+                        onSelect = ::selectMedia, onSelectAll = { tracks ->
+                            selected.clear()
+                            selected.addAll(tracks.map { it.url })
+                        },
+                        onCancelSelection = { selected.clear(); selecting = false },
+                        onRestoreMusic = ::restoreMusic, onAudio = ::playSongs,
+                    )
                     else BrowsePage(location, library, prefs, prefs.showMediaNames, prefs.compactMediaNames,
                         resolveMotion, miniVisible, wide, albumWidth, paneWidth,
                         music, loading || (!libraryReady && folderError == null), folderError, selecting, selected,
@@ -458,7 +514,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                         albumBackRequest = albumBackRequest,
                         onBack = { selectedAlbum = null }, onFolder = { selectedAlbum = it.folder },
                         onRefresh = { refreshLibrary(force = true) }, onSettings = { open("settings") },
-                        onSelection = { item -> selecting = true; if (item.url in selected) selected.remove(item.url) else selected.add(item.url) },
+                        onSelection = { item -> selectMedia(item.url) },
                         onSelectMode = { selecting = !selecting; selected.clear() },
                         onRangeSelection = { media, start, end, fresh ->
                             if (fresh) rangeOriginal = selected.toSet()
@@ -471,49 +527,17 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                             selected.clear()
                             selected.addAll((filtered ?: entries).filter { it.image || it.video || it.audio }.map { it.url })
                         },
-                        onAction = { action ->
-                            val items = entries.filter { it.url in selected }
-                            if (items.isNotEmpty()) when (action) {
-                                0 -> {
-                                    properties = items
-                                    propertiesPanel.targetState = true
-                                }
-                                1 -> requestDelete(items)
-                            }
-                        },
+                        onAction = ::selectionAction,
                          galleryCurrentIndex = galleryCurrentIndex,
-                        musicDismissed = canPlayMusic && musicState.current != null && (miniDismissed || !prefs.musicMiniPlayer),
-                        currentMusicId = if (canPlayMusic && !locked) musicState.current?.scopeId else null,
-                        showPlayNext = !locked && canPlayMusic && prefs.musicShowPlayNext && musicState.current != null,
-                        onRestoreMusic = {
-                            miniRevealFromBottom = prefs.musicMiniPlayer
-                            miniDismissed = false
-                            musicExpanded = !prefs.musicMiniPlayer
-                        },
+                        musicDismissed = musicDismissed, currentMusicId = currentMusicId,
+                        showPlayNext = showPlayNext, onRestoreMusic = ::restoreMusic,
                         onGallery = { media, index, source, prepare ->
                              origins = source
                              galleryPrepareReturn = prepare
                              galleryCurrentIndex = index
                              gallery = media to index
                          },
-                        onAudio = { tracks, index ->
-                            miniRevealFromBottom = miniDismissed
-                            miniDismissed = false
-                            if (!locked && canPlayMusic) {
-                                playRequest?.cancel()
-                                playRequest = scope.launch {
-                                    try {
-                                        music.playQueue(tracks, index)
-                                        if ((!prefs.musicMiniPlayer || prefs.musicOpenPlayer) &&
-                                            music.state.value.current?.scopeId == tracks.getOrNull(index)?.scopeId) {
-                                            musicExpanded = true
-                                        }
-                                    }
-                                    catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (error: Exception) { message = error.message ?: "播放失败，请检查音频格式或文件访问权限" }
-                                }
-                            }
-                        })
+                        onAudio = ::playSongs)
                 }
                 "settings" -> SettingsHome(prefs, lock, ::back, ::open)
                 "library" -> LibrarySettingsPage(prefs, access, ::back,
@@ -543,7 +567,9 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             miniDismissed = miniDismissed,
             bottomBarVisible = primaryBarVisible,
             bottomBar = {
-                if (primaryBarVisible && gallery == null && !selecting) {
+                if (primaryBarVisible && pureMusic && gallery == null) {
+                    MusicModeBar(musicNavigation, selecting, ::selectionAction)
+                } else if (primaryBarVisible && gallery == null && !selecting) {
                     val style = LocalLucentStyle.current
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                         Box(Modifier.fillMaxWidth(if (wide) albumWidth else 1f)) {

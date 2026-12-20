@@ -41,7 +41,8 @@ internal fun SettingsHome(prefs: AlbumPreferences, lock: AppLock, onBack: () -> 
     SettingsScaffold("设置", onBack) {
         // Personalisation and music belong to one concise action group.
         LucentSection("偏好与功能") {
-            LucentRow("默认打开位置", prefs.effectiveDefaultTab.label, Icons.Outlined.Home, onClick = { open("defaultTab") })
+            LucentRow("默认打开位置", if (prefs.pureMusic) prefs.musicStart.label else prefs.effectiveDefaultTab.label,
+                Icons.Outlined.Home, onClick = { open("defaultTab") })
             LucentRow("个性化", icon = Icons.Outlined.Palette, onClick = { open("appearance") })
             LucentRow("音乐播放器", icon = Icons.Outlined.LibraryMusic, onClick = { open("musicSettings") })
             LucentRow("媒体库", "显示内容、文件夹规则和权限",
@@ -64,7 +65,11 @@ internal fun SettingsHome(prefs: AlbumPreferences, lock: AppLock, onBack: () -> 
 internal fun DefaultTabSettingsPage(prefs: AlbumPreferences, onBack: () -> Unit) {
     SettingsScaffold("默认打开位置", onBack) {
         LucentSection("启动时显示") {
-            prefs.visibleTabs.forEach { tab ->
+            if (prefs.pureMusic) MusicDestination.entries.forEach { destination ->
+                LucentOptionRow(destination.label, selected = prefs.musicStart == destination) {
+                    prefs.updateMusicStart(destination)
+                }
+            } else prefs.visibleTabs.forEach { tab ->
                 LucentOptionRow(tab.label, selected = prefs.effectiveDefaultTab == tab) {
                     prefs.updateDefaultTab(tab)
                 }
@@ -86,7 +91,11 @@ internal fun LibrarySettingsPage(
     SettingsScaffold("媒体库", onBack) {
         LucentCard {
             val types = MediaKind.entries.filter { it in prefs.enabledMedia }.joinToString("、") { it.label }
-            val summary = "$types · ${prefs.tabLayout.label}"
+            val summary = when {
+                prefs.pureMusic -> "音乐 · 纯音乐模式"
+                prefs.musicOnly -> "音乐 · 歌曲列表"
+                else -> "$types · ${prefs.tabLayout.label}"
+            }
             LucentRow("显示内容", summary, Icons.Outlined.PermMedia, onClick = onMediaTypes)
         }
         LucentSection("文件夹规则") {
@@ -136,7 +145,15 @@ internal fun MediaTypesPage(prefs: AlbumPreferences, onBack: () -> Unit, report:
         Text("关闭后，应用不再读取和显示该类型。已设置的文件夹规则会保留。",
             Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall)
-        LucentSection("底栏入口") {
+        if (prefs.musicOnly) {
+            LucentSection("音乐体验") {
+                LucentToggle("纯音乐模式", prefs.pureMusic, onChange = { enabled ->
+                    runCatching { prefs.updatePureMusic(enabled) }
+                        .onFailure { report("无法保存纯音乐模式，请重试。") }
+                }, subtitle = "开启音乐首页、搜索和曲库，在本机记录最近播放的歌曲。",
+                    icon = Icons.Outlined.Headphones)
+            }
+        } else LucentSection("底栏入口") {
             LucentChoiceRow(
                 title = "底栏布局",
                 value = prefs.tabLayout,

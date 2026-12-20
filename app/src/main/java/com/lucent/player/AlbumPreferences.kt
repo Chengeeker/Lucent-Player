@@ -129,6 +129,48 @@ class AlbumPreferences(private val context: Context) {
     internal val effectiveDefaultTab: LibraryTab get() =
         visibleTabs.let { tabs -> defaultTab.takeIf { it in tabs } ?: tabs.first() }
 
+    internal val musicOnly get() = enabledMedia == LibraryTab.MUSIC.kinds
+    private var musicModeEnabled by mutableStateOf(prefs.getBoolean("pureMusic", false))
+    internal val pureMusic get() = musicOnly && musicModeEnabled
+    internal var musicStart by mutableStateOf(
+        MusicDestination.entries.firstOrNull { it.name == prefs.getString("musicStart", null) } ?: MusicDestination.HOME,
+    )
+        private set
+    internal var favoriteSongs by mutableStateOf(prefs.getStringSet("favoriteSongs", null).orEmpty().toSet())
+        private set
+    internal var recentSongs by mutableStateOf(
+        prefs.getString("recentSongs", null).orEmpty().lineSequence().filter(String::isNotBlank).take(100).toList(),
+    )
+        private set
+
+    internal fun updatePureMusic(enabled: Boolean) {
+        if (!musicOnly) return
+        check(prefs.edit().putBoolean("pureMusic", enabled).commit())
+        musicModeEnabled = enabled
+    }
+
+    internal fun updateMusicStart(destination: MusicDestination) {
+        prefs.edit().putString("musicStart", destination.name).apply()
+        musicStart = destination
+    }
+
+    internal fun toggleFavoriteSong(url: String) {
+        favoriteSongs = if (url in favoriteSongs) favoriteSongs - url else favoriteSongs + url
+        prefs.edit().putStringSet("favoriteSongs", favoriteSongs).apply()
+    }
+
+    // Keep only local MediaStore identifiers. Resolve them against the visible library on every scan.
+    internal fun songPlayed(url: String) {
+        if (!pureMusic || recentSongs.firstOrNull() == url) return
+        recentSongs = (listOf(url) + (recentSongs - url)).take(100)
+        prefs.edit().putString("recentSongs", recentSongs.joinToString("\n")).apply()
+    }
+
+    internal fun clearRecentSongs() {
+        recentSongs = emptyList()
+        prefs.edit().remove("recentSongs").apply()
+    }
+
     internal fun setMediaEnabled(kind: MediaKind, enabled: Boolean) {
         val next = if (enabled) enabledMedia + kind else enabledMedia - kind
         if (next.isEmpty() || next == enabledMedia) return
