@@ -155,6 +155,9 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     val music = remember(app) { app.music }
     val musicState by music.state.collectAsState()
     var musicExpanded by rememberSaveable { mutableStateOf(false) }
+    // A tap is consumed by the animation controller once the queue is ready. Restoring
+    // an already open player must not replay this transition on rotation or unlock.
+    var songOpen by remember { mutableStateOf<PlayerOpenOrigin?>(null) }
     var playRequest by remember { mutableStateOf<Job?>(null) }
     // Session-only: swiping the bar down hides UI but does not stop MediaSession.
     var miniDismissed by rememberSaveable { mutableStateOf(false) }
@@ -167,7 +170,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     LaunchedEffect(musicState.current?.scopeId, musicState.playing, prefs.musicMiniRecovery) {
         val currentTrack = musicState.current?.scopeId
         // A saved fullscreen flag can outlive the in-process queue after process death.
-        if (currentTrack == null) musicExpanded = false
+        if (currentTrack == null) {
+            musicExpanded = false
+            if (music.state.value.current == null) songOpen = null
+        }
         val switched = observedMusicTrack != null && currentTrack != null &&
             observedMusicTrack != currentTrack
         val resumed = !observedMusicPlaying && musicState.playing && currentTrack != null
@@ -182,6 +188,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         if (canPlayMusic) music.connect()
         else {
             playRequest?.cancel()
+            songOpen = null
             musicExpanded = false
             music.stop(clear = true)
         }
@@ -330,9 +337,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
     }
     LaunchedEffect(locked) {
-        if (!locked) {
-            if (readableMedia.isEmpty() && !prefs.mediaPermissionRequested) requestEnabledAccess()
-        }
+        if (locked) songOpen = null
+        else if (readableMedia.isEmpty() && !prefs.mediaPermissionRequested) requestEnabledAccess()
     }
     var legacyDeletePreview by remember { mutableStateOf<List<LocalMedia>>(emptyList()) }
     var legacyDeleteQueue by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -434,20 +440,25 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     fun restoreMusic() {
         miniRevealFromBottom = prefs.musicMiniPlayer
         miniDismissed = false
-        musicExpanded = !prefs.musicMiniPlayer
+        if (!prefs.musicMiniPlayer) songOpen = PlayerOpenOrigin.BROWSER
     }
     fun playSongs(tracks: List<MusicTrack>, start: Int, albumOrder: Boolean, shuffleAll: Boolean = false) {
         if (locked || !canPlayMusic || start !in tracks.indices) return
-        miniRevealFromBottom = miniDismissed
-        miniDismissed = false
+        val entry = MusicPlayerEntry.from(prefs.musicMiniPlayer, prefs.musicOpenPlayer)
+        val origin = songOpenOrigin(entry, musicState.current != null, miniDismissed)
+        songOpen = null
+        if (origin == null) {
+            miniRevealFromBottom = miniDismissed
+            miniDismissed = false
+        }
         playRequest?.cancel()
         playRequest = scope.launch {
             try {
                 music.playQueue(tracks, start, albumOrder, shuffleAll)
                 val current = music.state.value.current
-                if ((!prefs.musicMiniPlayer || prefs.musicOpenPlayer) &&
+                if (origin != null && !musicExpanded && !session.locked && gallery == null &&
                     current != null && (shuffleAll || current.scopeId == tracks[start].scopeId)) {
-                    musicExpanded = true
+                    songOpen = origin
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { message = error.message ?: "播放失败，请检查音频格式或文件访问权限" }
@@ -482,7 +493,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     val primaryBarVisible = (tabs.size > 1 || pureMusic) && readableMedia.isNotEmpty() && !locked && routes.last().name == "root"
     val playerVisible = musicExpanded && canPlayMusic && musicState.current != null && !locked && gallery == null
     val miniVisible = shouldShowMiniPlayer(canPlayMusic,
-        musicState.current != null, prefs.musicMiniPlayer, musicExpanded, miniDismissed)
+        musicState.current != null, prefs.musicMiniPlayer, musicExpanded, miniDismissed, songOpen)
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val paneWidth = maxWidth
         val wide = supportsMediaPanes(paneWidth, maxHeight)
@@ -576,7 +587,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             dev.chengeeker.lucent.review.LocalBackdrop provides miniBackdrop,
         ) {
         GreenMusicPlayerTransition(
-            music = music, prefs = prefs, expanded = musicExpanded,
+            music = music, prefs = prefs, expanded = musicExpanded, songOpen = songOpen,
             available = canPlayMusic && !locked && gallery == null,
             miniDismissed = miniDismissed,
             bottomBarVisible = primaryBarVisible,
@@ -605,11 +616,13 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
             },
             revealFromBottom = miniRevealFromBottom,
             onExpand = {
+                songOpen = null
                 miniRevealFromBottom = false
                 miniDismissed = false
                 musicExpanded = true
             },
             onCollapse = {
+                songOpen = null
                 miniRevealFromBottom = false
                 musicExpanded = false
             },

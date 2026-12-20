@@ -21,6 +21,17 @@ internal interface PlayerDrag {
     fun end(velocityY: Float?)
 }
 
+/** A song tap can start a transition even before a compact player has ever been laid out. */
+internal enum class PlayerOpenOrigin { BROWSER, MINI }
+
+internal fun songOpenOrigin(
+    entry: MusicPlayerEntry, hasTrack: Boolean, miniDismissed: Boolean,
+): PlayerOpenOrigin? = when {
+    !entry.expand -> null
+    entry.mini && hasTrack && !miniDismissed -> PlayerOpenOrigin.MINI
+    else -> PlayerOpenOrigin.BROWSER
+}
+
 internal fun playerReleaseTarget(progress: Float, velocityDp: Float?, expanded: Boolean): Boolean =
     when {
         velocityDp == null -> expanded
@@ -64,6 +75,8 @@ internal class PlayerExpansion(
         private set
     var moving by mutableStateOf(false)
         private set
+    var openingFromBrowser by mutableStateOf(false)
+        private set
     var travelPx by mutableFloatStateOf(0f)
     var miniArtwork by mutableStateOf(Rect.Zero)
     var fullArtwork by mutableStateOf(Rect.Zero)
@@ -103,9 +116,10 @@ internal class PlayerExpansion(
         if (isDragging) request(playerReleaseTarget(dragged, velocityY?.div(density), target))
     }
 
-    fun request(open: Boolean) {
+    fun request(open: Boolean, origin: PlayerOpenOrigin = PlayerOpenOrigin.MINI) {
         settle?.cancel()
         isDragging = false
+        openingFromBrowser = open && origin == PlayerOpenOrigin.BROWSER
         if (target != open) {
             target = open
             onTarget(open)
@@ -115,6 +129,7 @@ internal class PlayerExpansion(
         if (!motion || remaining < .001f) {
             progress = destination
             moving = false
+            openingFromBrowser = false
             return
         }
         moving = true
@@ -125,6 +140,9 @@ internal class PlayerExpansion(
             )) { value, _ -> progress = value }
             progress = destination
             moving = false
+            openingFromBrowser = false
         }
     }
+
+    fun dispose() { settle?.cancel() }
 }

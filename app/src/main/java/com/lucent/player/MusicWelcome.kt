@@ -39,8 +39,8 @@ import dev.chengeeker.lucent.LucentIcon
 import dev.chengeeker.lucent.lucentClick
 import dev.chengeeker.lucent.review.reviewWeight
 
-// Keep the same proportion on the short landscape banner and in the profile editor.
-internal val musicBannerShape = RoundedCornerShape(22)
+// The home hit area and the editor preview share one radius at every banner height.
+internal val musicBannerShape = RoundedCornerShape(16.dp)
 
 @Composable
 internal fun MusicHomeHeader(

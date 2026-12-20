@@ -196,6 +196,7 @@ private fun parseTimedText(root: LyricNode): MusicLyrics {
     if (head != null) metadata(head)
     val rows = mutableListOf<MusicLyricLine>()
     val plain = mutableListOf<String>()
+    val plainTranslations = mutableMapOf<Int, String>()
     var pendingSection = ""
     fun visit(node: LyricNode, parent: Long?, parentSinger: String) {
         if (rows.size + plain.size >= MAX_LYRIC_LINES) return
@@ -211,10 +212,15 @@ private fun parseTimedText(root: LyricNode): MusicLyrics {
         val text = content.text.toString().trim()
         if (text.isBlank()) return
         val begin = start ?: content.words.firstOrNull()?.timeMs ?: parent
-        if (begin == null) { plain += text.take(1024); return }
+        val key = node["key"].ifEmpty { node["id"] }
+        val translation = content.translation.ifBlank { translations[key].orEmpty() }
+        if (begin == null) {
+            if (translation.isNotBlank() && translation != text) plainTranslations[plain.size] = translation
+            plain += text.take(1024)
+            return
+        }
         val end = clock.time(node["end"], parent ?: 0L) ?: clock.time(node["dur"])?.plus(begin)
             ?: content.words.lastOrNull()?.endMs
-        val key = node["key"].ifEmpty { node["id"] }
         val agent = content.singer.ifBlank { who }.removePrefix("#")
         val marks = LyricMarks(
             singer = agents[agent] ?: agent.take(80),
@@ -228,12 +234,11 @@ private fun parseTimedText(root: LyricNode): MusicLyrics {
             words[0] = words.first().copy(text = words.first().text.trimStart())
             words[words.lastIndex] = words.last().copy(text = words.last().text.trimEnd())
         }
-        lyricLine(begin, text, end, words, marks, content.translation.ifBlank { translations[key].orEmpty() })
+        lyricLine(begin, text, end, words, marks, translation)
             ?.let { rows.add(it); pendingSection = "" }
     }
     root.child("body")?.let { visit(it, null, "") }
-    return if (rows.isEmpty()) MusicLyrics(plain = plain.joinToString("\n").take(128 * 1024), credits = credits)
-        else timedLyrics(rows, credits)
+    return if (rows.isEmpty()) untimedLyrics(plain, credits, plainTranslations) else timedLyrics(rows, credits)
 }
 
 private fun parseSongBook(root: LyricNode): MusicLyrics {

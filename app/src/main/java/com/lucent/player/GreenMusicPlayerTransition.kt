@@ -25,6 +25,8 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -43,8 +45,9 @@ import dev.chengeeker.lucent.review.hapticClick
 
 internal fun shouldShowMiniPlayer(
     available: Boolean, hasTrack: Boolean, miniEnabled: Boolean,
-    expanded: Boolean, dismissed: Boolean,
-): Boolean = available && hasTrack && miniEnabled && !expanded && !dismissed
+    expanded: Boolean, dismissed: Boolean, songOpen: PlayerOpenOrigin? = null,
+): Boolean = available && hasTrack && miniEnabled && !expanded && !dismissed &&
+    songOpen != PlayerOpenOrigin.BROWSER
 
 /** One coordinated timeline: only the MINI moves; action bar only fades. */
 internal object MiniSelectionMotionTiming {
@@ -135,11 +138,22 @@ internal fun playerCapsule(
     )
 }
 
+/** Match the compact row's 38 dp cover with its 10 dp inset, without mounting a
+ * second player just to measure a source that was never on screen. */
+internal fun CapsuleFillGeometry.compactArtwork(density: Float, rtl: Boolean): Rect {
+    val side = minOf(38f * density, bottom - top, right - left)
+    val inset = minOf(10f * density, (right - left - side) / 2f)
+    val x = if (rtl) right - inset - side else left + inset
+    val y = (top + bottom - side) / 2f
+    return Rect(x, y, x + side, y + side)
+}
+
 @Composable
 internal fun GreenMusicPlayerTransition(
     music: LucentPlayerMusicPlayback,
     prefs: AlbumPreferences,
     expanded: Boolean,
+    songOpen: PlayerOpenOrigin?,
     available: Boolean,
     miniDismissed: Boolean,
     bottomBarVisible: Boolean,
@@ -155,27 +169,28 @@ internal fun GreenMusicPlayerTransition(
     val scheme = rememberPlayerScheme(state.current)
     val motion = LocalLucentStyle.current.motion
     val miniTarget = shouldShowMiniPlayer(
-        available, hasTrack, prefs.musicMiniPlayer, expanded, miniDismissed,
+        available, hasTrack, prefs.musicMiniPlayer, expanded, miniDismissed, songOpen,
     )
-    val fullTarget = available && hasTrack && expanded
+    val enabled = available && hasTrack
+    val fullTarget = enabled && expanded
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val expand by rememberUpdatedState(onExpand)
     val collapse by rememberUpdatedState(onCollapse)
-    val enabled = available && hasTrack && prefs.musicMiniPlayer && !miniDismissed
-    val player = remember(enabled, motion, density.density, !enabled && fullTarget) {
+    val player = remember(enabled, motion, density.density) {
         PlayerExpansion(fullTarget, motion && enabled, density.density, scope) { open ->
             if (open) expand() else collapse()
         }
     }
-    // A list tap may open the full player without a gesture on the existing mini card.
-    LaunchedEffect(player, fullTarget) {
-        if (fullTarget && !player.moving && !player.isDragging && player.progress == 0f) {
-            player.request(true)
-        }
+    DisposableEffect(player) { onDispose { player.dispose() } }
+    // The first track creates a collapsed controller. Request expansion only after
+    // that controller exists, just as when the user taps an existing compact card.
+    LaunchedEffect(player, songOpen) {
+        if (enabled && songOpen != null && !fullTarget) player.request(true, songOpen)
     }
     // The same instance owns the pointer stream even as the other endpoint mounts.
     val moving = enabled && player.moving
+    val withoutMini = player.openingFromBrowser || !prefs.musicMiniPlayer || miniDismissed
     val ease = remember { CubicBezierEasing(.215f, .61f, .355f, 1f) }
     val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() > 0.dp
     // Keep this position stable throughout expansion and return. Previously it
@@ -207,15 +222,22 @@ internal fun GreenMusicPlayerTransition(
     val fillBackground = scheme.surface
     val miniTokens = rememberMiniPlayerGlassTokens()
     val navPx = WindowInsets.navigationBars.getBottom(density).toFloat()
-    val liftPx = with(density) { lift.toPx() }
+    // With no visible mini, start above the bottom bar immediately. The normal
+    // mini may still be rising on the very first frame of a new queue.
+    val sourceLift = if (withoutMini) miniSelectionLift(bottomBarVisible, true, inset) else lift
+    val liftPx = with(density) { sourceLift.toPx() }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val pixelDensity = density.density
     val outline = remember { Path() }
 
     BoxWithConstraints(modifier) {
         val width = constraints.maxWidth.toFloat()
         val height = constraints.maxHeight.toFloat()
-        val travel = playerCapsule(width, height, pixelDensity, navPx, liftPx, 0f).top
-        SideEffect { player.travelPx = travel }
+        val compact = playerCapsule(width, height, pixelDensity, navPx, liftPx, 0f)
+        SideEffect {
+            player.travelPx = compact.top
+            if (moving && withoutMini) player.miniArtwork = compact.compactArtwork(pixelDensity, rtl)
+        }
         // Fade before the moving lower edge can bisect the navigation icons.
         // Mount on the reverse drag too, even before the page change commits.
         if (!fullTarget || moving) {
@@ -239,6 +261,7 @@ internal fun GreenMusicPlayerTransition(
                 player = player,
                 modifier = Modifier.fillMaxSize()
                     .then(if (moving) Modifier.clearAndSetSemantics { } else Modifier)
+                    .then(if (moving && withoutMini) Modifier.graphicsLayer { alpha = playerTintAlpha(player.progress) } else Modifier)
                     .drawWithContent {
                         val p = player.progress
                         if (p == 1f) {
@@ -261,7 +284,7 @@ internal fun GreenMusicPlayerTransition(
             )
         }
         AnimatedVisibility(
-            visible = miniTarget || moving,
+            visible = miniTarget || (moving && !withoutMini),
             modifier = Modifier.align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(bottom = miniPlayerBottomClearance)
