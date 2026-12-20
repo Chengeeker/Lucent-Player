@@ -56,6 +56,62 @@ class MusicMetadataGroupingTest {
         assertEquals(4, library.tracks.size)
     }
 
+    @Test fun commaCreditsUseOneGroupPerPerformerAndOneEntryPerSong() {
+        val credit = "青\u200B屿, 北山，青屿,，Fly,fly"
+        val library = library(listOf(
+            song("a", credit),
+            song("b", "北山,青屿"),
+            song("c", "北山，  Fly"),
+            song("d", "青屿,隐藏歌手").copy(folder = "disk:Music/")
+        ), MediaFolderRules(FolderListMode.WHITELIST, whitelist = setOf(path)))
+        assertEquals(setOf("青屿", "北山", "Fly"), library.artists.map { it.title }.toSet())
+        assertEquals(listOf("a", "b"), library.group("artist:青屿")!!.tracks.map { it.url })
+        assertEquals("3 首", library.group("artist:北山")!!.subtitle)
+        assertEquals(listOf("a", "c"), library.group("artist:fly")!!.tracks.map { it.url })
+        assertEquals(credit, library.tracks.first().artist)
+        assertEquals(listOf("a", "b", "c"), library.tracks.map { it.url })
+        for (query in listOf("北山,青屿", "青屿， 北山", "青屿 北山"))
+            assertEquals(listOf("a", "b"), searchMusic(library.tracks, query).map { it.url })
+    }
+
+    @Test fun punctuationInsideOneNameStaysIntactWhileSpacedHanCreditsCanCollaborate() {
+        val library = library(listOf(
+            song("a", "\"Earth, Wind & Fire\", 南风 & 橘月"),
+            song("b", "乐队（甲，乙），南风 ＆ 橘月"),
+            song("c", "Sammy Davis, Jr.,“组合，甲” feat. 橘月"),
+            song("d", "R&B、山&海、Simon & Garfunkel、AC/DC"),
+        ))
+        assertEquals(setOf("Earth, Wind & Fire", "南风", "橘月", "乐队（甲，乙）", "Sammy Davis, Jr.",
+            "组合，甲", "R&B", "山&海", "Simon & Garfunkel", "AC/DC"), library.artists.map { it.title }.toSet())
+        assertEquals(listOf("a", "b", "c"), library.group("artist:橘月")!!.tracks.map { it.url })
+    }
+
+    @Test fun alternateCreditSeparatorsDoNotFragmentFallbackAlbumsOrOverrideAnAlbumArtist() {
+        val library = library(listOf(
+            song("a", "北山, 青屿").copy(trackNumber = 1002),
+            song("b", "青屿、北山；青屿").copy(trackNumber = 1001),
+            song("c", "青屿"),
+            song("d", "青屿").copy(albumArtist = "甲,乙"),
+            song("e", "北山").copy(albumArtist = "乙，甲"),
+        ))
+        assertEquals(3, library.albums.size)
+        assertEquals(listOf("b", "a"), library.albums.single { it.subtitle == "北山, 青屿" }.tracks.map { it.url })
+        assertEquals("c", library.albums.single { it.subtitle == "青屿" }.tracks.single().url)
+        assertEquals(listOf("d", "e"), library.albums.single { it.subtitle == "甲,乙" }.tracks.map { it.url })
+        assertNull(library.group("artist:甲"))
+        assertNull(library.group("artist:乙"))
+    }
+
+    @Test fun filenameCreditsUseTheSameRulesAndRetainOnePlayableEntry() {
+        val file = song("id", "").let { it.copy(item = it.item.copy(name = "浅海，晨光 - 风.mp3")) }
+        val library = library(listOf(file))
+        val track = library.tracks.single()
+        assertEquals("浅海，晨光", track.artist)
+        assertSame(track, library.group("artist:浅海")!!.tracks.single())
+        assertSame(track, library.group("artist:晨光")!!.tracks.single())
+        assertSame(track, searchMusic(library.tracks, "浅海,晨光").single())
+    }
+
     @Test fun albumArtistKeepsCompilationTogetherWhenTheMediaStoreAlbumIdIsUnavailable() {
         val first = song("b", "甲").copy(albumArtist = "合辑", trackNumber = 1001)
         val second = song("a", "乙").copy(albumArtist = "合\u2060辑", trackNumber = 1002)

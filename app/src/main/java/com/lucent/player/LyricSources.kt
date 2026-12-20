@@ -20,26 +20,30 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 
 internal enum class LyricStyle(val label: String) {
-    AUTO("跟随播放器"), CLASSIC("经典"), IMMERSIVE("沉浸"), PICTURE("图文");
+    AUTO("自动"), CLASSIC("经典"), IMMERSIVE("沉浸");
     fun resolved(pure: Boolean) = if (this != AUTO) this else if (pure) IMMERSIVE else CLASSIC
 }
 internal enum class LyricOrder(val label: String) {
     LOCAL("同名文件优先"), EMBEDDED("内嵌歌词优先"), TTML("TTML 优先"), SPL("SPL 优先")
 }
 internal enum class LyricSlot(val label: String) {
-    MAIN("主歌词"), TRANSLATION("译文"), PHONETIC("注音 / 音译"), PICTURE("歌词配图")
+    MAIN("主歌词"), TRANSLATION("译文"), PHONETIC("注音 / 音译")
 }
 
 internal class LyricOptions(context: Context) {
     private val storage = context.getSharedPreferences("lyricOptions", Context.MODE_PRIVATE)
-    var style by mutableStateOf(LyricStyle.entries.find { it.name == storage.getString("style", null) } ?: LyricStyle.AUTO)
+    // Restore the previous text layout once, keeping AUTO responsive to the player mode.
+    private fun readStyle(): LyricStyle {
+        val saved = storage.getString("style", null)
+        val name = if (saved == "PICTURE") storage.getString("beforePicture", null) else saved
+        val restored = LyricStyle.entries.find { it.name == name } ?: LyricStyle.AUTO
+        if (saved == "PICTURE") {
+            storage.edit().putString("style", restored.name).remove("beforePicture").apply()
+        }
+        return restored
+    }
+    var style by mutableStateOf(readStyle())
         private set
-    // Older picture-only preferences returned to immersive. Keep the raw choice
-    // thereafter so AUTO continues to follow the active player across restarts.
-    private var beforePicture = LyricStyle.entries.firstOrNull {
-        it != LyricStyle.PICTURE && it.name == storage.getString("beforePicture", null)
-    } ?: LyricStyle.IMMERSIVE
-    val pictureSwitchTarget get() = if (style == LyricStyle.PICTURE) beforePicture else LyricStyle.PICTURE
     var order by mutableStateOf(LyricOrder.entries.find { it.name == storage.getString("order", null) } ?: LyricOrder.LOCAL)
         private set
     var pronunciation by mutableStateOf(storage.getBoolean("pronunciation", true))
@@ -60,12 +64,7 @@ internal class LyricOptions(context: Context) {
 
     fun setMode(value: LyricStyle) {
         if (style == value) return
-        val editor = storage.edit().putString("style", value.name)
-        if (value == LyricStyle.PICTURE) {
-            beforePicture = style
-            editor.putString("beforePicture", beforePicture.name)
-        }
-        editor.apply()
+        storage.edit().putString("style", value.name).apply()
         style = value
     }
     fun choose(value: LyricOrder) { order = value; storage.edit().putString("order", value.name).apply() }
@@ -194,20 +193,14 @@ internal class SongLyricFiles(private val app: AlbumApplication, url: String) {
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }.orEmpty().takeLast(180).ifBlank { uri.lastPathSegment.orEmpty().takeLast(180) }
-        val picture = which == LyricSlot.PICTURE
-        val bytes = requireNotNull(resolver.openInputStream(uri)).use {
-            it.lyricBytes(if (picture) 8 * MAX_LYRIC_BYTES else MAX_LYRIC_BYTES)
-        }
-        val result = if (picture) requireNotNull(LocalMusicMetadata(app).compactArtwork(bytes)) else {
-            val parsed = parseLyricFile(bytes, name)
-            require(parsed.hasText)
-            if (which == LyricSlot.TRANSLATION || which == LyricSlot.PHONETIC) {
-                if (!canMatchLyricCompanion(main, parsed)) throw LyricCompanionMismatch(main.isTimed)
-            }
-            bytes
+        val bytes = requireNotNull(resolver.openInputStream(uri)).use { it.lyricBytes(MAX_LYRIC_BYTES) }
+        val parsed = parseLyricFile(bytes, name)
+        require(parsed.hasText)
+        if (which != LyricSlot.MAIN && !canMatchLyricCompanion(main, parsed)) {
+            throw LyricCompanionMismatch(main.isTimed)
         }
         coroutineContext.ensureActive()
-        save(which, LyricAttachment(name, result), replaceMain)
+        save(which, LyricAttachment(name, bytes), replaceMain)
     }
 
     suspend fun edit(text: String, replaceMain: Boolean = false) = withContext(Dispatchers.IO) {
@@ -267,8 +260,7 @@ internal suspend fun resolveSongLyrics(app: AlbumApplication, track: MusicTrack,
         ?: options.tree?.let { loadOrNull { readFirst(folderMatches(app, Uri.parse(it), track.filename), true) } }
         ?: inside.takeIf { it.hasText } ?: MusicLyrics()
     val translated = loadOrNull { manual(LyricSlot.TRANSLATION) }?.let { main.withCompanion(it) } ?: main
-    val annotated = loadOrNull { manual(LyricSlot.PHONETIC) }?.let { translated.withCompanion(it, true) } ?: translated
-    return annotated.copy(picture = files.read(LyricSlot.PICTURE)?.bytes)
+    return loadOrNull { manual(LyricSlot.PHONETIC) }?.let { translated.withCompanion(it, true) } ?: translated
 }
 
 internal fun MusicLyrics.displayText(options: LyricOptions): String = if (!isTimed) plain else lines.joinToString("\n") { line ->

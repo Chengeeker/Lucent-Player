@@ -4,10 +4,6 @@ import java.time.LocalDate
 import java.util.Locale
 import kotlin.random.Random
 
-internal enum class MusicDestination(val label: String) {
-    HOME("首页"), SEARCH("搜索"), LIBRARY("曲库"),
-}
-
 internal enum class MusicSection(val label: String) {
     SONGS("歌曲"), ALBUMS("专辑"), ARTISTS("歌手"), FAVORITES("收藏"), RECENT("最近播放"), FOLDERS("文件夹"),
     GENRES("流派"), YEARS("年份"),
@@ -20,16 +16,56 @@ internal class MusicGroup(
     val tracks: List<MusicTrack>,
 )
 
-// Split explicit multi-value tags and unambiguous collaborations only. Keep names like AC/DC and R&B.
-private val artistSeparator = Regex("""(?i)[\u0000;；、]|\s(?:/|／|feat\.?|ft\.?|featuring)\s""")
+// Keep AC/DC, R&B and Simon & Garfunkel intact. Only a spaced & between Han names is a separator.
+private val artistToken = Regex(
+    """(?i)[\u0000;；、,，"“”()（）\[\]【】]|\s(?:/|／|feat\.?|ft\.?|featuring)\s|(?<=[\u3400-\u9fff])\s+[&＆]\s+(?=[\u3400-\u9fff])"""
+)
+private val nameSuffix = Regex("""(?i)\s*(?:jr\.?|sr\.?|ii|iii|iv)\s*(?=$|[\u0000;；、,，])""")
 private val genreSeparator = Regex("""[\u0000;；、]|\s[/／]\s""")
+private val searchSeparator = Regex("""[\s,，、;；]+""")
 private fun String.tagText() = trim().replace("\u200B", "").replace("\uFEFF", "").replace("\u2060", "").trim()
 private fun String.groupName() = tagText().lowercase(Locale.ROOT)
+
+// Index individual performers without changing the song's display credit or duplicating the song.
+private fun String.artistNames(): List<String> {
+    val credit = tagText()
+    val names = mutableListOf<String>()
+    var start = 0
+    var depth = 0
+    var quoted = false
+    fun addName(end: Int) {
+        val name = credit.substring(start, end).trim().removeSurrounding("\"").removeSurrounding("“", "”").trim()
+        if (name.isNotEmpty()) names.add(name)
+    }
+    for (token in artistToken.findAll(credit)) {
+        val next = token.range.last + 1
+        when (token.value) {
+            "\u0000" -> { depth = 0; quoted = false } // Explicit tag boundary.
+            "\"" -> { quoted = !quoted; continue }
+            "(", "（", "[", "【", "“" -> { depth++; continue }
+            ")", "）", "]", "】", "”" -> { depth = (depth - 1).coerceAtLeast(0); continue }
+            ",", "，" -> if (nameSuffix.matchesAt(credit, next)) continue
+        }
+        if (quoted || depth > 0) continue
+        addName(token.range.first)
+        if (names.size == 64) return names
+        start = next
+    }
+    addName(credit.length)
+    return names.ifEmpty { listOf("") }
+}
+
+// With no MediaStore album ID, punctuation, duplicate credits and billing order are not album identities.
+private fun String.artistKey(): String {
+    val names = artistNames()
+    if (names.size == 1) return names.first().lowercase(Locale.ROOT)
+    return names.map { it.lowercase(Locale.ROOT) }.toSortedSet().joinToString("\u0001")
+}
 
 private fun MusicTrack.albumKey(albumArtist: String = ""): String {
     val name = album.groupName()
     if (name.isEmpty()) return "unknown"
-    return albumArtUri ?: "${albumArtist.groupName().ifBlank { artist.groupName() }}\u0000$name"
+    return albumArtUri ?: "${albumArtist.tagText().ifBlank { artist }.artistKey()}\u0000$name"
 }
 
 /** Only the already authorized, folder-filtered music page may contribute tracks.
@@ -60,15 +96,12 @@ internal class MusicCatalog(
             return sortedWith(if (sort.descending) byTitle.reversed() else byTitle)
         }
         fun tagGroups(
-            prefix: String, unknown: String, separator: Regex?, value: (MusicTrack) -> String,
+            prefix: String, unknown: String, names: (MusicTrack) -> List<String>,
         ): List<MusicGroup> {
             val titles = mutableMapOf<String, String>()
             val buckets = linkedMapOf<String, MutableList<MusicTrack>>()
             for (song in tracks) {
-                val tag = value(song).tagText()
-                val names = separator?.split(tag, limit = 32)?.map { it.trim() }?.filter { it.isNotBlank() }
-                    ?.ifEmpty { listOf("") } ?: listOf(tag)
-                for (title in names) {
+                for (title in names(song)) {
                     val key = title.lowercase(Locale.ROOT)
                     val songs = buckets.getOrPut(key) {
                         titles[key] = title.ifBlank { unknown }
@@ -86,16 +119,21 @@ internal class MusicCatalog(
         albums = tracks.groupBy { it.albumKey(metadata[it.url]?.albumArtist.orEmpty()) }.map { (id, songs) ->
             val first = songs.first()
             val albumArtist = songs.firstNotNullOfOrNull { metadata[it.url]?.albumArtist?.tagText()?.ifBlank { null } }
-            val artist = albumArtist ?: if (songs.all { it.artist.groupName() == first.artist.groupName() })
-                first.artist.tagText() else "多位歌手"
+            val artist = albumArtist ?: first.artist.tagText().let { credit ->
+                val identity = credit.artistKey()
+                if (songs.all { it === first || it.artist.artistKey() == identity }) credit else "多位歌手"
+            }
             // MediaStore encodes disc and track together. Keep the library order for untagged songs.
             val ordered = if (first.album.isBlank()) songs
                 else songs.sortedBy { metadata[it.url]?.trackNumber ?: Int.MAX_VALUE }
             MusicGroup("album:$id", first.album.tagText().ifBlank { "未知专辑" }, artist, ordered)
         }.ordered()
-        artists = tagGroups("artist", "未知歌手", artistSeparator) { it.artist }
-        genres = tagGroups("genre", "未知流派", genreSeparator) { metadata[it.url]?.genre.orEmpty() }
-        years = tagGroups("year", "未知年份", null) { metadata[it.url]?.year?.toString().orEmpty() }
+        artists = tagGroups("artist", "未知歌手") { it.artist.artistNames() }
+        genres = tagGroups("genre", "未知流派") {
+            genreSeparator.split(metadata[it.url]?.genre.orEmpty().tagText(), limit = 32)
+                .map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("") }
+        }
+        years = tagGroups("year", "未知年份") { listOf(metadata[it.url]?.year?.toString().orEmpty()) }
         folders = tracks.filter { it.url in metadata }.groupBy { metadata.getValue(it.url).folder }.map { (folder, songs) ->
             MusicGroup("folder:$folder", mediaFolderTitle(folder), folder.trimEnd('/'), songs)
         }.ordered()
@@ -120,7 +158,7 @@ internal fun dailyMix(tracks: List<MusicTrack>, day: LocalDate): List<MusicTrack
     val artists = hashSetOf<String>()
     val picks = linkedSetOf<MusicTrack>()
     for (song in pool) {
-        if (artists.add(song.artist.groupName())) picks.add(song)
+        if (artists.add(song.artist.artistKey())) picks.add(song)
         if (picks.size == 30) break
     }
     for (song in pool) {
@@ -158,7 +196,7 @@ internal fun songSuggestions(newest: List<MusicTrack>, day: LocalDate, round: In
 }
 
 internal fun searchMusic(tracks: List<MusicTrack>, query: String): List<MusicTrack> {
-    val words = query.tagText().split(Regex("\\s+")).filter(String::isNotEmpty)
+    val words = query.tagText().split(searchSeparator).filter(String::isNotEmpty)
     if (words.isEmpty()) return emptyList()
     return tracks.filter { song ->
         val artist = song.artist.tagText()

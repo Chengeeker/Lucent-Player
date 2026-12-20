@@ -18,6 +18,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -224,11 +227,21 @@ private fun MusicProfileDialog(
         title = { Text("编辑个人封面") },
         text = {
             val focus = LocalFocusManager.current
+            val nickname = remember { FocusRequester() }
+            val keyboard = LocalSoftwareKeyboardController.current
+            val editName: () -> Unit = {
+                if (ready) {
+                    nickname.requestFocus()
+                    // A second tap should reopen the IME even if Back left the cursor in this field.
+                    keyboard?.show()
+                }
+            }
             val config = LocalConfiguration.current
             val fields: @Composable () -> Unit = {
                 OutlinedTextField(
                     value = profile.nickname, onValueChange = draft::rename, enabled = ready,
-                    modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("昵称") },
+                    modifier = Modifier.fillMaxWidth().focusRequester(nickname),
+                    singleLine = true, label = { Text("昵称") },
                     placeholder = { Text(MusicProfile().displayName) },
                     supportingText = { Text("最多 $MUSIC_PROFILE_NAME_LIMIT 个字，仅保存在本机") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -274,7 +287,7 @@ private fun MusicProfileDialog(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MusicProfilePreview(profile, Modifier.fillMaxWidth())
+                            MusicProfilePreview(profile, Modifier.fillMaxWidth(), onEditName = editName.takeIf { ready })
                             editActions()
                         }
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
@@ -283,7 +296,7 @@ private fun MusicProfileDialog(
                 } else {
                     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MusicProfilePreview(profile, Modifier.fillMaxWidth())
+                        MusicProfilePreview(profile, Modifier.fillMaxWidth(), onEditName = editName.takeIf { ready })
                         fields()
                         editActions()
                     }

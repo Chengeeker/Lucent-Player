@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.chengeeker.lucent.*
@@ -44,9 +45,8 @@ internal fun LyricSourceSettings(prefs: AlbumPreferences) {
     val options = prefs.lyricOptions
     MusicChoice("歌词样式", options.style, listOf(
         LucentChoice(LyricStyle.AUTO, "自动", "音乐专属模式使用沉浸，其余使用经典"),
-        LucentChoice(LyricStyle.CLASSIC, "经典", "沿用播放器主题"),
-        LucentChoice(LyricStyle.IMMERSIVE, "沉浸", "使用封面配色，突出正在演唱的歌词"),
-        LucentChoice(LyricStyle.PICTURE, "图文", "在歌词配图或专辑封面上显示当前句"),
+        LucentChoice(LyricStyle.CLASSIC, "经典", "逐行显示，切歌后回到封面"),
+        LucentChoice(LyricStyle.IMMERSIVE, "沉浸", "突出当前行，切歌时留在歌词页"),
     ), summary = if (options.style == LyricStyle.AUTO) "自动 · 当前为${options.style.resolved(prefs.pureMusic).label}" else null,
         onSelect = options::setMode)
     if (track != null) LucentRow("管理本曲歌词", track.title, onClick = LocalOpenLyrics.current)
@@ -107,7 +107,7 @@ internal class SongLyricActions(lyrics: MusicLyrics, loading: Boolean, offsetMs:
     val canSync = !loading && lyrics.isTimed
     val canReset = !loading && offsetMs != 0
     fun canImport(slot: LyricSlot) = when (slot) {
-        LyricSlot.MAIN, LyricSlot.PICTURE -> true
+        LyricSlot.MAIN -> true
         LyricSlot.TRANSLATION, LyricSlot.PHONETIC -> canSync
     }
 }
@@ -184,7 +184,7 @@ internal fun SongLyricDialog(
         requested = songUrl
         pending = slot.name
         replaceOnImport = replace
-        runCatching { launcher.launch(arrayOf(if (slot == LyricSlot.PICTURE) "image/*" else "*/*")) }
+        runCatching { launcher.launch(arrayOf("*/*")) }
             .onFailure { pending = null; notify("无法打开文件选择器") }
     }
     val editable = !busy && slots != null
@@ -203,13 +203,12 @@ internal fun SongLyricDialog(
                     if (songUrl != track.url) Text("已切歌，保存仍会更新上方歌曲。", color = MaterialTheme.colorScheme.primary)
                     Text("可写纯文本或 LRC，只保存在本机。编辑副本只保留行时间、原文和译文。恢复自动查找会删除副本。")
                     OutlinedTextField(value = editor, onValueChange = { if (it.length <= 64000) editing = it },
-                        modifier = Modifier.fillMaxWidth(), minLines = 6, maxLines = 10, readOnly = busy,
+                        modifier = Modifier.fillMaxWidth().focusRequester(rememberEditorFocus()),
+                        minLines = 4, maxLines = 10, readOnly = busy,
                         label = { Text("歌词正文") })
                 } else {
                     Text(if (loading) "正在读取歌词…" else lyrics.lyricSourceLabel("没有匹配的歌词") +
                         if (lyrics.isTimed) " · ${lyrics.lines.size} 行" else "", color = MaterialTheme.colorScheme.primary)
-                    if (!loading && lyrics.picture != null && lyrics.hasText && options.style != LyricStyle.PICTURE)
-                        Text("已添加配图，在歌词页切换到「图文」即可查看。", style = MaterialTheme.typography.bodySmall)
                     if (lyrics.credits.isNotEmpty()) Text(lyrics.credits.joinToString(" · "), maxLines = 3)
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween) {
@@ -255,7 +254,7 @@ internal fun SongLyricDialog(
                         }
                     }
                     Text("从本机导入", style = MaterialTheme.typography.labelLarge)
-                    Text("主歌词支持 LRC、SPL、TTML、字幕、明文逐字歌词等。歌词不超过 1 MB，配图不超过 8 MB。",
+                    Text("主歌词支持 LRC、SPL、TTML、字幕、明文逐字歌词等。每个文件不超过 1 MB。",
                         style = MaterialTheme.typography.bodySmall)
                     if (!loading && !actions.canSync) Text("有时间轴的主歌词支持单曲校时、译文和注音。",
                         style = MaterialTheme.typography.bodySmall)
@@ -263,7 +262,7 @@ internal fun SongLyricDialog(
                         if (actions.canImport(slot)) TextButton(onClick = hapticClick {
                             if (slot == LyricSlot.MAIN && currentCopy != null) replacing = true else pick(slot)
                         }, enabled = editable, modifier = Modifier.fillMaxWidth()) {
-                            Icon(if (slot == LyricSlot.PICTURE) Icons.Outlined.Image else Icons.Outlined.NoteAdd, null)
+                            Icon(Icons.Outlined.NoteAdd, null)
                             Spacer(Modifier.width(10.dp))
                             Text(slot.label, Modifier.weight(1f))
                             Icon(Icons.Outlined.ChevronRight, null)

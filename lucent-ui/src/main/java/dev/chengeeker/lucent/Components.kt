@@ -82,15 +82,30 @@ fun LucentIcon(
     }
 }
 
+@Composable
+private fun headerMaterial(glass: Boolean): Modifier {
+    val background = MaterialTheme.colorScheme.background
+    val style = LocalLucentStyle.current
+    return if (glass && style.glass && android.os.Build.VERSION.SDK_INT >= 33) {
+        Modifier.glassHeaderBackdrop(background, style.translucent)
+    } else Modifier.frostedBackdrop(background,
+        blur = if (glass && style.glass) currentGlass()?.blur?.dp ?: 20.dp else 20.dp, showBorder = false)
+}
+
+/** Title and filters share a single backdrop, including the safe area and the space below the filters. */
+@Composable
+fun LucentHeaderSurface(
+    modifier: Modifier = Modifier,
+    glass: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier.fillMaxWidth().galleryHeader().then(headerMaterial(glass)), content = content)
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LucentHeader(title:String,onBack:(()->Unit)?=null,actions:@Composable RowScope.()->Unit={},onTitleDoubleTap:(()->Unit)?=null,glass:Boolean=false) {
- val background = MaterialTheme.colorScheme.background
- val style = LocalLucentStyle.current
- val surface = if (glass && style.glass && android.os.Build.VERSION.SDK_INT >= 33) {
-     Modifier.glassHeaderBackdrop(background, style.translucent)
- } else Modifier.frostedBackdrop(background,
-         blur = if (glass && style.glass) currentGlass()?.blur?.dp ?: 20.dp else 20.dp, showBorder = false)
+ val surface = headerMaterial(glass)
  val insets = if (glass) WindowInsets.statusBarsIgnoringVisibility else WindowInsets.statusBars
  Box(surface.galleryHeader().windowInsetsPadding(insets)) {
  TopAppBar(title={Text(title,Modifier.fillMaxWidth().padding(start=16.dp).then(if (onTitleDoubleTap != null) Modifier.pointerInput(onTitleDoubleTap) { detectTapGestures(onDoubleTap = { onTitleDoubleTap() }) } else Modifier),fontSize=18.sp,fontWeight=reviewWeight(FontWeight.Bold))},

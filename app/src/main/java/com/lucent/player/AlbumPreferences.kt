@@ -138,9 +138,9 @@ class AlbumPreferences(private val context: Context) {
     internal val musicOnly get() = enabledMedia == LibraryTab.MUSIC.kinds
     private var musicModeEnabled by mutableStateOf(prefs.getBoolean("pureMusic", false))
     internal val pureMusic get() = musicOnly && musicModeEnabled
-    internal var musicStart by mutableStateOf(
-        MusicDestination.entries.firstOrNull { it.name == prefs.getString("musicStart", null) } ?: MusicDestination.HOME,
-    )
+    internal var musicStart by mutableStateOf(MusicDestination.from(prefs.getString("musicStart", null)))
+        private set
+    internal var musicShortcut by mutableStateOf(musicShortcutFrom(prefs.getString("musicShortcut", null)))
         private set
     internal var favoriteSongs by mutableStateOf(prefs.getStringSet("favoriteSongs", null).orEmpty().toSet())
         private set
@@ -169,6 +169,12 @@ class AlbumPreferences(private val context: Context) {
         check(prefs.edit().putBoolean("pureMusic", enabled).commit())
         if (pureMusic && !enabled) playCountEpoch++
         musicModeEnabled = enabled
+    }
+
+    internal fun updateMusicShortcut(section: MusicSection) {
+        if (!pureMusic || section !in musicShortcutOptions || section == musicShortcut) return
+        check(prefs.edit().putString("musicShortcut", section.name).commit())
+        musicShortcut = section
     }
 
     internal fun updateMusicStart(destination: MusicDestination) {

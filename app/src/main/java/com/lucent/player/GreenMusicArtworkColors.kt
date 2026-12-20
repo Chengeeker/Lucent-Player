@@ -3,8 +3,12 @@ package com.lucent.player
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import com.google.android.material.color.utilities.Hct
 import com.google.android.material.color.utilities.QuantizerCelebi
 import com.google.android.material.color.utilities.SchemeTonalSpot
@@ -12,13 +16,25 @@ import com.google.android.material.color.utilities.Score
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Limit decoded dimensions as well as compressed bytes, including for palette extraction. */
+internal fun decodeMusicBitmap(bytes: ByteArray?, edge: Int, byteLimit: Int = 768 * 1024): Bitmap? {
+    if (bytes == null || bytes.size !in 64..byteLimit || edge < 1) return null
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth !in 1..32768 || bounds.outHeight !in 1..32768) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > edge) sample *= 2
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    }.getOrNull()
+}
+
 /**
  * Adapted from GreenMusic ArtworkColors: Flutter-equivalent tonal-spot artwork palette.
  * Color roles follow Material Color Utilities rather than averaging the cover pixels.
  */
 internal suspend fun greenMusicArtworkSeed(bytes: ByteArray): Int? = withContext(Dispatchers.Default) {
-    if (bytes.isEmpty() || bytes.size > 768 * 1024) return@withContext null
-    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext null
+    val bitmap = decodeMusicBitmap(bytes, edge = 224) ?: return@withContext null
     try {
         val ratio = minOf(1f, 112f / maxOf(bitmap.width, bitmap.height))
         val scaled = Bitmap.createScaledBitmap(bitmap,
@@ -56,12 +72,28 @@ internal fun greenMusicArtworkScheme(seed: Int, dark: Boolean): ColorScheme {
     )
 }
 
-/**
- * Small thread-safe playlist artwork scheme cache. The mini player prepares
- * both tonal palettes OFF the UI thread before the first fullscreen open.
- * No decode/quantization/ColorScheme construction is needed in the first
- * animation frame if the artwork has already arrived.
+/** The mini player warms the same palette that will be used throughout the full player.
+ * A change of song, artwork or theme must drop the old value immediately, even when
+ * the new track has no artwork. Changing pages is deliberately not an input.
  */
+@Composable
+internal fun rememberPlayerScheme(track: MusicTrack?): ColorScheme {
+    val base = MaterialTheme.colorScheme
+    val dark = base.background.luminance() < .5f
+    val id = track?.scopeId ?: return base
+    val bytes = track.artwork ?: return base
+    var palette by remember(id, bytes, dark) {
+        mutableStateOf(MusicArtworkPaletteCache.cached(id, bytes, dark))
+    }
+    LaunchedEffect(id, bytes, dark) {
+        if (palette == null) palette = MusicArtworkPaletteCache.getOrPrepare(id, bytes, dark)
+    }
+    return palette ?: base
+}
+
+internal val ColorScheme.playerGradientTop: Color
+    get() = primaryContainer.copy(alpha = .46f).compositeOver(surface)
+
 internal object MusicArtworkPaletteCache {
     private data class Entry(
         val bytes: ByteArray,

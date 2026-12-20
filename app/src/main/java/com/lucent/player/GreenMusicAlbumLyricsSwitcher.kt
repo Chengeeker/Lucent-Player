@@ -13,6 +13,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.focus.focusProperties
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -109,12 +111,15 @@ internal fun GreenMusicAlbumLyricsSwitcher(
                 },
             )
         }) {
-            Box(Modifier.fillMaxSize().graphicsLayer { translationX = positions.album }) { album() }
+            val inactive = Modifier.clearAndSetSemantics { }.focusProperties { canFocus = false }
+            Box(Modifier.fillMaxSize().then(if (lyricsVisible) inactive else Modifier)
+                .graphicsLayer { translationX = positions.album }) { album() }
             // The off-screen bilingual LazyColumn used to be composed on the
             // same first frame as opening fullscreen. Mount it on demand;
             // it is not drawn until the user reveals the lyric page.
             if (lyricsVisible || dragging || x < -1f) {
-                Box(Modifier.fillMaxSize().graphicsLayer { translationX = positions.lyrics }) { lyrics() }
+                Box(Modifier.fillMaxSize().then(if (lyricsVisible) Modifier else inactive)
+                    .graphicsLayer { translationX = positions.lyrics }) { lyrics() }
             }
         }
     }

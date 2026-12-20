@@ -79,23 +79,20 @@ internal fun MusicSettingsPage(
             }
             LucentRow("歌词设置", onClick = onLyrics)
         }
-        LucentCard {
-            MusicDisclosure("外观与歌曲列表", if (prefs.musicMiniPlayer)
-                "歌名、按钮、封面、进度条和迷你播放器" else "歌名、按钮、封面和进度条") {
-                LucentToggle("列表用文件名代替歌名", prefs.musicListFilename, prefs::updateMusicListFilename)
-                LucentToggle("显示「下一首播放」按钮", prefs.musicShowPlayNext, prefs::updateMusicShowPlayNext,
-                    "仅在可以安排下一首时显示在歌曲旁")
-                MusicChoice("播放页封面", prefs.musicRoundCover,
-                    listOf(LucentChoice(false, "圆角方形"), LucentChoice(true, "圆形")),
-                    onSelect = prefs::updateMusicRoundCover)
-                MusicChoice("播放页进度条", prefs.musicProgressWavy,
-                    listOf(LucentChoice(false, "直线"), LucentChoice(true, "波浪线")),
-                    onSelect = prefs::updateMusicProgressWavy)
-                if (prefs.musicMiniPlayer) {
-                    MusicChoice("下滑隐藏迷你播放器后", prefs.musicMiniRecovery,
-                        MiniPlayerRecovery.entries.map { LucentChoice(it, it.label, it.description) },
-                        summary = prefs.musicMiniRecovery.label, onSelect = prefs::updateMusicMiniRecovery)
-                }
+        MusicGroup("外观与歌曲列表", Icons.Outlined.Palette) {
+            LucentToggle("列表用文件名代替歌名", prefs.musicListFilename, prefs::updateMusicListFilename)
+            LucentToggle("显示「下一首播放」按钮", prefs.musicShowPlayNext, prefs::updateMusicShowPlayNext,
+                "仅在可以安排下一首时显示在歌曲旁")
+            MusicChoice("播放页封面", prefs.musicRoundCover,
+                listOf(LucentChoice(false, "圆角方形"), LucentChoice(true, "圆形")),
+                onSelect = prefs::updateMusicRoundCover)
+            MusicChoice("播放页进度条", prefs.musicProgressWavy,
+                listOf(LucentChoice(false, "直线"), LucentChoice(true, "波浪线")),
+                onSelect = prefs::updateMusicProgressWavy)
+            if (prefs.musicMiniPlayer) {
+                MusicChoice("下滑隐藏迷你播放器后", prefs.musicMiniRecovery,
+                    MiniPlayerRecovery.entries.map { LucentChoice(it, it.label, it.description) },
+                    summary = prefs.musicMiniRecovery.label, onSelect = prefs::updateMusicMiniRecovery)
             }
         }
     }
@@ -109,7 +106,7 @@ internal fun LyricSettingsPage(prefs: AlbumPreferences, miniVisible: Boolean, on
 // Only offer controls which the source can actually supply. Inspect the original
 // lyrics so switching an option off never hides the way to turn it back on.
 internal enum class LyricExtra(val label: String, val summary: String) {
-    COLOR("歌词配色", "配色"), INTERLUDE("前奏与间奏进度", "前奏与间奏"),
+    COLOR("多彩歌词", "多彩歌词"), INTERLUDE("前奏与间奏进度", "前奏与间奏"),
     PHONETIC("注音与音译", "注音与音译"), HARMONY("和声歌词", "和声"),
     ANNOTATIONS("段落、演唱者与乐谱提示", "歌曲标注")
 }
@@ -151,20 +148,13 @@ internal fun MusicLyricSettings(prefs: AlbumPreferences) {
         LyricSourceSettings(prefs)
     }
     LucentCard {
-        val weight: @Composable () -> Unit = {
+        MusicDisclosure("歌词排版", "居中对齐、淡化其他行和歌词粗细") {
+            if (style == LyricStyle.IMMERSIVE)
+                LucentToggle("居中对齐", options.centered, options::useCenter)
+            else LucentToggle("居中对齐", prefs.musicLyricsCenter, prefs::updateMusicLyricsCenter)
+            LucentToggle("淡化其他行", prefs.musicLyricsBlur, prefs::updateMusicLyricsBlur)
             MusicChoice("歌词粗细", prefs.musicLyricsWeight, lyricWeights(prefs.musicLyricsWeight, prefs.savedLyricWeight),
                 onSelect = prefs::updateMusicLyricsWeight)
-        }
-        if (style == LyricStyle.PICTURE) {
-            weight()
-        } else {
-            MusicDisclosure("歌词排版", "居中对齐、淡化其他行和歌词粗细") {
-                if (style == LyricStyle.IMMERSIVE)
-                    LucentToggle("居中对齐", options.centered, options::useCenter)
-                else LucentToggle("居中对齐", prefs.musicLyricsCenter, prefs::updateMusicLyricsCenter)
-                LucentToggle("淡化其他行", prefs.musicLyricsBlur, prefs::updateMusicLyricsBlur)
-                weight()
-            }
         }
         if (extras.isNotEmpty()) {
             MusicDisclosure("歌词附加内容", extras.joinToString("、") { it.summary }) {
@@ -174,7 +164,7 @@ internal fun MusicLyricSettings(prefs: AlbumPreferences) {
                 for (extra in extras) key(extra) {
                     when (extra) {
                         LyricExtra.COLOR -> LucentToggle(extra.label, options.color, options::useColor,
-                            "按歌词标记或演唱者区分颜色")
+                            "按歌词标记或演唱者为文字着色")
                         LyricExtra.INTERLUDE -> LucentToggle(extra.label, options.interlude, options::useInterlude,
                             "歌词间隔至少 4 秒且空间足够时显示")
                         LyricExtra.PHONETIC -> LucentToggle(extra.label, options.pronunciation, options::usePronunciation)

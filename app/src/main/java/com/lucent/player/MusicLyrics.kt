@@ -1,7 +1,6 @@
 package com.lucent.player
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -41,7 +40,7 @@ data class MusicLyricLine(
 )
 data class MusicLyrics(
     val lines: List<MusicLyricLine> = emptyList(), val plain: String = "",
-    val source: String = "", val credits: List<String> = emptyList(), val picture: ByteArray? = null,
+    val source: String = "", val credits: List<String> = emptyList(),
 ) {
     val isTimed: Boolean get() = lines.isNotEmpty()
     val hasText: Boolean get() = isTimed || plain.isNotBlank()
@@ -423,17 +422,8 @@ class LocalMusicMetadata(private val app: AlbumApplication) {
         }
     }
 
-    internal fun compactArtwork(bytes: ByteArray?): ByteArray? {
-        if (bytes == null || bytes.size !in 64..MAX_SOURCE_ARTWORK_BYTES) return null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || maxOf(bounds.outWidth, bounds.outHeight) > 32_768) return null
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 640) sample *= 2
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
-            BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
-        return encodeArtwork(bitmap)
-    }
+    internal fun compactArtwork(bytes: ByteArray?): ByteArray? =
+        decodeMusicBitmap(bytes, 640, MAX_SOURCE_ARTWORK_BYTES)?.let(::encodeArtwork)
 
     @Suppress("DEPRECATION")
     private fun encodeArtwork(bitmap: Bitmap): ByteArray? = try {

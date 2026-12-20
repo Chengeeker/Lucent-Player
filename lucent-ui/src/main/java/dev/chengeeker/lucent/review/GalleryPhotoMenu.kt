@@ -86,6 +86,7 @@ fun BoxScope.GalleryPhotoMenu(
     paneLabel: String = "照片操作",
     heading: String? = null,
     anchorEndOffset: Dp = 0.dp,
+    anchorTopOffset: Dp = 64.dp,
 ) {
     val style = LocalLucentStyle.current
     val close by rememberUpdatedState(onDismiss)
@@ -101,7 +102,7 @@ fun BoxScope.GalleryPhotoMenu(
         visibleState = state,
         modifier = Modifier.align(Alignment.TopEnd)
             .windowInsetsPadding(topInsets.union(bottomInsets))
-            .padding(start = 16.dp, end = 16.dp, top = 64.dp, bottom = 8.dp)
+            .padding(start = 16.dp, end = 16.dp, top = anchorTopOffset, bottom = 8.dp)
             .padding(end = anchorEndOffset)
             .width(width),
         enter = if (style.motion) {

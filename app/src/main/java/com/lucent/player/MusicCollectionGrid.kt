@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
@@ -19,6 +18,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -29,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.chengeeker.lucent.*
+import dev.chengeeker.lucent.review.LocalContentTop
 import dev.chengeeker.lucent.review.ReviewAlertDialog
 import dev.chengeeker.lucent.review.ReviewHapticKind
 import dev.chengeeker.lucent.review.hapticClick
@@ -43,6 +46,7 @@ internal fun MusicCollectionGrid(
     currentId: String?, showPlayNext: Boolean, selecting: Boolean, selected: List<String>,
     onSelect: (String) -> Unit, onAudio: (List<MusicTrack>, Int) -> Unit,
     onPlayAlbum: (List<MusicTrack>) -> Unit, onShuffle: (List<MusicTrack>) -> Unit, openGroup: (String) -> Unit,
+    tabsVisible: Boolean, onSort: (Float) -> Unit,
 ) {
     if (groups == null && tracks.isEmpty() && error == null) {
         when {
@@ -63,16 +67,18 @@ internal fun MusicCollectionGrid(
     val folders = section == MusicSection.FOLDERS
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        val cardBackdrop = musicCardBackdrop(if (folders) !groups.isNullOrEmpty() else groups == null && tracks.isNotEmpty())
         val columns = when {
             folders -> GridCells.Adaptive(280.dp)
             groups != null -> GridCells.Adaptive(132.dp)
             else -> GridCells.Fixed(if (maxWidth >= 780.dp) 2 else 1)
         }
+        val top = musicGridTop(LocalContentTop.current, tabsVisible)
         LazyVerticalGrid(
             columns = columns, state = grid, modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(if (groups != null) 12.dp else 3.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottom),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top, bottom = bottom),
         ) {
             item(key = "heading", span = { GridItemSpan(maxLineSpan) }) {
                 Column {
@@ -82,7 +88,7 @@ internal fun MusicCollectionGrid(
                     } else if (groups == null && tracks.isNotEmpty()) {
                         MusicQueueActions(
                             tracks, prefs, if (group?.key == HISTORY_KEY) MusicSection.RECENT else section,
-                            searching && query.isEmpty(), group?.key == TOP_KEY, selecting, onShuffle,
+                            searching && query.isEmpty(), group?.key == TOP_KEY, selecting, onShuffle, onSort,
                         )
                     } else if (groups != null) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -93,7 +99,7 @@ internal fun MusicCollectionGrid(
                                 MusicSection.YEARS -> "个年份"
                                 else -> "张专辑"
                             }}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
-                            MusicSortMenu(prefs)
+                            if (!selecting) MusicSortButton(onSort)
                         }
                     }
                 }
@@ -102,28 +108,30 @@ internal fun MusicCollectionGrid(
                 items(groups, key = { it.key }) { item ->
                     val cover = rememberMusicRow(music, item.tracks.first())
                     if (folders) {
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainer)
-                            .lucentClick(role = Role.Button) { openGroup(item.key) }.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            MusicArtwork(cover, Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)))
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                                Text(item.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        MusicLibraryCard(cardBackdrop) {
+                            Row(Modifier.fillMaxWidth().lucentClick(role = Role.Button) { openGroup(item.key) }.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                MusicArtwork(cover, Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)))
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                                    Text(item.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                }
+                                Text("${item.tracks.size} 首", style = MaterialTheme.typography.labelMedium)
                             }
-                            Text("${item.tracks.size} 首", style = MaterialTheme.typography.labelMedium)
                         }
                     } else {
-                        MusicTile(cover, item.title, item.subtitle, Modifier.fillMaxWidth(),
-                            round = section == MusicSection.ARTISTS) { openGroup(item.key) }
+                        MusicTile(cover, item.title, item.subtitle, Modifier.fillMaxWidth()) { openGroup(item.key) }
                     }
                 }
             } else itemsIndexed(tracks, key = { _, track -> track.url }) { position, song ->
-                MusicSongRow(music, prefs, song, song.scopeId == currentId, selecting,
-                    selecting && song.url in selected, showPlayNext,
-                    playCount = if (group?.key == TOP_KEY) prefs.playCounts[song.url] else null,
-                    onSelect = { onSelect(song.url) }, onPlay = { onAudio(tracks, position) })
+                MusicLibraryCard(cardBackdrop) {
+                    MusicSongRow(music, prefs, song, song.scopeId == currentId, selecting,
+                        selecting && song.url in selected, showPlayNext,
+                        playCount = if (group?.key == TOP_KEY) prefs.playCounts[song.url] else null,
+                        onSelect = { onSelect(song.url) }, onPlay = { onAudio(tracks, position) })
+                }
             }
         }
     }
@@ -147,7 +155,7 @@ private fun MusicGroupHeading(
         group.subtitle else "${group.subtitle} · ${group.tracks.size} 首"
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         MusicArtwork(rememberMusicRow(music, group.tracks.first()),
-            Modifier.size(96.dp).clip(if (artist) CircleShape else RoundedCornerShape(22.dp)))
+            Modifier.size(96.dp).clip(musicCollectionCover))
         Spacer(Modifier.width(18.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -171,6 +179,7 @@ private fun MusicGroupHeading(
 private fun MusicQueueActions(
     tracks: List<MusicTrack>, prefs: AlbumPreferences, section: MusicSection?, recentSearch: Boolean,
     top: Boolean, selecting: Boolean, shuffle: (List<MusicTrack>) -> Unit,
+    onSort: (Float) -> Unit,
 ) {
     var clearing by remember(top, section, recentSearch) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -190,7 +199,7 @@ private fun MusicQueueActions(
                     modifier = Modifier.heightIn(min = 48.dp).semantics {
                         contentDescription = if (top) "清空播放次数" else "清空最近播放"
                     }) { Text("清空") }
-            } else if (section != null) MusicSortMenu(prefs)
+            } else if (section != null) MusicSortButton(onSort)
         }
     }
     if (clearing) ClearMusicHistoryDialog(prefs, top) { clearing = false }
@@ -213,23 +222,10 @@ internal fun ClearMusicHistoryDialog(prefs: AlbumPreferences, top: Boolean, dism
 }
 
 @Composable
-private fun MusicSortMenu(prefs: AlbumPreferences) {
-    var expanded by remember { mutableStateOf(false) }
-    val sort = prefs.librarySort(LibraryTab.MUSIC)
-    Box {
-        LucentIcon(Icons.AutoMirrored.Outlined.Sort, "排序方式") { expanded = true }
-        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            LibraryTab.MUSIC.sortModes.forEach { mode ->
-                DropdownMenuItem(
-                    text = { Text("按${mode.label}") },
-                    trailingIcon = if (sort.mode != mode) null else ({
-                        Icon(if (sort.descending) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,
-                            if (sort.descending) "降序" else "升序")
-                    }),
-                    onClick = hapticClick { prefs.updateLibrarySort(LibraryTab.MUSIC, mode); expanded = false },
-                )
-            }
-        }
+internal fun MusicSortButton(onSort: (Float) -> Unit) {
+    var anchor by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    LucentIcon(Icons.AutoMirrored.Outlined.Sort, "排序方式", Modifier.onGloballyPositioned { anchor = it }) {
+        anchor?.takeIf { it.isAttached }?.let { onSort(it.boundsInRoot().bottom) }
     }
 }
 
@@ -243,12 +239,12 @@ private fun MusicSongRow(
     val track = rememberMusicRow(music, song)
     val colors = MaterialTheme.colorScheme
     val longPress = reviewHaptic(ReviewHapticKind.LONG_PRESS)
-    val background = when {
-        checked -> colors.primaryContainer
-        current && !selecting -> colors.secondaryContainer
-        else -> colors.surfaceContainerLow
+    val highlight = when {
+        checked -> Modifier.background(colors.primaryContainer.copy(alpha = .8f))
+        current && !selecting -> Modifier.background(colors.secondaryContainer.copy(alpha = .8f))
+        else -> Modifier
     }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(background)
+    Row(Modifier.fillMaxWidth().then(highlight)
         .then(if (selecting) Modifier.semantics { selected = checked } else Modifier)
         .combinedClickable(
             role = Role.Button, onClickLabel = if (selecting) "选择" else "播放",

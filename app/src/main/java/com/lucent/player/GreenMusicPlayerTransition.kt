@@ -17,7 +17,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -25,7 +24,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -154,16 +152,7 @@ internal fun GreenMusicPlayerTransition(
 ) {
     val state by music.state.collectAsState()
     val hasTrack = state.current != null
-    // The first fullscreen open previously initialized palette and both
-    // album/lyric pages together. Precompute the per-cover tonal palette
-    // while the mini-player is idle; no GL layers or fullscreen UI are kept
-    // rendering in the background.
-    val paletteTrack = state.current
-    val dark = MaterialTheme.colorScheme.background.luminance() < .5f
-    LaunchedEffect(paletteTrack?.scopeId, paletteTrack?.artwork, dark) {
-        val artwork = paletteTrack?.artwork ?: return@LaunchedEffect
-        MusicArtworkPaletteCache.getOrPrepare(paletteTrack.scopeId, artwork, dark)
-    }
+    val scheme = rememberPlayerScheme(state.current)
     val motion = LocalLucentStyle.current.motion
     val miniTarget = shouldShowMiniPlayer(
         available, hasTrack, prefs.musicMiniPlayer, expanded, miniDismissed,
@@ -215,7 +204,7 @@ internal fun GreenMusicPlayerTransition(
         slideOutVertically(tween(220, easing = ease)) { if (miniDismissed) it else 0 }
         else ExitTransition.None
     val reopen by rememberUpdatedState(hapticClick { player.request(true) })
-    val fillBackground = MaterialTheme.colorScheme.surface
+    val fillBackground = scheme.surface
     val miniTokens = rememberMiniPlayerGlassTokens()
     val navPx = WindowInsets.navigationBars.getBottom(density).toFloat()
     val liftPx = with(density) { lift.toPx() }
@@ -238,8 +227,15 @@ internal fun GreenMusicPlayerTransition(
         // Draw one outline over a fixed full-size layout. Only drawing and layer
         // transforms read per-frame progress, never the artwork decoder or GPU lens.
         if (fullTarget || moving) {
+            // A gap between player controls must not activate a row in the library below.
+            // Keep this sibling behind the player so its own gestures still win hit testing.
+            if (fullTarget) Box(Modifier.matchParentSize().pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                }
+            })
             GreenMusicPlayerScreen(
-                music, prefs, onBack = { player.request(false) }, expanded = fullTarget,
+                music, prefs, state, scheme, onBack = { player.request(false) }, expanded = fullTarget,
                 player = player,
                 modifier = Modifier.fillMaxSize()
                     .then(if (moving) Modifier.clearAndSetSemantics { } else Modifier)
