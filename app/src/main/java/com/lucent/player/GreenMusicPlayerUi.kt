@@ -163,7 +163,7 @@ private fun currentLyric(lyrics: MusicLyrics, now: Long, fallback: String): Stri
         ?: fallback.ifBlank { "暂无歌词" }
 
 internal fun showCoverLyrics(enabled: Boolean, pureMusic: Boolean, lyrics: MusicLyrics): Boolean =
-    enabled && (!pureMusic || lyrics.isTimed || lyrics.plain.isNotBlank())
+    enabled && !lyrics.isPictureOnly && (!pureMusic || lyrics.hasText)
 
 /** Compact mini-player: no progress rail; only metadata and playback actions. */
 internal val miniPlayerCompactRowHeight = 58.dp
@@ -804,6 +804,8 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
     val duration by music.duration.collectAsState()
     val scope = rememberCoroutineScope()
     val lyricStyle = prefs.lyricOptions.style.resolved(prefs.pureMusic)
+    val pageStyle = rawLyric.lyricPageStyle(lyricStyle)
+    val features = remember(rawLyric) { rawLyric.displayFeatures() }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var pageTrack by remember { mutableStateOf(track?.scopeId) }
     LaunchedEffect(track?.scopeId) {
@@ -850,7 +852,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
     val safeWidth = maxWidth - safe.calculateLeftPadding(direction) - safe.calculateRightPadding(direction)
     val safeHeight = maxHeight - safe.calculateTopPadding() - safe.calculateBottomPadding()
     val dual = useLandscapePlayer(safeWidth, safeHeight)
-    val rich = lyricStyle != LyricStyle.CLASSIC && (dual || showLyrics)
+    val rich = pageStyle != LyricStyle.CLASSIC && (dual || showLyrics)
     val scheme = remember(artworkScheme, rich) { if (rich) immersiveLyricScheme(artworkScheme) else artworkScheme }
     val barTone = LocalPlayerBarTone.current
     val darkSurface = scheme.surface.luminance() < .5f
@@ -920,19 +922,20 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                 }
             }
             val lyricsPanel: @Composable () -> Unit = {
-                if (dual && loadingLyrics) CircularProgressIndicator(Modifier.then(controls))
+                if (loadingLyrics) Box(Modifier.fillMaxSize().then(controls), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(24.dp))
+                }
                 else BoxWithConstraints(Modifier.fillMaxSize().then(controls)) {
                     val compact = maxHeight < 230.dp
                     Column(Modifier.fillMaxSize()) {
                         val area = Modifier.weight(1f).fillMaxWidth()
                         val total = lyricClock(duration, lyricShift)
                         val seek: (Long) -> Unit = { ms -> scope.launch { music.seek(lyricSeek(ms, lyricShift)) } }
-                        if (lyricStyle == LyricStyle.PICTURE) {
+                        if (pageStyle == LyricStyle.PICTURE) {
                             PictureLyrics(track, lyric, lyricPosition, total, prefs, area, seek)
                         } else GreenMusicLyricPanel(lyric, lyricPosition, total, prefs, seek, area)
-                        if (!compact || lyricStyle != LyricStyle.CLASSIC ||
-                            remember(rawLyric) { rawLyric.lines.any { it.translation.isNotBlank() } })
-                            LyricToolbar(rawLyric, lyricPosition, prefs, compact, LocalOpenLyrics.current)
+                        if (features.needsToolbar(compact, pageStyle, rawLyric.picture != null))
+                            LyricToolbar(rawLyric, features, lyricPosition, prefs, compact, LocalOpenLyrics.current)
                     }
                 }
             }

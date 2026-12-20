@@ -14,6 +14,26 @@ import org.robolectric.annotation.Config
 class MusicSettingsBehaviorTest {
     private val app get() = RuntimeEnvironment.getApplication()
 
+    @Test fun oldTypographyCanBeReselectedAfterTryingPresetsAndRestarting() {
+        val saved = app.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+        saved.edit().putInt("musicLyricsFontSize", 22).putInt("musicLyricsWeight", 200).commit()
+        val prefs = AlbumPreferences(app)
+        assertNull(prefs.savedLyricSize)
+        assertNull(prefs.savedLyricWeight)
+        prefs.updateMusicLyricsFontSize(28)
+        prefs.updateMusicLyricsWeight(700)
+        prefs.updateMusicLyricsWeight(400)
+        val restored = AlbumPreferences(app)
+        val weights = lyricWeights(restored.musicLyricsWeight, restored.savedLyricWeight)
+        val sizes = lyricFontSizes(restored.musicLyricsFontSize, restored.savedLyricSize)
+        restored.updateMusicLyricsWeight(weights.single { it.value == 200 }.value)
+        restored.updateMusicLyricsFontSize(sizes.single { it.value == 22 }.value)
+        val again = AlbumPreferences(app)
+        assertEquals(22, again.musicLyricsFontSize)
+        assertEquals(200, again.musicLyricsWeight)
+        assertEquals(1, lyricWeights(again.musicLyricsWeight, again.savedLyricWeight).count { it.value == 200 })
+    }
+
     @Test fun hiddenAudioKeepsSettingsReachableUntilTheLyricGrantIsRemoved() {
         val prefs = AlbumPreferences(app)
         val tree = Uri.parse("content://test.lyrics/tree/local")

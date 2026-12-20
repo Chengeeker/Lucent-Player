@@ -24,7 +24,7 @@ internal enum class LyricStyle(val label: String) {
     fun resolved(pure: Boolean) = if (this != AUTO) this else if (pure) IMMERSIVE else CLASSIC
 }
 internal enum class LyricOrder(val label: String) {
-    LOCAL("同名歌词优先"), EMBEDDED("内嵌优先"), TTML("TTML 优先"), SPL("SPL 优先")
+    LOCAL("同名文件优先"), EMBEDDED("内嵌歌词优先"), TTML("TTML 优先"), SPL("SPL 优先")
 }
 internal enum class LyricSlot(val label: String) {
     MAIN("主歌词"), TRANSLATION("译文"), PHONETIC("注音 / 音译"), PICTURE("歌词配图")

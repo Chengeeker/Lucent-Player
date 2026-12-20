@@ -74,6 +74,10 @@ class AlbumPreferences(private val context: Context) {
         private set
     var musicLyricsWeight by mutableIntStateOf(prefs.getInt("musicLyricsWeight", 600).coerceIn(100, 900))
         private set
+    // If the installed version used a value outside today's presets, keep a way
+    // back to that value after trying a preset. Reading settings never migrates them.
+    internal val savedLyricSize get() = prefs.getInt("savedLyricSize", 0).takeIf { it in 16..40 }
+    internal val savedLyricWeight get() = prefs.getInt("savedLyricWeight", 0).takeIf { it in 100..900 }
     var musicLyricsCenter by mutableStateOf(prefs.getBoolean("musicLyricsCenter", true))
         private set
     var musicLyricsBlur by mutableStateOf(prefs.getBoolean("musicLyricsBlur", true))
@@ -299,8 +303,20 @@ class AlbumPreferences(private val context: Context) {
         prefs.edit().putInt("musicLyricOffsetMs", musicLyricOffsetMs).apply()
     }
     fun updateMusicProgressWavy(value: Boolean) { check(prefs.edit().putBoolean("musicProgressWavy", value).commit()); musicProgressWavy = value }
-    fun updateMusicLyricsFontSize(value: Int) { val n = value.coerceIn(16, 40); check(prefs.edit().putInt("musicLyricsFontSize", n).commit()); musicLyricsFontSize = n }
-    fun updateMusicLyricsWeight(value: Int) { val n = value.coerceIn(100, 900); check(prefs.edit().putInt("musicLyricsWeight", n).commit()); musicLyricsWeight = n }
+    fun updateMusicLyricsFontSize(value: Int) {
+        val next = value.coerceIn(16, 40)
+        val editor = prefs.edit().putInt("musicLyricsFontSize", next)
+        if (musicLyricsFontSize !in lyricSizePresets) editor.putInt("savedLyricSize", musicLyricsFontSize)
+        check(editor.commit())
+        musicLyricsFontSize = next
+    }
+    fun updateMusicLyricsWeight(value: Int) {
+        val next = value.coerceIn(100, 900)
+        val editor = prefs.edit().putInt("musicLyricsWeight", next)
+        if (musicLyricsWeight !in lyricWeightPresets) editor.putInt("savedLyricWeight", musicLyricsWeight)
+        check(editor.commit())
+        musicLyricsWeight = next
+    }
     fun updateMusicLyricsCenter(value: Boolean) { check(prefs.edit().putBoolean("musicLyricsCenter", value).commit()); musicLyricsCenter = value }
     fun updateMusicLyricsBlur(value: Boolean) { check(prefs.edit().putBoolean("musicLyricsBlur", value).commit()); musicLyricsBlur = value }
     fun updateMusicLyricsStagger(value: Boolean) { check(prefs.edit().putBoolean("musicLyricsStagger", value).commit()); musicLyricsStagger = value }

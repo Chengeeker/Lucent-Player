@@ -7,7 +7,24 @@ internal data class LyricDisplayFeatures(
     val hasAnnotations: Boolean = false,
     val hasInterlude: Boolean = false,
     val hasAccent: Boolean = false,
-)
+) {
+    fun needsToolbar(compact: Boolean, style: LyricStyle, hasPicture: Boolean): Boolean =
+        !compact || style != LyricStyle.CLASSIC || hasPicture || hasTranslation || hasInterlude
+}
+
+internal val MusicLyrics.isPictureOnly: Boolean get() = picture != null && !hasText
+
+/** A standalone sheet is the song's only lyric content. Never persist its presentation as a preference. */
+internal fun MusicLyrics.lyricPageStyle(preferred: LyricStyle): LyricStyle =
+    if (isPictureOnly) LyricStyle.PICTURE else preferred
+
+internal fun MusicLyrics.lyricSourceLabel(empty: String): String = when {
+    isPictureOnly -> "图片歌词"
+    source.isNotBlank() -> source
+    isTimed -> "同步歌词"
+    plain.isNotBlank() -> "纯文本歌词"
+    else -> empty
+}
 
 /** Inspect the original song, before forDisplay hides any optional lines. Plain text stays verbatim. */
 internal fun MusicLyrics.displayFeatures(): LyricDisplayFeatures {
