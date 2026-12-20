@@ -136,11 +136,13 @@ internal class BilingualPattern {
     private var paired = 0
     private var first: String? = null
     private var varied = false
+    private val confirmed = mutableSetOf<Pair<String, String>>()
 
-    fun observe(original: String?) {
+    fun observe(original: String?, translation: String? = null) {
         total++
         if (original == null) return
         paired++
+        if (translation != null) confirmed += original to translation
         if (!varied) {
             val phrase = original.filter(Char::isLetterOrDigit)
             if (first == null) first = phrase
@@ -148,7 +150,14 @@ internal class BilingualPattern {
         }
     }
 
-    val consistent: Boolean get() = varied && paired * 3 >= total * 2
+    fun observeCandidate(pair: BilingualLyric?) {
+        observe(pair?.original, pair?.takeIf { it.explicit }?.translation)
+    }
+
+    // A subtitle can alternate between two rows and one joined row for the
+    // same chorus. Reuse the author's exact pair, never a match on just one side.
+    fun accepts(pair: BilingualLyric): Boolean = pair.explicit ||
+        (varied && paired * 3 >= total * 2) || (pair.original to pair.translation) in confirmed
 }
 
 internal fun isAuthoredBilingualPair(original: String, translation: String): Boolean =
