@@ -2,6 +2,7 @@ package com.lucent.player
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.foundation.layout.*
@@ -204,9 +205,12 @@ internal fun MusicDisclosure(
     }
     // Keep the rows and their space together. Animating an already empty column
     // on collapse leaves a blank card between this header and the next row.
-    if (animateExpansion && LocalLucentStyle.current.motion) {
+    if (expanded && animateExpansion && LocalLucentStyle.current.motion) {
+        // Only compose the entrance transition. Even a no-op exit transition
+        // can keep its controls alive for a few frames after collapse.
+        val reveal = remember { MutableTransitionState(false).apply { targetState = true } }
         AnimatedVisibility(
-            visible = expanded,
+            visibleState = reveal,
             enter = expandVertically(animationSpec = tween(180), expandFrom = Alignment.Top),
             exit = ExitTransition.None,
         ) {

@@ -13,6 +13,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Velocity
@@ -108,8 +109,10 @@ class MusicToolPanelTest {
         ui.onNodeWithText("歌词项 2").assertIsDisplayed()
         ui.mainClock.autoAdvance = false
         try {
-            header.performClick()
+            // Start the clock at the actual collapse action, excluding touch dispatch.
+            ui.onNode(hasStateDescription("已展开")).performSemanticsAction(SemanticsActions.Collapse)
             ui.mainClock.advanceTimeBy(48L)
+            ui.onNode(hasStateDescription("已收起")).assertExists()
             ui.onNodeWithText("歌词项 2").assertDoesNotExist()
             assertEquals(before, nextTop(), .5f)
         } finally {
