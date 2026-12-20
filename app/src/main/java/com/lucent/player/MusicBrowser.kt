@@ -19,9 +19,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import dev.chengeeker.lucent.LocalLucentStyle
 import dev.chengeeker.lucent.review.ReviewBottomBar
@@ -62,20 +66,32 @@ internal fun MusicSection.shortcutIcon(active: Boolean) = when (this) {
 internal fun MusicModeBar(navigation: MusicNavigation, selecting: Boolean, onAction: (Int) -> Unit) {
     val style = LocalLucentStyle.current
     val focus = LocalFocusManager.current
-    if (selecting) {
-        val actions = listOf(Icons.Outlined.Info, Icons.Outlined.Delete)
-        ReviewBottomBar(-1, true, style.glass, style.translucent, listOf("属性", "删除"), actions, actions, onAction)
-    } else {
-        val tabs = navigation.destinations
-        // The glass bar caches its gesture targets and artwork. Invalidate both on a same-size swap too.
-        key(tabs) {
-            ReviewBottomBar(tabs.indexOf(navigation.destination), true, style.glass, style.translucent,
-                names = tabs.map { it.barLabel },
-                inactive = tabs.map { it.section?.shortcutIcon(false) ?: Icons.Outlined.Home },
-                active = tabs.map { it.section?.shortcutIcon(true) ?: Icons.Filled.Home },
-            ) { target ->
-                focus.clearFocus()
-                tabs.getOrNull(target)?.let(navigation::select)
+    // Lucent's 56 dp capsule has one label line below its icons. Keep all three
+    // characters of 文件夹 visible without changing the scale of any page or preference.
+    val density = LocalDensity.current
+    val limit = if (LocalConfiguration.current.screenWidthDp < 320) 1.25f else 1.5f
+    val barDensity = remember(density, limit) {
+        if (density.fontScale <= limit) density else Density(density.density, limit)
+    }
+    CompositionLocalProvider(
+        LocalDensity provides barDensity,
+        LocalTextStyle provides LocalTextStyle.current.copy(lineHeight = 13.sp),
+    ) {
+        if (selecting) {
+            val actions = listOf(Icons.Outlined.Info, Icons.Outlined.Delete)
+            ReviewBottomBar(-1, true, style.glass, style.translucent, listOf("属性", "删除"), actions, actions, onAction)
+        } else {
+            val tabs = navigation.destinations
+            // The glass bar caches its gesture targets and artwork. Invalidate both on a same-size swap too.
+            key(tabs) {
+                ReviewBottomBar(tabs.indexOf(navigation.destination), true, style.glass, style.translucent,
+                    names = tabs.map { it.barLabel },
+                    inactive = tabs.map { it.section?.shortcutIcon(false) ?: Icons.Outlined.Home },
+                    active = tabs.map { it.section?.shortcutIcon(true) ?: Icons.Filled.Home },
+                ) { target ->
+                    focus.clearFocus()
+                    tabs.getOrNull(target)?.let(navigation::select)
+                }
             }
         }
     }

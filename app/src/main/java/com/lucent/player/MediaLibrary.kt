@@ -183,6 +183,12 @@ internal fun mediaFolderKey(volume: String, path: String): String = "$volume:" +
 internal fun mediaFolderTitle(folder: String): String =
     folder.substringAfter(':').trimEnd('/').substringAfterLast('/').ifEmpty { "存储根目录" }
 
+internal fun mediaStorageTitle(folder: String): String =
+    when (val volume = folder.substringBefore(':')) {
+        "external_primary", "external" -> "内部共享存储"
+        else -> "存储卷 $volume"
+    }
+
 internal const val STORAGE_DOCUMENTS_AUTHORITY = "com.android.externalstorage.documents"
 
 internal fun blockedFolderFromPicker(uri: Uri, modern: Boolean = Build.VERSION.SDK_INT >= 29): String? {
