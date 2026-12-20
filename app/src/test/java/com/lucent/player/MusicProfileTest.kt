@@ -71,14 +71,18 @@ class MusicProfileTest {
         }
     }
 
-    @Test fun invalidSelectionsNeverChangeTheCommittedProfile() = runBlocking {
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun invalidSelectionsNeverChangeTheCommittedProfile() = runBlocking {
         val storage = MusicProfileStorage(app)
         storage.save(MusicProfile("海边"))
         shadowOf(app.contentResolver).registerInputStreamSupplier(source) { "invalid".byteInputStream() }
         for (uri in listOf(source, Uri.parse("file:///sample.jpg"), Uri.parse("https://example.invalid/photo"))) {
-            assertTrue(runCatching { storage.preparePhoto(uri, ProfilePhotoSlot.AVATAR) }.isFailure)
+            for (slot in ProfilePhotoSlot.entries) {
+                assertTrue("Accepted invalid $slot from $uri", runCatching { storage.preparePhoto(uri, slot) }.isFailure)
+                assertEquals(MusicProfile("海边"), MusicProfileStorage(app).read())
+            }
         }
-        assertEquals(MusicProfile("海边"), MusicProfileStorage(app).read())
     }
 
     @Test
