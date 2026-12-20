@@ -122,19 +122,24 @@ internal fun MusicSearchField(
     val focus = LocalFocusManager.current
     val surface = MaterialTheme.colorScheme.surfaceContainerHigh
     TextField(
-        value = query, onValueChange = { update(it.take(200)) },
+        value = query, onValueChange = { if (active) update(it.take(200)) },
         readOnly = !active,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
             .focusProperties { canFocus = active }.focusRequester(requester)
             .semantics { contentDescription = "搜索本机音乐" },
         singleLine = true, shape = RoundedCornerShape(28.dp),
-        leadingIcon = { LucentIcon(Icons.AutoMirrored.Outlined.ArrowBack, "退出搜索", onClick = close) },
+        leadingIcon = {
+            LucentIcon(Icons.AutoMirrored.Outlined.ArrowBack, "退出搜索",
+                Modifier.focusProperties { canFocus = active }) { if (active) close() }
+        },
         placeholder = { Text("歌名、歌手、专辑或文件名", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         trailingIcon = if (query.isEmpty()) null else ({
-            LucentIcon(Icons.Outlined.Close, "清空搜索") {
-                update("")
-                requester.requestFocus()
-                keyboard?.show()
+            LucentIcon(Icons.Outlined.Close, "清空搜索", Modifier.focusProperties { canFocus = active }) {
+                if (active) {
+                    update("")
+                    requester.requestFocus()
+                    keyboard?.show()
+                }
             }
         }),
         colors = TextFieldDefaults.colors(
