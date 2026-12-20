@@ -186,16 +186,16 @@ internal fun timedLyrics(rows: List<MusicLyricLine>, credits: List<String> = emp
             // Already translated by the author. The primary may itself be mixed.
             else -> null
         }
-        pattern.observe(candidate?.original ?: first.text.takeIf {
-            companion != null && isAuthoredBilingualPair(it, companion)
-        })
+        if (candidate == null && companion != null && isAuthoredBilingualPair(first.text, companion))
+            pattern.observe(first.text, companion)
+        else pattern.observeCandidate(candidate)
         candidate
     }
     val lines = groups.mapIndexed { index, group ->
         val first = group.first()
         val nextTime = groups.getOrNull(index + 1)?.first()?.timeMs
         val pair = candidates[index]
-        val lead = if (pair != null && (pair.explicit || pattern.consistent))
+        val lead = if (pair != null && pattern.accepts(pair))
             first.separateTranslation(pair, nextTime) else first
         if (group.size == 1) return@mapIndexed lead
         val (voices, other) = group.drop(1).filter { it.text != first.text }.partition {
@@ -276,7 +276,7 @@ internal fun untimedLyrics(
         val translation = authored[i]
         if (translation != null) {
             chars += translation.length + 1
-            pattern.observe(row.takeIf { isAuthoredBilingualPair(it, translation) })
+            pattern.observe(row.takeIf { isAuthoredBilingualPair(it, translation) }, translation)
             continue
         }
         if (row.isBlank() || heading.matches(row)) continue
@@ -291,7 +291,7 @@ internal fun untimedLyrics(
                 it.original == row && it.translation == next
             }?.copy(explicit = false)
         }
-        pattern.observe(pair?.original)
+        pattern.observeCandidate(pair)
         if (pair != null) {
             pairs[i] = pair
             if (next != null && next == pair.translation) {
@@ -305,7 +305,7 @@ internal fun untimedLyrics(
     val translations = mutableSetOf<Int>()
     var i = 0
     while (i < limit) {
-        val pair = pairs[i]?.takeIf { it.explicit || pattern.consistent }
+        val pair = pairs[i]?.takeIf(pattern::accepts)
         result += pair?.original ?: rows[i]
         val translation = authored[i] ?: pair?.translation
         if (translation != null) {
