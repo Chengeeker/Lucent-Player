@@ -30,7 +30,12 @@ internal enum class LyricSlot(val label: String) {
     MAIN("主歌词"), TRANSLATION("译文"), PHONETIC("注音 / 音译")
 }
 
-internal class LyricOptions(context: Context) {
+internal class LyricOptions(
+    context: Context,
+    private val classicCentered: () -> Boolean = {
+        context.getSharedPreferences("appearance", Context.MODE_PRIVATE).getBoolean("musicLyricsCenter", true)
+    },
+) {
     private val storage = context.getSharedPreferences("lyricOptions", Context.MODE_PRIVATE)
     // Restore the previous text layout once, keeping AUTO responsive to the player mode.
     private fun readStyle(): LyricStyle {
@@ -54,8 +59,11 @@ internal class LyricOptions(context: Context) {
         private set
     var color by mutableStateOf(storage.getBoolean("color", true))
         private set
-    var centered by mutableStateOf(storage.getBoolean("center", false))
-        private set
+    private var immersiveCenter by mutableStateOf(
+        if (storage.contains("center")) storage.getBoolean("center", true) else null,
+    )
+    // Inherit the original preference until the user explicitly chooses an immersive alignment.
+    val centered get() = immersiveCenter ?: classicCentered()
     var interlude by mutableStateOf(storage.getBoolean("interlude", true))
         private set
     var tree by mutableStateOf(storage.getString("tree", null))
@@ -72,7 +80,7 @@ internal class LyricOptions(context: Context) {
     fun useHarmony(value: Boolean) { harmony = value; storage.edit().putBoolean("harmony", value).apply() }
     fun useAnnotations(value: Boolean) { annotations = value; storage.edit().putBoolean("annotations", value).apply() }
     fun useColor(value: Boolean) { color = value; storage.edit().putBoolean("color", value).apply() }
-    fun useCenter(value: Boolean) { centered = value; storage.edit().putBoolean("center", value).apply() }
+    fun useCenter(value: Boolean) { immersiveCenter = value; storage.edit().putBoolean("center", value).apply() }
     fun useInterlude(value: Boolean) { interlude = value; storage.edit().putBoolean("interlude", value).apply() }
     fun useDirectory(context: Context, next: Uri?) {
         val old = tree?.let(Uri::parse)

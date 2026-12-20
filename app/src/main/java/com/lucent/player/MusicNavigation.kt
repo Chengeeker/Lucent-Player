@@ -3,34 +3,46 @@ package com.lucent.player
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 
-internal enum class MusicDestination {
-    HOME, LIBRARY, SHORTCUT;
+internal enum class MusicDestination(val section: MusicSection? = null) {
+    HOME, LIBRARY(MusicSection.SONGS),
+    ARTISTS(MusicSection.ARTISTS), ALBUMS(MusicSection.ALBUMS), FOLDERS(MusicSection.FOLDERS),
+    FAVORITES(MusicSection.FAVORITES), RECENT(MusicSection.RECENT), GENRES(MusicSection.GENRES),
+    YEARS(MusicSection.YEARS);
 
-    fun label(shortcut: MusicSection) = when (this) {
+    val label get() = when (this) {
         HOME -> "首页"
         LIBRARY -> "曲库"
-        SHORTCUT -> shortcut.label
+        else -> requireNotNull(section).label
     }
 
-    fun barLabel(shortcut: MusicSection) =
-        if (this == SHORTCUT && shortcut == MusicSection.RECENT) "最近" else label(shortcut)
+    val barLabel get() = if (this == RECENT) "最近" else label
 
     companion object {
-        // Search used to have its own tab. Do not open the keyboard on an old startup preference.
-        fun from(name: String?) = if (name == "SEARCH") LIBRARY else entries.find { it.name == name } ?: HOME
+        // Older builds saved the role of the tab, not the collection it opened.
+        fun from(name: String?, legacy: MusicDestination) = when (name) {
+            "SEARCH" -> LIBRARY
+            "SHORTCUT" -> legacy
+            else -> entries.find { it.name == name } ?: HOME
+        }
     }
 }
 
-internal val musicShortcutOptions = listOf(
-    MusicSection.ARTISTS, MusicSection.ALBUMS, MusicSection.FOLDERS, MusicSection.FAVORITES,
-    MusicSection.RECENT, MusicSection.GENRES, MusicSection.YEARS,
-)
+internal const val maxMusicShortcuts = 3
+internal val fixedMusicTabs = listOf(MusicDestination.HOME, MusicDestination.LIBRARY)
+internal val musicShortcutOptions = MusicDestination.entries - fixedMusicTabs
 
-internal fun musicShortcutFrom(name: String?) =
-    musicShortcutOptions.find { it.name == name } ?: MusicSection.ARTISTS
+internal fun List<MusicDestination>.musicShortcutsOnly() =
+    filter { it in musicShortcutOptions }.distinct().take(maxMusicShortcuts)
 
-internal fun librarySections(shortcut: MusicSection) =
-    listOf(MusicSection.SONGS, MusicSection.ALBUMS, MusicSection.ARTISTS, MusicSection.FOLDERS) - shortcut
+// An explicitly empty list means two tabs. Missing data retains the previous single shortcut.
+internal fun musicShortcutsFrom(value: String?, legacy: String? = null): List<MusicDestination> {
+    if (value == "") return emptyList()
+    val selected = value?.split(',')?.mapNotNull { key -> musicShortcutOptions.find { it.name == key } }
+        .orEmpty().musicShortcutsOnly()
+    return selected.ifEmpty { listOf(musicShortcutOptions.find { it.name == legacy } ?: MusicDestination.ARTISTS) }
+}
+
+internal fun List<MusicDestination>.encodeMusicShortcuts() = musicShortcutsOnly().joinToString(",") { it.name }
 
 /** A pending search or refresh has no actionable list. Keep the checks while loading,
  * then discard selections that vanished from this particular collection. */
@@ -47,18 +59,15 @@ internal class MusicSelectionScope {
 }
 
 @Stable
-internal class MusicNavigation(start: MusicDestination, shortcut: MusicSection = MusicSection.ARTISTS) {
-    var destination by mutableStateOf(start)
+internal class MusicNavigation(
+    start: MusicDestination, shortcuts: List<MusicDestination> = listOf(MusicDestination.ARTISTS),
+) {
+    var destinations by mutableStateOf(fixedMusicTabs + shortcuts.musicShortcutsOnly())
         private set
-    var shortcut by mutableStateOf(shortcut)
+    var destination by mutableStateOf(start.takeIf { it in destinations } ?: MusicDestination.LIBRARY)
         private set
-    private var librarySection by mutableStateOf(MusicSection.SONGS)
     private var homeSection by mutableStateOf<MusicSection?>(null)
-    val section get() = when (destination) {
-        MusicDestination.HOME -> homeSection
-        MusicDestination.LIBRARY -> librarySection
-        MusicDestination.SHORTCUT -> shortcut
-    }
+    val section get() = destination.section ?: homeSection
     var detail by mutableStateOf<String?>(null)
     var searching by mutableStateOf(false)
         private set
@@ -66,17 +75,17 @@ internal class MusicNavigation(start: MusicDestination, shortcut: MusicSection =
     var topRequest by mutableIntStateOf(0)
         private set
 
-    fun pin(next: MusicSection) {
-        if (shortcut == next || next !in musicShortcutOptions) return
-        shortcut = next
-        if (destination == MusicDestination.SHORTCUT) detail = null
-        if (librarySection == next) {
-            librarySection = MusicSection.SONGS
-            if (destination == MusicDestination.LIBRARY) destination = MusicDestination.SHORTCUT
-        }
-        if (homeSection == next) {
-            homeSection = null
-            destination = MusicDestination.SHORTCUT
+    fun updateShortcuts(next: List<MusicDestination>) {
+        val tabs = fixedMusicTabs + next.musicShortcutsOnly()
+        if (destinations == tabs) return
+        destinations = tabs
+        if (destination !in tabs) {
+            select(MusicDestination.LIBRARY)
+        } else if (homeSection != null) {
+            tabs.firstOrNull { it.section == homeSection }?.let {
+                homeSection = null
+                destination = it
+            }
         }
     }
 
@@ -96,6 +105,7 @@ internal class MusicNavigation(start: MusicDestination, shortcut: MusicSection =
     }
 
     fun select(next: MusicDestination) {
+        if (next !in destinations) return
         if (destination == next && detail == null && homeSection == null && !searching) topRequest++
         closeSearch()
         detail = null
@@ -106,18 +116,12 @@ internal class MusicNavigation(start: MusicDestination, shortcut: MusicSection =
     // A home shortcut opens its existing tab when possible. Other collections
     // are children of Home, so Back goes straight to the shelf the listener used.
     fun library(next: MusicSection) {
-        if (next == shortcut) return select(MusicDestination.SHORTCUT)
+        destinations.firstOrNull { it.section == next }?.let { return select(it) }
         if (next == section && detail == null && !searching) topRequest++
         closeSearch()
         detail = null
-        if (next in librarySections(shortcut)) {
-            homeSection = null
-            librarySection = next
-            destination = MusicDestination.LIBRARY
-        } else {
-            homeSection = next
-            destination = MusicDestination.HOME
-        }
+        homeSection = next
+        destination = MusicDestination.HOME
     }
 
     fun back() {
@@ -131,17 +135,20 @@ internal class MusicNavigation(start: MusicDestination, shortcut: MusicSection =
 
     companion object {
         val Saver = listSaver<MusicNavigation, String>(
-            save = { listOf(it.destination.name, it.librarySection.name, it.detail.orEmpty(), it.query,
-                it.shortcut.name, it.homeSection?.name.orEmpty(), it.searching.toString()) },
+            save = { listOf(it.destination.name, it.section?.name.orEmpty(), it.detail.orEmpty(), it.query,
+                it.destinations.encodeMusicShortcuts(), it.homeSection?.name.orEmpty(), it.searching.toString()) },
             restore = { data ->
-                val pin = musicShortcutFrom(data.getOrNull(4))
-                MusicNavigation(MusicDestination.from(data.getOrNull(0)), pin).apply {
-                    val previous = MusicSection.entries.find { it.name == data.getOrNull(1) }
-                    if (previous != null && previous in librarySections(pin)) librarySection = previous
+                val pins = musicShortcutsFrom(data.getOrNull(4))
+                val start = MusicDestination.from(data.getOrNull(0), pins.firstOrNull() ?: MusicDestination.LIBRARY)
+                MusicNavigation(start, pins).apply {
                     if (destination == MusicDestination.HOME) {
                         homeSection = MusicSection.entries.find { it.name == data.getOrNull(5) }
+                    } else if (destination == MusicDestination.LIBRARY && start == destination) {
+                        // Restore a pre-upgrade filter as a collection, never as a hidden filter over Songs.
+                        MusicSection.entries.find { it.name == data.getOrNull(1) && it != MusicSection.SONGS }
+                            ?.let { library(it) }
                     }
-                    detail = data.getOrNull(2)?.ifEmpty { null }
+                    detail = data.getOrNull(2)?.ifEmpty { null }?.takeIf { start in destinations }
                     searching = data.getOrNull(6) == "true" && detail == null
                     if (searching) query = data.getOrNull(3).orEmpty().take(200)
                 }

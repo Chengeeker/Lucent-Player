@@ -51,27 +51,56 @@ class PreferencesAndLockTest {
         assertFalse(AlbumPreferences(app).pureMusic)
     }
 
-    @Test fun shortcutFollowsMusicModeAndLegacySearchStartsInTheLibrary() {
-        app.getSharedPreferences("appearance", Context.MODE_PRIVATE).edit()
-            .putString("musicStart", "SEARCH").putString("musicShortcut", "SONGS").commit()
+    @Test fun legacySearchAndInvalidShortcutFallBackWithoutRewritingOldPreferences() {
+        val store = app.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+        store.edit().putString("musicStart", "SEARCH").putString("musicShortcut", "SONGS").commit()
+        val before = store.all
         val prefs = AlbumPreferences(app)
         assertEquals(MusicDestination.LIBRARY, prefs.musicStart)
-        assertEquals(MusicSection.ARTISTS, prefs.musicShortcut)
-        prefs.updateMusicShortcut(MusicSection.FOLDERS)
-        assertEquals(MusicSection.ARTISTS, prefs.musicShortcut)
-        prefs.setMediaEnabled(MediaKind.VIDEO, false)
-        prefs.setMediaEnabled(MediaKind.IMAGE, false)
-        prefs.updatePureMusic(true)
-        prefs.updateMusicStart(MusicDestination.SHORTCUT)
-        for (section in musicShortcutOptions) {
-            prefs.updateMusicShortcut(section)
-            val restored = AlbumPreferences(app)
-            assertEquals(section, restored.musicShortcut)
-            assertEquals(section.label, restored.musicStart.label(restored.musicShortcut))
-        }
-        prefs.updatePureMusic(false)
-        prefs.updatePureMusic(true)
-        assertEquals(musicShortcutOptions.last(), prefs.musicShortcut)
+        assertEquals(listOf(MusicDestination.ARTISTS), prefs.musicShortcuts)
+        prefs.updateMusicShortcuts(listOf(MusicDestination.FOLDERS))
+        prefs.updateMusicStart(MusicDestination.HOME)
+        assertEquals(before, store.all)
+    }
+
+    @Test fun oldShortcutAndDefaultSurviveHidingReorderingAndReturningToTheOrdinaryLibrary() {
+        val store = app.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+        val initial = AlbumPreferences(app)
+        initial.updateTabLayout(LibraryTabLayout.ALL)
+        initial.updateDefaultTab(LibraryTab.VIDEOS)
+        initial.setListedFolder(MediaKind.IMAGE, FolderListMode.BLACKLIST, "primary:Pictures/Private/", true)
+        initial.setMediaEnabled(MediaKind.VIDEO, false)
+        initial.setMediaEnabled(MediaKind.IMAGE, false)
+        initial.updatePureMusic(true)
+        store.edit().putString("musicStart", "SHORTCUT").putString("musicShortcut", "FOLDERS").commit()
+        val before = store.all
+        val prefs = AlbumPreferences(app)
+        assertEquals(listOf(MusicDestination.FOLDERS), prefs.musicShortcuts)
+        assertEquals(MusicDestination.FOLDERS, prefs.musicStart)
+        assertEquals(before, store.all)
+        prefs.updateMusicShortcuts(emptyList())
+        val hidden = AlbumPreferences(app)
+        assertEquals(fixedMusicTabs, hidden.musicDestinations)
+        assertEquals(MusicDestination.LIBRARY, hidden.musicStart)
+        hidden.updateMusicStart(MusicDestination.YEARS)
+        val extras = listOf(MusicDestination.ALBUMS, MusicDestination.FOLDERS, MusicDestination.RECENT)
+        hidden.updateMusicShortcuts(extras)
+        val restored = AlbumPreferences(app)
+        assertEquals(fixedMusicTabs + extras, restored.musicDestinations)
+        assertEquals(MusicDestination.FOLDERS, restored.musicStart)
+        assertEquals(before, store.all - "musicShortcuts")
+        restored.updateMusicStart(MusicDestination.RECENT)
+        restored.updateMusicShortcuts(extras.reversed())
+        assertEquals(MusicDestination.RECENT, AlbumPreferences(app).musicStart)
+        restored.setMediaEnabled(MediaKind.VIDEO, true)
+        restored.setMediaEnabled(MediaKind.IMAGE, true)
+        restored.updateMusicShortcuts(emptyList())
+        val ordinary = AlbumPreferences(app)
+        assertFalse(ordinary.pureMusic)
+        assertEquals(LibraryTabLayout.ALL, ordinary.tabLayout)
+        assertEquals(LibraryTab.VIDEOS, ordinary.effectiveDefaultTab)
+        assertEquals(extras.reversed(), ordinary.musicShortcuts)
+        assertFalse(ordinary.mediaFolderRules.getValue(MediaKind.IMAGE).shows("primary:Pictures/Private/"))
     }
 
     @Test fun musicHistoryIsOptInBoundedAndIndependentFromFavoritesAndPhotos() {

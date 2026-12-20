@@ -12,6 +12,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -20,6 +24,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import dev.chengeeker.lucent.*
 import dev.chengeeker.lucent.review.hapticClick
@@ -84,14 +89,7 @@ internal fun MusicToolSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(tool.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            IconButton(onClick = hapticClick(dismiss)) { Icon(Icons.Rounded.Close, "关闭") }
-        }
-        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        MusicToolPanel(tool, dismiss) {
             when (tool) {
                 MusicTool.TIMER -> SleepTimerControls(music, dismiss)
                 MusicTool.SOUND -> MusicSoundControls(music)
@@ -99,6 +97,37 @@ internal fun MusicToolSheet(
             }
         }
     }
+}
+
+// Keep the sheet's native drag gesture on the handle and title. At either end of
+// the lyrics list, leftover deltas and fling velocity must not move the sheet.
+private object LyricScrollBoundary : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
+        Offset(0f, available.y)
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity) =
+        Velocity(0f, available.y)
+}
+
+@Composable
+internal fun ColumnScope.MusicToolPanel(
+    tool: MusicTool, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(tool.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+        IconButton(onClick = hapticClick(dismiss)) { Icon(Icons.Rounded.Close, "关闭") }
+    }
+    // The expanded sheet anchor depends on its measured height. Give lyrics a stable
+    // viewport below the handle and title, even as new rows arrive or expand.
+    val scroll = rememberScrollState()
+    val viewport = if (tool == MusicTool.LYRICS) {
+        Modifier.heightIn(max = 800.dp).fillMaxHeight(.9f)
+            .nestedScroll(LyricScrollBoundary).verticalScroll(scroll, overscrollEffect = null)
+    } else Modifier.weight(1f, fill = false).verticalScroll(scroll)
+    Column(Modifier.fillMaxWidth().then(viewport)
+        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp), content = content)
 }
 
 @Composable

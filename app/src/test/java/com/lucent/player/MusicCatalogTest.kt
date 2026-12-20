@@ -121,12 +121,12 @@ class MusicCatalogTest {
     }
 
     @Test fun backClosesDetailsBeforeLeavingTheCurrentDestination() {
-        val navigation = MusicNavigation(MusicDestination.HOME)
+        val navigation = MusicNavigation(MusicDestination.HOME, listOf(MusicDestination.ALBUMS))
         navigation.library(MusicSection.ALBUMS)
         navigation.detail = "album:27"
         navigation.back()
         assertNull(navigation.detail)
-        assertEquals(MusicDestination.LIBRARY, navigation.destination)
+        assertEquals(MusicDestination.ALBUMS, navigation.destination)
         assertEquals(MusicSection.ALBUMS, navigation.section)
         navigation.library(MusicSection.ALBUMS)
         assertEquals(1, navigation.topRequest)
@@ -135,7 +135,7 @@ class MusicCatalogTest {
         navigation.back()
         assertEquals("", navigation.query)
         assertFalse(navigation.searching)
-        assertEquals(MusicDestination.LIBRARY, navigation.destination)
+        assertEquals(MusicDestination.ALBUMS, navigation.destination)
         assertEquals(MusicSection.ALBUMS, navigation.section)
         navigation.back()
         assertEquals(MusicDestination.HOME, navigation.destination)

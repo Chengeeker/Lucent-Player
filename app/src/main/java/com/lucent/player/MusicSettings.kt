@@ -1,5 +1,7 @@
 package com.lucent.player
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -191,8 +193,12 @@ internal fun MusicDisclosure(title: String, summary: String, content: @Composabl
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    // Remove hidden controls from both keyboard focus and hit testing immediately.
-    if (expanded) content()
+    // Reveal rows from the top without fading the whole card or moving its header.
+    // Remove collapsed controls from both keyboard focus and hit testing immediately.
+    val reveal = if (LocalLucentStyle.current.motion) Modifier.animateContentSize(tween(180)) else Modifier
+    Column(Modifier.fillMaxWidth().then(reveal)) {
+        if (expanded) content()
+    }
 }
 
 @Composable

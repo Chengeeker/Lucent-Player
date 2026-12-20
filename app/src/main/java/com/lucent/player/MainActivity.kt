@@ -137,9 +137,9 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     val enabledMedia = prefs.enabledMedia
     val pureMusic = prefs.pureMusic
     val musicNavigation = rememberSaveable(pureMusic, saver = MusicNavigation.Saver) {
-        MusicNavigation(prefs.musicStart, prefs.musicShortcut)
+        MusicNavigation(prefs.musicStart, prefs.musicShortcuts)
     }
-    LaunchedEffect(musicNavigation, prefs.musicShortcut) { musicNavigation.pin(prefs.musicShortcut) }
+    LaunchedEffect(musicNavigation, prefs.musicShortcuts) { musicNavigation.updateShortcuts(prefs.musicShortcuts) }
     val tabs = remember(enabledMedia, prefs.tabLayout) { prefs.visibleTabs }
     val readableMedia = remember(access, enabledMedia) { enabledMedia.filterTo(mutableSetOf<MediaKind>(), access::canRead) }
     val canPlayMusic = MediaKind.AUDIO in readableMedia

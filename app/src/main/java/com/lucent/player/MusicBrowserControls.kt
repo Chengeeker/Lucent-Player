@@ -1,16 +1,7 @@
 package com.lucent.player
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,13 +14,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -37,14 +26,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.chengeeker.lucent.LocalLucentStyle
 import dev.chengeeker.lucent.LucentAction
 import dev.chengeeker.lucent.LucentEmpty
 import dev.chengeeker.lucent.LucentIcon
 import dev.chengeeker.lucent.review.LocalContentTop
 import dev.chengeeker.lucent.review.hapticClick
 import dev.chengeeker.lucent.review.reviewWeight
-import kotlinx.coroutines.flow.first
 
 @Composable
 internal fun MusicBrowserHeader(
@@ -71,43 +58,6 @@ internal fun MusicBrowserHeader(
         IconButton(onClick = hapticClick(onSettings),
             colors = IconButtonDefaults.iconButtonColors(containerColor = colors.surfaceContainerHigh)) {
             Icon(Icons.Outlined.Settings, "设置")
-        }
-    }
-}
-
-@Composable
-internal fun MusicSectionTabs(
-    sections: List<MusicSection>, selected: MusicSection, list: LazyListState, onSelect: (MusicSection) -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val motion = LocalLucentStyle.current.motion
-    LaunchedEffect(selected, sections) {
-        val selectedIndex = sections.indexOf(selected).takeIf { it >= 0 } ?: return@LaunchedEffect
-        val info = snapshotFlow { list.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
-        val tab = info.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
-        if (tab == null) {
-            list.scrollToItem(selectedIndex)
-        } else {
-            val end = info.viewportEndOffset - info.afterContentPadding
-            val delta = if (tab.offset < 0) tab.offset else (tab.offset + tab.size - end).coerceAtLeast(0)
-            if (delta != 0) {
-                if (motion) list.animateScrollBy(delta.toFloat()) else list.scrollBy(delta.toFloat())
-            }
-        }
-    }
-    // Keep the gap inside the pinned surface, even after the grid's first row scrolls away.
-    LazyRow(Modifier.fillMaxWidth().selectableGroup(), state = list,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = musicFilterClearance),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(sections, key = { it.name }) { section ->
-            val active = selected == section
-            Box(Modifier.heightIn(min = 48.dp).clip(CircleShape)
-                .background(if (active) colors.primary else colors.surfaceContainer)
-                .selectable(active, role = Role.Tab, onClick = hapticClick { onSelect(section) })
-                .padding(horizontal = 18.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
-                Text(section.label, color = if (active) colors.onPrimary else colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.titleSmall, fontWeight = reviewWeight(FontWeight.SemiBold))
-            }
         }
     }
 }

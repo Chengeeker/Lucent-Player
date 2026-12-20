@@ -13,6 +13,70 @@ import org.robolectric.annotation.Config
 class LyricStyleAndActionsTest {
     private val app get() = RuntimeEnvironment.getApplication()
 
+    @Test fun untouchedLyricsCenterInBothModesWithoutPersistingADefault() {
+        val classic = app.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+        val immersive = app.getSharedPreferences("lyricOptions", Context.MODE_PRIVATE)
+        classic.edit().remove("musicLyricsCenter").commit()
+        immersive.edit().remove("center").remove("style").commit()
+        val fresh = AlbumPreferences(app)
+        assertTrue(fresh.musicLyricsCenter)
+        assertTrue(fresh.lyricOptions.centered)
+        assertEquals(LyricStyle.AUTO, fresh.lyricOptions.style)
+
+        // An upgrade may already have style and display choices but no alignment key.
+        for (style in LyricStyle.entries) {
+            immersive.edit().putString("style", style.name).putBoolean("harmony", false).commit()
+            val upgraded = AlbumPreferences(app)
+            assertEquals(style, upgraded.lyricOptions.style)
+            assertTrue(upgraded.musicLyricsCenter)
+            assertTrue(upgraded.lyricOptions.centered)
+            assertFalse(upgraded.lyricOptions.harmony)
+        }
+        assertFalse(classic.contains("musicLyricsCenter"))
+        assertFalse(immersive.contains("center"))
+    }
+
+    @Test fun immersiveInheritsLegacyAlignmentUntilItsOwnSwitchIsUsed() {
+        val classic = app.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+        val immersive = app.getSharedPreferences("lyricOptions", Context.MODE_PRIVATE)
+        classic.edit().putBoolean("musicLyricsCenter", false).commit()
+        immersive.edit().remove("center").commit()
+        val prefs = AlbumPreferences(app)
+        assertFalse(prefs.lyricOptions.centered)
+        assertFalse(LyricOptions(app).centered)
+        prefs.updateMusicLyricsCenter(true)
+        assertTrue(prefs.lyricOptions.centered)
+        assertFalse(immersive.contains("center"))
+
+        prefs.lyricOptions.useCenter(false)
+        assertFalse(prefs.lyricOptions.centered)
+        assertTrue(classic.getBoolean("musicLyricsCenter", false))
+        assertFalse(AlbumPreferences(app).lyricOptions.centered)
+        prefs.updateMusicLyricsCenter(false)
+        prefs.lyricOptions.useCenter(true)
+        assertTrue(AlbumPreferences(app).lyricOptions.centered)
+        assertFalse(classic.getBoolean("musicLyricsCenter", true))
+    }
+
+    @Test fun automaticStyleRetainsIndependentAlignmentChoicesAcrossModeChangesAndRestarts() {
+        val prefs = AlbumPreferences(app)
+        prefs.setMediaEnabled(MediaKind.VIDEO, false)
+        prefs.setMediaEnabled(MediaKind.IMAGE, false)
+        prefs.lyricOptions.setMode(LyricStyle.AUTO)
+        for (classicCentered in listOf(true, false)) {
+            prefs.updateMusicLyricsCenter(classicCentered)
+            prefs.lyricOptions.useCenter(!classicCentered)
+            for (dedicated in listOf(true, false)) {
+                prefs.updatePureMusic(dedicated)
+                val restored = AlbumPreferences(app)
+                val style = restored.lyricOptions.style.resolved(restored.pureMusic)
+                assertEquals(if (dedicated) LyricStyle.IMMERSIVE else LyricStyle.CLASSIC, style)
+                assertEquals(classicCentered, restored.musicLyricsCenter)
+                assertEquals(!classicCentered, restored.lyricOptions.centered)
+            }
+        }
+    }
+
     @Test fun oldPictureStyleRestoresTheOriginalTextChoiceAcrossRestarts() {
         val prefs = app.getSharedPreferences("lyricOptions", Context.MODE_PRIVATE)
         for (style in LyricStyle.entries) {
