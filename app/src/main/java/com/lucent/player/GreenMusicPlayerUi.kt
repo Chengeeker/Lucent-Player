@@ -790,7 +790,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
     onBack: () -> Unit, modifier: Modifier = Modifier,
     expanded: Boolean,
     player: PlayerExpansion,
-) {
+) = BoxWithConstraints(modifier.fillMaxSize()) {
     val state by music.state.collectAsState()
     val track = state.current
     val rawLyric by music.lyrics.collectAsState()
@@ -804,7 +804,12 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
     val duration by music.duration.collectAsState()
     val scope = rememberCoroutineScope()
     val lyricStyle = prefs.lyricOptions.style.resolved(prefs.pureMusic)
-    var showLyrics by rememberSaveable(track?.scopeId.takeIf { lyricStyle == LyricStyle.CLASSIC }) { mutableStateOf(false) }
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var pageTrack by remember { mutableStateOf(track?.scopeId) }
+    LaunchedEffect(track?.scopeId) {
+        if (pageTrack != track?.scopeId && lyricStyle == LyricStyle.CLASSIC) showLyrics = false
+        pageTrack = track?.scopeId
+    }
     var showQueue by remember { mutableStateOf(false) }
     var tool by remember { mutableStateOf<MusicTool?>(null) }
     MusicScreenAwake(expanded && state.playing && prefs.musicKeepScreenOn)
@@ -840,7 +845,12 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
         }
     }
     val artworkScheme = artworkSchemeByTrack ?: base
-    val rich = lyricStyle != LyricStyle.CLASSIC && showLyrics
+    val safe = WindowInsets.safeDrawing.asPaddingValues()
+    val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val safeWidth = maxWidth - safe.calculateLeftPadding(direction) - safe.calculateRightPadding(direction)
+    val safeHeight = maxHeight - safe.calculateTopPadding() - safe.calculateBottomPadding()
+    val dual = useLandscapePlayer(safeWidth, safeHeight)
+    val rich = lyricStyle != LyricStyle.CLASSIC && (dual || showLyrics)
     val scheme = remember(artworkScheme, rich) { if (rich) immersiveLyricScheme(artworkScheme) else artworkScheme }
     MaterialTheme(colorScheme = scheme) {
     val gradient = Brush.verticalGradient(listOf(
@@ -848,11 +858,10 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
             .compositeOver(MaterialTheme.colorScheme.surface),
         MaterialTheme.colorScheme.surface
     ))
-    BoxWithConstraints(modifier.fillMaxSize()
+    Box(Modifier.fillMaxSize()
         .drawBehind { drawRect(gradient, alpha = playerTintAlpha(player.progress)) }
         .safeDrawingPadding()) {
-        val dual = useLandscapePlayer(maxWidth, maxHeight)
-        val compactPortrait = prefs.pureMusic && !dual && maxHeight < 600.dp
+        val compactPortrait = prefs.pureMusic && !dual && safeHeight < 600.dp
         val pullDown = if ((!dual && showLyrics) || showQueue || tool != null) Modifier
             else Modifier.playerPullDown(player)
         BackHandler(enabled = expanded) { if (showLyrics && !dual) showLyrics = false else onBack() }
@@ -860,7 +869,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("选择一首歌曲开始聆听")
             }
-            return@BoxWithConstraints
+            return@Box
         }
         Column(Modifier.fillMaxSize().padding(horizontal = if (dual) 0.dp else 24.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = if (dual) 16.dp else 0.dp).height(if (dual) 48.dp else 56.dp).then(pullDown).graphicsLayer {

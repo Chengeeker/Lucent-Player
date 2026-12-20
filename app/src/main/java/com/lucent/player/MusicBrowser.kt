@@ -164,6 +164,10 @@ internal fun MusicBrowser(
     }
 
     val destination = navigation.destination
+    LaunchedEffect(active) {
+        // The mini player can open directly above a focused search field.
+        if (!active && destination == MusicDestination.SEARCH) focus.clearFocus()
+    }
     val detail = navigation.detail
     val page = MusicPage(destination, navigation.section.takeIf { destination == MusicDestination.LIBRARY }, detail)
     val holder = rememberSaveableStateHolder()
