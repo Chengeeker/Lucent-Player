@@ -1,9 +1,42 @@
 package com.lucent.player
 
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.saveable.SaverScope
+import dev.chengeeker.lucent.review.ReviewRoute
 import org.junit.Assert.*
 import org.junit.Test
 
 class MusicPreferenceClarityTest {
+    private val scope = object : SaverScope {
+        override fun canBeSaved(value: Any) = value is Long || value is String
+    }
+
+    @Test fun displayScaleChangesRestoreSettingsAndStablePageKeysButNotTheBackGesture() {
+        val original = mutableStateListOf(
+            ReviewRoute(0, "root"), ReviewRoute(3, "settings"),
+            ReviewRoute(7, "musicSettings"), ReviewRoute(9, "musicLyrics"),
+        )
+        original.last().backProgress = 0.4f
+        val saved = with(settingsStackSaver) { scope.save(original) }
+        val restored = checkNotNull(settingsStackSaver.restore(checkNotNull(saved)))
+        assertEquals(original.map { it.key to it.name }, restored.map { it.key to it.name })
+        assertNull(restored.last().backProgress)
+        restored.removeAt(restored.lastIndex)
+        assertEquals("musicSettings", restored.last().name)
+        assertEquals(4, original.size)
+    }
+
+    @Test fun folderNamesSurviveSettingsRestorationAndRootRemainsNavigable() {
+        val original = mutableStateListOf(ReviewRoute(0, "root"), ReviewRoute(2, "settings"),
+            ReviewRoute(3, "library"), ReviewRoute(5, "folders:audio"))
+        val saved = with(settingsStackSaver) { scope.save(original) }
+        val restored = checkNotNull(settingsStackSaver.restore(checkNotNull(saved)))
+        assertEquals("folders:audio", restored.last().name)
+        while (restored.size > 1) restored.removeAt(restored.lastIndex)
+        assertEquals("root", restored.single().name)
+        assertEquals(0L, restored.single().key)
+    }
+
     @Test fun playbackEntryDescribesTheDestinationAndWhatRemainsAfterReturning() {
         val entries = MusicPlayerEntry.entries
         assertEquals(3, entries.map { it.summary }.distinct().size)
