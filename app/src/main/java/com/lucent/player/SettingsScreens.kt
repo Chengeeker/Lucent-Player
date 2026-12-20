@@ -328,12 +328,6 @@ internal fun FolderRulesPage(prefs: AlbumPreferences, kind: MediaKind, locked: B
     }
 }
 
-private fun mediaStorageTitle(folder: String): String =
-    when (val volume = folder.substringBefore(':')) {
-        "external_primary", "external" -> "内部共享存储"
-        else -> "存储卷 $volume"
-    }
-
 @Composable
 fun AppearancePage(prefs: AlbumPreferences, locked: Boolean, onBack: () -> Unit, open: (String) -> Unit) {
     val style = prefs.style

@@ -13,11 +13,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import dev.chengeeker.lucent.LocalLucentStyle
@@ -175,6 +179,32 @@ class MusicBrowserScaffoldTest {
             assertEquals(fixedMusicTabs, nav.destinations)
             assertEquals(MusicDestination.LIBRARY, nav.destination)
         }
+    }
+
+    @Test fun fiveTabsKeepReadableLabelsWithLargeSystemTextAndDoNotRescaleThePage() {
+        val nav = MusicNavigation(MusicDestination.FOLDERS,
+            listOf(MusicDestination.ALBUMS, MusicDestination.RECENT, MusicDestination.FOLDERS))
+        var pageScale = 0f
+        ui.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 2f),
+                LocalLucentStyle provides LucentStyle(glass = false, motion = false)) {
+                MaterialTheme {
+                    Column(Modifier.width(320.dp)) {
+                        MusicModeBar(nav, false) {}
+                        pageScale = LocalDensity.current.fontScale
+                    }
+                }
+            }
+        }
+        for (tab in nav.destinations) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            ui.onNodeWithText(tab.barLabel, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val label = layouts.single()
+            assertEquals(tab.label, 1, label.lineCount)
+            assertTrue(tab.label, !label.hasVisualOverflow)
+        }
+        ui.runOnIdle { assertEquals(2f, pageScale, .001f) }
     }
 
     @Test fun gridScrollsBehindTheMeasuredHeaderWithoutTappingThroughIt() {

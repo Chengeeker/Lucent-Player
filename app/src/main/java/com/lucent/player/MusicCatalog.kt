@@ -68,6 +68,15 @@ private fun MusicTrack.albumKey(albumArtist: String = ""): String {
     return albumArtUri ?: "${albumArtist.tagText().ifBlank { artist }.artistKey()}\u0000$name"
 }
 
+// The title already names the leaf. Keep the storage and its parent path visible
+// so same-named folders remain distinguishable without changing the actual key.
+internal fun musicFolderLocation(folder: String): String {
+    val parent = folder.substringAfter(':').trimEnd('/').substringBeforeLast('/', "")
+    if (folder.startsWith("external:storage/")) return "/$parent"
+    val storage = mediaStorageTitle(folder)
+    return if (parent.isEmpty()) storage else "$storage / $parent"
+}
+
 /** Only the already authorized, folder-filtered music page may contribute tracks.
  * The index supplies metadata only, never additional playable items. */
 internal class MusicCatalog(
@@ -135,7 +144,7 @@ internal class MusicCatalog(
         }
         years = tagGroups("year", "未知年份") { listOf(metadata[it.url]?.year?.toString().orEmpty()) }
         folders = tracks.filter { it.url in metadata }.groupBy { metadata.getValue(it.url).folder }.map { (folder, songs) ->
-            MusicGroup("folder:$folder", mediaFolderTitle(folder), folder.trimEnd('/'), songs)
+            MusicGroup("folder:$folder", mediaFolderTitle(folder), musicFolderLocation(folder), songs)
         }.ordered()
     }
 

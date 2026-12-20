@@ -92,6 +92,14 @@ class MusicCatalogTest {
         }
     }
 
+    @Test fun musicFolderSubtitlesIdentifyParentsWithoutExposingInternalKeys() {
+        assertEquals("内部共享存储", musicFolderLocation("external_primary:"))
+        assertEquals("内部共享存储", musicFolderLocation("external_primary:Music/"))
+        assertEquals("内部共享存储 / Music/100% Live", musicFolderLocation("external_primary:Music/100% Live/Concerts/"))
+        assertEquals("存储卷 05AF-003C / Music", musicFolderLocation("05AF-003C:Music/Concerts/"))
+        assertEquals("/storage/ABCD/Music", musicFolderLocation("external:storage/ABCD/Music/Concerts/"))
+    }
+
     @Test fun onlyAllowedMusicCanPopulateGroupsMixHistorySearchAndQueue() {
         val public = entry(1)
         val hidden = entry(2, "隐藏", "另一位", "隐藏专辑", "external_primary:Music/Private/Child/")
@@ -100,6 +108,9 @@ class MusicCatalogTest {
             MediaFolderRules(blacklist = setOf("external_primary:Music/Private/")))
         assertEquals(2, current.folders.size)
         assertEquals(setOf("Live"), current.folders.map { it.title }.toSet())
+        assertEquals(setOf("内部共享存储 / Music", "存储卷 disk / Music"), current.folders.map { it.subtitle }.toSet())
+        assertEquals(setOf("folder:external_primary:Music/Live/", "folder:disk:Music/Live/"),
+            current.folders.map { it.key }.toSet())
         assertEquals(1, current.artists.size)
         assertEquals(1, current.albums.size)
         assertTrue(searchMusic(current.tracks, "隐藏").isEmpty())

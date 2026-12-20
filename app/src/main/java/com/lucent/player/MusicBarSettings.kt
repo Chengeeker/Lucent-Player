@@ -28,6 +28,8 @@ internal fun MusicBarSettings(prefs: AlbumPreferences, report: (String) -> Unit)
     val dismiss = { draft = null }
     ReviewAlertDialog(
         onDismissRequest = dismiss,
+        // Use the inset-aware Lucent layout so the actions stay reachable on short, wide screens.
+        fitKeyboard = true,
         title = { Text("悬浮底栏显示内容") },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {

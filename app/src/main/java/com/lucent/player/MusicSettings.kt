@@ -42,14 +42,18 @@ internal enum class MusicPlayerEntry(val mini: Boolean, val expand: Boolean, val
 
 @Composable
 private fun MusicPreferences(
-    title: String, miniVisible: Boolean, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit,
+    title: String, miniVisible: Boolean, onBack: () -> Unit, overscroll: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
+    val scroll = rememberScrollState()
+    val scrolling = if (overscroll) Modifier.verticalScroll(scroll)
+        else Modifier.verticalScroll(scroll, overscrollEffect = null)
     BackdropHost(overlay = { LucentHeader(title, onBack) }) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Column(
                 Modifier.widthIn(max = 600.dp).fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .verticalScroll(rememberScrollState())
+                    .then(scrolling)
                     .padding(start = 16.dp, end = 16.dp, top = 72.dp, bottom = musicSettingsBottomPadding(miniVisible)),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
                 content = content,
@@ -102,7 +106,8 @@ internal fun MusicSettingsPage(
 
 @Composable
 internal fun LyricSettingsPage(prefs: AlbumPreferences, miniVisible: Boolean, onBack: () -> Unit) {
-    MusicPreferences("歌词设置", miniVisible, onBack) { MusicLyricSettings(prefs) }
+    // Keep the standalone page as steady at the scroll boundary as the in-player lyrics sheet.
+    MusicPreferences("歌词设置", miniVisible, onBack, overscroll = false) { MusicLyricSettings(prefs) }
 }
 
 // Only offer controls which the source can actually supply. Inspect the original

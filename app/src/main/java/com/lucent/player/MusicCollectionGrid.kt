@@ -117,6 +117,7 @@ internal fun MusicCollectionGrid(
                                     Text(item.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                                 }
+                                Spacer(Modifier.width(12.dp))
                                 Text("${item.tracks.size} 首", style = MaterialTheme.typography.labelMedium)
                             }
                         }
