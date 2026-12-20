@@ -58,11 +58,12 @@ private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", 
 private val videoExtensions = setOf("mp4", "m4v", "mov", "3gp", "3gpp", "webm", "mkv", "ts", "m2ts", "avi", "mpg", "mpeg")
 
 data class LocalMedia(val url: String, val name: String, val directory: Boolean, val version: String, val mimeType: String = "application/octet-stream", val takenAt: Long? = null, val lyricsUrl: String? = null,
-    val musicTitle: String = "", val musicArtist: String = "", val musicAlbum: String = "", val musicAlbumArtUri: String? = null) {
+    val musicTitle: String = "", val musicArtist: String = "", val musicAlbum: String = "", val musicAlbumArtUri: String? = null,
+    val lyricFiles: List<LyricFile> = emptyList()) {
     private val extension = name.substringAfterLast('.', "").lowercase()
     val image = !directory && (mimeType.startsWith("image/") || extension in imageExtensions)
     val video = !directory && !image && (mimeType.startsWith("video/") || extension in videoExtensions)
-    val audio = !directory && !image && !video && extension != "lrc" && (mimeType.startsWith("audio/") || isAudioFile(name))
+    val audio = !directory && !image && !video && extension !in sidecarExtensions && (mimeType.startsWith("audio/") || isAudioFile(name))
     val imageUrl: String get() = if (video) "$url#video:$version" else url
     val thumbnailUrl: String get() = if (image && Build.VERSION.SDK_INT >= 29 && url.startsWith("content://media/"))
         "$url#$PHOTO_THUMBNAIL" else imageUrl
@@ -77,6 +78,7 @@ internal class LocalFolderPicker : ActivityResultContracts.OpenDocumentTree() {
 }
 
 class AlbumApplication : Application(), ImageLoaderFactory {
+    internal val playbackTools by lazy { LocalPlaybackTools(this) }
     internal val preferences by lazy { AlbumPreferences(this) }
     val music by lazy { LucentPlayerMusicPlayback(this) }
 

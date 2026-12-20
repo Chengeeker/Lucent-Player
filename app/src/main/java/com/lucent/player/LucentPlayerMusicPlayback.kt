@@ -39,6 +39,46 @@ data class MusicPlaybackState(
     val speed: Float = 1f, val error: String? = null,
 ) { val current: MusicTrack? get() = songs.getOrNull(index) }
 
+/** Suspend an existing shuffle choice only for one ordered pass through an album. */
+internal class AlbumPlayOrder : Player.Listener {
+    private var held: Player? = null
+
+    fun forQueue(player: Player, albumOrder: Boolean) {
+        if (held === player && albumOrder) return
+        finish(restore = held === player)
+        if (!albumOrder || !player.shuffleModeEnabled) return
+        player.shuffleModeEnabled = false
+        held = player
+        player.addListener(this)
+    }
+
+    fun finish(restore: Boolean = true) {
+        val player = held ?: return
+        held = null
+        player.removeListener(this)
+        if (restore && !player.shuffleModeEnabled) player.shuffleModeEnabled = true
+    }
+
+    override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+        // A manual change supersedes this temporary override, including a second tap to turn it off.
+        if (shuffleModeEnabled) finish(restore = false)
+    }
+
+    override fun onPlaybackStateChanged(playbackState: Int) {
+        if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) finish()
+    }
+
+    override fun onPositionDiscontinuity(
+        oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int,
+    ) {
+        // Repeat-all wraps directly to the first track without entering STATE_ENDED.
+        val player = held ?: return
+        if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION &&
+            oldPosition.mediaItemIndex == player.mediaItemCount - 1 && newPosition.mediaItemIndex == 0 &&
+            player.repeatMode != Player.REPEAT_MODE_ONE) finish()
+    }
+}
+
 /** GreenMusic MediaController controls for selected local audio. */
 @UnstableApi
 class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
@@ -222,19 +262,27 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
         }
     }
 
-    suspend fun playQueue(tracks: List<MusicTrack>, start: Int) {
+    private val albumPlayOrder = AlbumPlayOrder()
+
+    suspend fun playQueue(tracks: List<MusicTrack>, start: Int, albumOrder: Boolean = false) {
         if (start !in tracks.indices) return
         if (!readMediaAccess(app).audio) return
         require(tracks.all(::playable))
         val p = ready()
         if (!readMediaAccess(app).audio) return
+        albumPlayOrder.forQueue(p, albumOrder)
         lastMetadataKey = null
         mutable.value = MusicPlaybackState(songs = tracks, index = start, loading = true)
         val prepared = tracks.map { enriched(it) }
         mutable.value = MusicPlaybackState(songs = prepared, index = start, loading = true)
-        p.switchTrack {
-            setMediaItems(prepared.map(::media), start, 0L)
-            prepare()
+        try {
+            p.switchTrack {
+                setMediaItems(prepared.map(::media), start, 0L)
+                prepare()
+            }
+        } catch (error: RuntimeException) {
+            albumPlayOrder.finish()
+            throw error
         }
         refresh()
         updateMetadata()
@@ -351,6 +399,11 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
             position.value = 0L; duration.value = 0L; lyrics.value = MusicLyrics()
         } else refresh()
     }
+    internal fun reloadLyrics() {
+        lastMetadataKey = null
+        updateMetadata()
+    }
+
     private fun updateMetadata() {
         val track = mutable.value.current ?: return
         val key = track.scopeId

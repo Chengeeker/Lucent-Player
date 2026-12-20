@@ -10,6 +10,7 @@ internal enum class MusicDestination(val label: String) {
 
 internal enum class MusicSection(val label: String) {
     SONGS("歌曲"), ALBUMS("专辑"), ARTISTS("歌手"), FAVORITES("收藏"), RECENT("最近播放"), FOLDERS("文件夹"),
+    GENRES("流派"), YEARS("年份"),
 }
 
 internal class MusicGroup(
@@ -19,16 +20,20 @@ internal class MusicGroup(
     val tracks: List<MusicTrack>,
 )
 
-private fun String.groupName() = trim().lowercase(Locale.ROOT)
+// Split explicit multi-value tags and unambiguous collaborations only. Keep names like AC/DC and R&B.
+private val artistSeparator = Regex("""(?i)[\u0000;；、]|\s(?:/|／|feat\.?|ft\.?|featuring)\s""")
+private val genreSeparator = Regex("""[\u0000;；、]|\s[/／]\s""")
+private fun String.tagText() = trim().replace("\u200B", "").replace("\uFEFF", "").replace("\u2060", "").trim()
+private fun String.groupName() = tagText().lowercase(Locale.ROOT)
 
-private fun MusicTrack.albumKey(): String {
+private fun MusicTrack.albumKey(albumArtist: String = ""): String {
     val name = album.groupName()
     if (name.isEmpty()) return "unknown"
-    return albumArtUri ?: "${artist.groupName()}\u0000$name"
+    return albumArtUri ?: "${albumArtist.groupName().ifBlank { artist.groupName() }}\u0000$name"
 }
 
 /** Only the already authorized, folder-filtered music page may contribute tracks.
- * The index supplies folder labels and album positions, never additional playable items. */
+ * The index supplies grouping metadata only, never additional playable items. */
 internal class MusicCatalog(
     media: List<LocalMedia>,
     index: List<IndexedMedia>,
@@ -40,6 +45,8 @@ internal class MusicCatalog(
     val albums: List<MusicGroup>
     val artists: List<MusicGroup>
     val folders: List<MusicGroup>
+    val genres: List<MusicGroup>
+    val years: List<MusicGroup>
 
     init {
         val metadata = index.asSequence().filter { it.item.url in byUrl }.associateBy { it.item.url }
@@ -48,17 +55,43 @@ internal class MusicCatalog(
             val byTitle = compareBy<MusicGroup> { it.title.groupName() }.thenBy { it.key }
             return sortedWith(if (sort.descending) byTitle.reversed() else byTitle)
         }
-        albums = tracks.groupBy { it.albumKey() }.map { (id, songs) ->
+        fun tagGroups(
+            prefix: String, unknown: String, separator: Regex?, value: (MusicTrack) -> String,
+        ): List<MusicGroup> {
+            val titles = mutableMapOf<String, String>()
+            val buckets = linkedMapOf<String, MutableList<MusicTrack>>()
+            for (song in tracks) {
+                val tag = value(song).tagText()
+                val names = separator?.split(tag, limit = 32)?.map { it.trim() }?.filter { it.isNotBlank() }
+                    ?.ifEmpty { listOf("") } ?: listOf(tag)
+                for (title in names) {
+                    val key = title.lowercase(Locale.ROOT)
+                    val songs = buckets.getOrPut(key) {
+                        titles[key] = title.ifBlank { unknown }
+                        mutableListOf()
+                    }
+                    if (songs.lastOrNull() !== song) songs.add(song)
+                }
+            }
+            fun group(id: String, songs: List<MusicTrack>) =
+                MusicGroup("$prefix:$id", titles.getValue(id), "${songs.size} 首", songs)
+            val untagged = buckets.remove("")
+            val result = buckets.map { (id, songs) -> group(id, songs) }.ordered()
+            return if (untagged == null) result else result + group("", untagged)
+        }
+        albums = tracks.groupBy { it.albumKey(metadata[it.url]?.albumArtist.orEmpty()) }.map { (id, songs) ->
             val first = songs.first()
-            val artist = if (songs.all { it.artist.equals(first.artist, ignoreCase = true) }) first.artist else "多位歌手"
+            val albumArtist = songs.firstNotNullOfOrNull { metadata[it.url]?.albumArtist?.tagText()?.ifBlank { null } }
+            val artist = albumArtist ?: if (songs.all { it.artist.groupName() == first.artist.groupName() })
+                first.artist.tagText() else "多位歌手"
             // MediaStore encodes disc and track together. Keep the library order for untagged songs.
             val ordered = if (first.album.isBlank()) songs
                 else songs.sortedBy { metadata[it.url]?.trackNumber ?: Int.MAX_VALUE }
-            MusicGroup("album:$id", first.album.ifBlank { "未知专辑" }, artist, ordered)
+            MusicGroup("album:$id", first.album.tagText().ifBlank { "未知专辑" }, artist, ordered)
         }.ordered()
-        artists = tracks.groupBy { it.artist.groupName() }.map { (id, songs) ->
-            MusicGroup("artist:$id", songs.first().artist, "${songs.size} 首", songs)
-        }.ordered()
+        artists = tagGroups("artist", "未知歌手", artistSeparator) { it.artist }
+        genres = tagGroups("genre", "未知流派", genreSeparator) { metadata[it.url]?.genre.orEmpty() }
+        years = tagGroups("year", "未知年份", null) { metadata[it.url]?.year?.toString().orEmpty() }
         folders = tracks.filter { it.url in metadata }.groupBy { metadata.getValue(it.url).folder }.map { (folder, songs) ->
             MusicGroup("folder:$folder", mediaFolderTitle(folder), folder.trimEnd('/'), songs)
         }.ordered()
@@ -69,6 +102,8 @@ internal class MusicCatalog(
     fun group(key: String): MusicGroup? = when {
         key.startsWith("artist:") -> artists
         key.startsWith("folder:") -> folders
+        key.startsWith("genre:") -> genres
+        key.startsWith("year:") -> years
         else -> albums
     }.firstOrNull { it.key == key }
 }
@@ -95,11 +130,12 @@ internal fun mixCoverSongs(mix: List<MusicTrack>): List<MusicTrack> =
     mix.distinctBy { if (it.album.isBlank()) it.url else it.albumKey() }.take(5)
 
 internal fun searchMusic(tracks: List<MusicTrack>, query: String): List<MusicTrack> {
-    val words = query.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
+    val words = query.tagText().split(Regex("\\s+")).filter(String::isNotEmpty)
     if (words.isEmpty()) return emptyList()
     return tracks.filter { song ->
+        val artist = song.artist.tagText()
         words.all { term ->
-            song.title.contains(term, true) || song.artist.contains(term, true) ||
+            song.title.contains(term, true) || artist.contains(term, true) ||
                 song.album.contains(term, true) || song.filename.contains(term, true)
         }
     }

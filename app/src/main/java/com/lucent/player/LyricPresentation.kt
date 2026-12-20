@@ -1,0 +1,187 @@
+package com.lucent.player
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.chengeeker.lucent.review.hapticClick
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal fun immersiveLyricScheme(base: ColorScheme): ColorScheme {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(base.primary.toArgb(), hsv)
+    val hue = hsv[0]
+    val top = Color.hsv(hue, .64f, .39f)
+    val bottom = Color.hsv((hue + 349f) % 360f, .86f, .31f)
+    return darkColorScheme(
+        background = bottom, surface = bottom, primaryContainer = Color.hsv(hue, .71f, .55f),
+        onSurface = Color.White, onSurfaceVariant = Color(0xFFE6E6F1), primary = Color(0xFFFFE4AC),
+        onPrimary = top, secondaryContainer = top, onSecondaryContainer = Color.White,
+    )
+}
+
+@Composable
+internal fun lyricAccent(line: MusicLyricLine, colorful: Boolean, immersive: Boolean): Color {
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.surface.luminance() < .45f
+    if (!colorful) return if (immersive) scheme.onSurface else scheme.primary
+    val raw = line.marks.color?.let { Color(it) }
+    if (raw != null) {
+        return if (dark && raw.luminance() < .4f || !dark && raw.luminance() > .24f)
+            lerp(raw, scheme.onSurface, .58f) else raw
+    }
+    val singer = line.marks.singer
+    if (singer.isEmpty()) return scheme.primary
+    return when (Math.floorMod(singer.hashCode(), 4)) {
+        0 -> if (dark) Color(0xFFFFC3DC) else Color(0xFF963469)
+        1 -> if (dark) Color(0xFFA7F6E5) else Color(0xFF00695F)
+        2 -> if (dark) Color(0xFFFFE4A8) else Color(0xFF865006)
+        else -> if (dark) Color(0xFFB7E6FF) else Color(0xFF15599B)
+    }
+}
+
+@Composable
+internal fun LyricHints(line: MusicLyricLine, options: LyricOptions, centered: Boolean, accent: Color) {
+    val marks = line.marks
+    if (marks == LyricMarks.Empty) return
+    val align = if (centered) TextAlign.Center else TextAlign.Start
+    if (options.annotations) {
+        val caption = remember(marks) { listOf(marks.section, marks.singer, marks.chords,
+            marks.melody.takeIf { it.isNotBlank() }?.let { "♪ $it" }.orEmpty())
+            .filter { it.isNotBlank() }.joinToString("   ·   ") }
+        if (caption.isNotBlank()) Text(caption, Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold, color = accent, textAlign = align, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+    if (options.pronunciation && marks.pronunciation.isNotBlank())
+        Text(marks.pronunciation, Modifier.fillMaxWidth(), textAlign = align,
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+internal fun interludeProgress(lines: List<MusicLyricLine>, time: Long): Float? {
+    if (time < 0L || lines.isEmpty()) return null
+    val index = lines.binarySearchBy(time) { it.timeMs }.let { if (it >= 0) it else -it - 2 }
+    val next = lines.getOrNull(index + 1)?.timeMs ?: return null
+    val previous = lines.getOrNull(index)
+    val start = if (previous == null) 0L else previous.endMs ?: previous.words.lastOrNull()?.endMs ?: return null
+    if (next - start < 4000L || time !in start until next) return null
+    return (time - start).toFloat() / (next - start)
+}
+
+@Composable
+internal fun LyricToolbar(lyrics: MusicLyrics, time: Long, prefs: AlbumPreferences, compact: Boolean, manage: () -> Unit) {
+    val opts = prefs.lyricOptions
+    val colors = MaterialTheme.colorScheme
+    val picture = opts.style.resolved(prefs.pureMusic) == LyricStyle.PICTURE
+    val translated = remember(lyrics.lines) { lyrics.lines.any { it.translation.isNotBlank() } }
+    val progress = if (opts.interlude) interludeProgress(lyrics.lines, time) else null
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = hapticClick(manage)).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Outlined.Lyrics, "本曲歌词", Modifier.size(17.dp), tint = colors.onSurfaceVariant)
+            Text(lyrics.source.ifBlank { "导入歌词" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+        }
+        if (progress != null && !compact) Row(Modifier.width(80.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("间奏", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.weight(1f), color = colors.primary)
+        }
+        IconButton(onClick = hapticClick {
+            opts.setMode(if (picture) LyricStyle.IMMERSIVE else LyricStyle.PICTURE)
+        }) {
+            Icon(if (picture) Icons.Outlined.ViewList else Icons.Outlined.Image,
+                if (picture) "切换到沉浸歌词" else "切换到图文歌词", Modifier.size(21.dp))
+        }
+        if (translated) IconButton(onClick = hapticClick { prefs.updateMusicShowTranslation(!prefs.musicShowTranslation) }) {
+            Icon(Icons.Outlined.Translate, if (prefs.musicShowTranslation) "隐藏译文" else "显示译文",
+                Modifier.size(21.dp), tint = if (prefs.musicShowTranslation) colors.primary else colors.onSurfaceVariant.copy(.6f))
+        }
+    }
+}
+
+@Composable
+internal fun PictureLyrics(
+    track: MusicTrack, lyrics: MusicLyrics, time: Long, duration: Long, prefs: AlbumPreferences,
+    modifier: Modifier, seek: (Long) -> Unit,
+) {
+    val bytes = lyrics.picture ?: track.artwork
+    val art by produceState<ImageBitmap?>(null, bytes) {
+        value = null
+        value = withContext(Dispatchers.Default) { decodeMusicArtwork(bytes) }
+    }
+    val current = lyrics.lines.indexOfLast { it.timeMs <= time }.coerceAtLeast(0)
+    val line = lyrics.lines.getOrNull(current)
+    val words = remember(line, duration, prefs.musicLyricKaraoke, prefs.style.motion) {
+        if (line != null && prefs.style.motion) musicKaraokeWords(lyrics.lines, current, duration, prefs.musicLyricKaraoke)
+        else emptyList()
+    }
+    val position by animateFloatAsState(time.toFloat(),
+        if (prefs.style.motion) tween(220, easing = LinearEasing) else snap(), label = "picture-words")
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val side = minOf(maxWidth, maxHeight, 540.dp)
+        val small = side < 230.dp
+        val textSize = minOf(prefs.musicLyricsFontSize, (side.value / 12f).toInt().coerceAtLeast(14))
+        val imageOnly = !lyrics.hasText && lyrics.picture != null
+        Box(Modifier.size(side).clip(RoundedCornerShape(if (small) 14.dp else 22.dp))
+            .background(Color(0xFF112137)), contentAlignment = Alignment.BottomCenter) {
+            if (art != null) Image(art!!, if (imageOnly) "本曲图片歌词" else null,
+                Modifier.fillMaxSize(), contentScale = if (imageOnly) ContentScale.Fit else ContentScale.Crop)
+            else MusicArtwork(track, Modifier.fillMaxSize())
+            if (!imageOnly) {
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    0f to Color.Transparent, .30f to Color(0x20122136), .65f to Color(0xDD101B2D), 1f to Color(0xFF0C1726))))
+                key(current) {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(horizontal = if (small) 10.dp else 18.dp, vertical = if (small) 8.dp else 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(if (small) 3.dp else 8.dp)) {
+                        if (line == null) {
+                            Text(lyrics.plain.ifBlank { "暂无歌词，可在下方导入" },
+                                fontSize = textSize.sp, lineHeight = (textSize * 1.3f).sp, color = Color.White,
+                                textAlign = TextAlign.Center)
+                        } else {
+                            val accent = if (prefs.lyricOptions.color && line.marks.color == null && line.marks.singer.isBlank())
+                                Color(0xFFFFD994) else lyricAccent(line, prefs.lyricOptions.color, true)
+                            LyricHints(line, prefs.lyricOptions, true, accent)
+                            Box(Modifier.clickable(onClick = hapticClick { seek(line.timeMs) })) {
+                                KaraokeMusicLine(line.text, words, position, textSize, prefs.musicLyricsWeight, true,
+                                    Color.White, accent)
+                            }
+                            if (prefs.lyricOptions.harmony && line.marks.harmony.isNotBlank())
+                                Text(line.marks.harmony, color = accent, textAlign = TextAlign.Center, fontSize = (textSize * .64f).sp)
+                            if (line.translation.isNotBlank()) Text(line.translation, textAlign = TextAlign.Center,
+                                color = Color(0xFFE2EFF9), fontSize = (textSize * .66f).sp, lineHeight = (textSize * .9f).sp)
+                            if (!small && lyrics.lines.size > 1) {
+                                val steps = minOf(lyrics.lines.size, 8)
+                                val active = current * (steps - 1) / lyrics.lines.lastIndex
+                                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    repeat(steps) { i -> Box(Modifier.size(12.dp, 3.dp)
+                                        .background(if (i == active) accent else Color.White.copy(.32f), RoundedCornerShape(50))) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

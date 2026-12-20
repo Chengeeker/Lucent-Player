@@ -4,9 +4,11 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
@@ -14,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
 internal data class MediaAccess(
@@ -129,7 +132,31 @@ internal data class MediaFolderRules(
 
 internal data class IndexedMedia(
     val item: LocalMedia, val folder: String, val bucketName: String? = null, val trackNumber: Int? = null,
+    val genre: String = "", val year: Int? = null, val albumArtist: String = "",
 )
+
+// Some providers retain raw tags such as "3/12". Others already combine disc and track as 2003.
+internal fun albumTrackPosition(track: String?, disc: String? = null, cdTrack: String? = null): Int? {
+    fun number(value: String?) = value?.substringBefore('/')?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+    val indexed = number(track)
+    if (indexed != null && indexed in 1001..999999 && indexed % 1000 != 0) return indexed
+    val position = indexed?.takeIf { it < 1000 } ?: number(cdTrack)?.takeIf { it < 1000 } ?: return null
+    val discNumber = number(disc)?.takeIf { it < 1000 } ?: indexed?.div(1000)?.takeIf { it in 1..999 }
+    return (discNumber ?: 0) * 1000 + position
+}
+
+private fun String.lyricExtension() = substringAfterLast('.', "").lowercase(Locale.ROOT)
+private fun String.lyricStem() = substringBeforeLast('.').lowercase(Locale.ROOT)
+
+private fun matchingLyrics(song: String, candidates: List<LyricFile>): List<LyricFile> {
+    if (candidates.size <= 1) return candidates
+    val stem = song.substringBeforeLast('.')
+    // An ambiguous format must not hide a usable file of another format.
+    return candidates.distinctBy { it.url }.groupBy { it.name.lyricExtension() }
+        .mapNotNull { (_, files) ->
+            files.singleOrNull() ?: files.filter { it.name.substringBeforeLast('.') == stem }.singleOrNull()
+        }.sortedWith(compareBy<LyricFile> { it.name.lyricExtension() != "lrc" }.thenBy { it.name.lyricExtension() })
+}
 
 internal data class MediaAlbum(
     val folder: String,
@@ -202,14 +229,16 @@ internal fun buildMediaLibrary(
     val videos = mutableListOf<LocalMedia>()
     val mixed = if (enabled.containsAll(LibraryTab.MIXED.kinds)) mutableListOf<LocalMedia>() else null
     val audio = mutableListOf<IndexedMedia>()
-    val lyricFiles = mutableMapOf<Pair<String, String>, MutableList<String>>()
+    val lyricFiles = mutableMapOf<Pair<String, String>, MutableList<LyricFile>>()
     val visibility = MediaKind.entries.associateWith { HashMap<String, Boolean>() }
     for (entry in index) {
         val (item, folder) = entry
+        val lyric = !item.directory && !item.image && !item.video && !item.audio && item.name.lyricExtension() in sidecarExtensions
         val kind = when {
+            lyric -> MediaKind.AUDIO
             item.image -> MediaKind.IMAGE
             item.video -> MediaKind.VIDEO
-            item.audio || item.name.endsWith(".lrc", ignoreCase = true) -> MediaKind.AUDIO
+            item.audio -> MediaKind.AUDIO
             else -> continue
         }
         if (kind !in enabled) continue
@@ -221,8 +250,12 @@ internal fun buildMediaLibrary(
                 mixed?.add(item)
                 folders.getOrPut(folder) { mutableListOf() }.add(entry)
             }
-            item.audio -> audio.add(entry)
-            else -> lyricFiles.getOrPut(folder to item.name.substringBeforeLast('.')) { mutableListOf() }.add(item.url)
+            lyric -> {
+                val stem = item.name.lyricStem()
+                if (stem.isNotBlank()) lyricFiles.getOrPut(folder to stem) { mutableListOf() }
+                    .add(LyricFile(item.url, item.name, item.version))
+            }
+            else -> audio.add(entry)
         }
     }
     val pages = linkedMapOf<String, List<LocalMedia>>(
@@ -231,8 +264,10 @@ internal fun buildMediaLibrary(
         LibraryTab.MIXED.page to (mixed ?: photos.ifEmpty { videos }),
     )
     pages[LibraryTab.MUSIC.page] = audio.map { (item, folder) ->
-        val lyric = lyricFiles[folder to item.name.substringBeforeLast('.')]?.singleOrNull()
-        if (lyric == null) item else item.copy(lyricsUrl = lyric)
+        if (lyricFiles.isEmpty()) return@map item
+        val key = folder to item.name.lyricStem()
+        val matches = matchingLyrics(item.name, lyricFiles[key] ?: return@map item)
+        if (matches.isEmpty()) item else item.copy(lyricsUrl = matches.first().url, lyricFiles = matches)
     }
     val albums = folders.map { (folder, entries) ->
         val items = entries.map { it.item }
@@ -278,11 +313,29 @@ internal fun observedMediaCollections(access: MediaAccess, enabled: Set<MediaKin
     if (MediaKind.AUDIO in enabled && access.canRead(MediaKind.AUDIO)) add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
 }
 
+private fun mountedMediaVolumes(context: Context): Set<String>? = try {
+    if (Build.VERSION.SDK_INT >= 29) MediaStore.getExternalVolumeNames(context).toSet()
+    else context.getSystemService(StorageManager::class.java)?.storageVolumes?.mapNotNull { volume ->
+        when (volume.state) {
+            Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY ->
+                if (volume.isPrimary) "primary" else volume.uuid
+            else -> null
+        }
+    }?.toSet()
+} catch (_: RuntimeException) {
+    null
+}
+
+internal fun verifyScanVolumes(initial: Set<String>, current: Set<String>?) {
+    if (initial != current) throw IOException("存储设备已变化，请重新扫描。")
+}
+
 internal suspend fun readMediaIndex(context: Context, access: MediaAccess, enabled: Set<MediaKind> = MediaKind.all): List<IndexedMedia> =
     withContext(Dispatchers.IO) {
         val modern = Build.VERSION.SDK_INT >= 29
         val resolver = context.contentResolver
         val collections = observedMediaCollections(access, enabled)
+        val scanVolumes = if (access.audio && MediaKind.AUDIO in enabled) mountedMediaVolumes(context) else null
         val legacyRoot = if (modern) "" else Environment.getExternalStorageDirectory().path.trimEnd('/') + "/"
 
         suspend fun MutableList<IndexedMedia>.read(collection: Uri, sidecars: Boolean = false) {
@@ -299,12 +352,31 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess, enabl
                 if (visual && modern) add(MediaColumns.BUCKET_DISPLAY_NAME)
                 if (Build.VERSION.SDK_INT >= 30) add(MediaColumns.GENERATION_MODIFIED)
                 if (audio) addAll(listOf(MediaStore.Audio.AudioColumns.TITLE, MediaStore.Audio.AudioColumns.ARTIST,
-                    MediaStore.Audio.AudioColumns.ALBUM, MediaStore.Audio.AudioColumns.ALBUM_ID,
-                    MediaStore.Audio.AudioColumns.TRACK))
+                    MediaStore.Audio.AudioColumns.ALBUM, MediaStore.Audio.AudioColumns.ALBUM_ID))
             }.toTypedArray()
-            val selection = if (sidecars) "${MediaColumns.DISPLAY_NAME} LIKE ?" else null
-            val args = if (sidecars) arrayOf("%.lrc") else null
-            resolver.query(collection, projection, selection, args, null)?.use { cursor ->
+            val selection = if (sidecars) sidecarExtensions.joinToString(" OR ", "(", ")") {
+                "${MediaColumns.DISPLAY_NAME} LIKE ?"
+            } else null
+            val args = if (sidecars) sidecarExtensions.map { "%.$it" }.toTypedArray() else null
+            // Some vendor providers reject newer projection columns instead of returning null fields.
+            fun queryAudio(columns: Array<String>) = try {
+                resolver.query(collection, columns, null, null, null)
+            } catch (_: IllegalArgumentException) {
+                null
+            } catch (_: SQLiteException) {
+                null
+            }
+            val extra = if (audio) {
+                val base = projection + arrayOf(MediaStore.Audio.AudioColumns.TRACK, MediaStore.Audio.AudioColumns.YEAR)
+                val richer = if (Build.VERSION.SDK_INT >= 30) queryAudio(base + arrayOf(MediaColumns.GENRE,
+                    MediaColumns.ALBUM_ARTIST, MediaColumns.DISC_NUMBER, MediaColumns.CD_TRACK_NUMBER)) else null
+                richer ?: queryAudio(base)
+            } else null
+            // Scoped storage often returns no sidecars. Build a lookup only after seeing the first one.
+            val audioStems by lazy(LazyThreadSafetyMode.NONE) {
+                asSequence().filter { it.item.audio }.map { it.folder to it.item.name.lyricStem() }.toHashSet()
+            }
+            (extra ?: resolver.query(collection, projection, selection, args, null))?.use { cursor ->
                 val dateIndex = cursor.getColumnIndex(MediaStore.Images.ImageColumns.DATE_TAKEN)
                 val bucketIndex = cursor.getColumnIndex(MediaColumns.BUCKET_DISPLAY_NAME)
                 val generationIndex = cursor.getColumnIndex(MediaColumns.GENERATION_MODIFIED)
@@ -313,6 +385,11 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess, enabl
                 val albumIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.ALBUM)
                 val albumIdIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.ALBUM_ID)
                 val trackIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.TRACK)
+                val yearIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.YEAR)
+                val genreIndex = if (Build.VERSION.SDK_INT >= 30) cursor.getColumnIndex(MediaColumns.GENRE) else -1
+                val albumArtistIndex = if (Build.VERSION.SDK_INT >= 30) cursor.getColumnIndex(MediaColumns.ALBUM_ARTIST) else -1
+                val discIndex = if (Build.VERSION.SDK_INT >= 30) cursor.getColumnIndex(MediaColumns.DISC_NUMBER) else -1
+                val cdTrackIndex = if (Build.VERSION.SDK_INT >= 30) cursor.getColumnIndex(MediaColumns.CD_TRACK_NUMBER) else -1
                 fun audioText(column: Int): String =
                     if (column == -1) "" else cursor.getString(column)
                         ?.trim()?.takeUnless { it == MediaStore.UNKNOWN_STRING }.orEmpty()
@@ -321,19 +398,23 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess, enabl
                     coroutineContext.ensureActive()
                     val id = cursor.getLong(0).takeIf { it > 0 } ?: continue
                     val name = cursor.getString(1)?.takeIf(String::isNotBlank) ?: continue
-                    val mime = cursor.getString(2).orEmpty()
+                    if (sidecars && name.lyricExtension() !in sidecarExtensions) continue
+                    val mime = if (sidecars) "text/plain" else cursor.getString(2).orEmpty()
                     val modified = cursor.getLong(3).takeIf { it > 0 }?.times(1000)
                     val size = if (cursor.isNull(4)) null else cursor.getLong(4).takeIf { it >= 0 }
+                    if (sidecars && size != null && size > MAX_LYRIC_BYTES) continue
                     val taken = if (dateIndex < 0) null else cursor.getLong(dateIndex).takeIf { it > 0 }
                     val generation = if (generationIndex < 0 || cursor.isNull(generationIndex)) "" else cursor.getLong(generationIndex).toString()
                     val path = cursor.getString(5).orEmpty()
                     val volume = if (modern) cursor.getString(6) ?: MediaStore.VOLUME_EXTERNAL else "external"
                     val albumArtUri = if (audio && albumIdIndex >= 0 && !cursor.isNull(albumIdIndex))
                         mediaStoreAlbumArtworkUri(volume, cursor.getLong(albumIdIndex)) else null
-                    val trackNumber = if (trackIndex < 0 || cursor.isNull(trackIndex)) null
-                        else cursor.getInt(trackIndex).takeIf { it > 0 }
+                    val trackNumber = if (audio) albumTrackPosition(audioText(trackIndex),
+                        audioText(discIndex), audioText(cdTrackIndex)) else null
+                    val year = if (audio) audioText(yearIndex).toIntOrNull()?.takeIf { it in 1000..9999 } else null
                     val folder = if (modern) mediaFolderKey(volume, path)
                     else mediaFolderKey(volume, path.removePrefix(legacyRoot).substringBeforeLast('/', ""))
+                    if (sidecars && (folder to name.lyricStem()) !in audioStems) continue
                     val bucket = if (bucketIndex < 0 || path.isBlank()) null else
                         cursor.getString(bucketIndex)?.takeIf { it.isNotBlank() && '/' !in it }
                     val base = if (modern) volumeCollections.getOrPut(volume) {
@@ -344,7 +425,8 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess, enabl
                     add(IndexedMedia(LocalMedia(ContentUris.withAppendedId(base, id).toString(), name, false,
                         "$generation|${modified ?: ""}|${size ?: ""}", mimeType = mime, takenAt = taken,
                         musicTitle = audioText(titleIndex), musicArtist = audioText(artistIndex), musicAlbum = audioText(albumIndex),
-                        musicAlbumArtUri = albumArtUri), folder, bucket, trackNumber))
+                        musicAlbumArtUri = albumArtUri), folder, bucket, trackNumber,
+                        genre = audioText(genreIndex), year = year, albumArtist = audioText(albumArtistIndex)))
                 }
             } ?: if (!sidecars) throw IOException("媒体库暂时无法读取") else Unit
         }
@@ -356,8 +438,13 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess, enabl
                 }
             }
             // Scoped storage may omit non-media entries. The audio library still works with embedded lyrics.
-            if (access.audio && MediaKind.AUDIO in enabled) try { read(MediaStore.Files.getContentUri("external"), sidecars = true) }
+            if (access.audio && MediaKind.AUDIO in enabled && any { it.item.audio }) try {
+                read(MediaStore.Files.getContentUri("external"), sidecars = true)
+            }
             catch (_: SecurityException) { }
             catch (_: IllegalArgumentException) { }
+            catch (_: SQLiteException) { }
+            // Discard partial scans before they can replace the live library or the previous disk snapshot.
+            if (scanVolumes != null) verifyScanVolumes(scanVolumes, mountedMediaVolumes(context))
         }
     }

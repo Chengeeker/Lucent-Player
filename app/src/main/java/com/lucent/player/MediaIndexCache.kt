@@ -42,7 +42,7 @@ internal class MediaIndexCache(context: Context) {
 
     private companion object {
         // Reuse the same atomic file. Both older and newer readers reject incompatible snapshots.
-        const val FORMAT = "v2|"
+        const val FORMAT = "v3|"
         val lock = Mutex()
     }
 
@@ -62,8 +62,11 @@ internal class MediaIndexCache(context: Context) {
                             mimeType = input.readUTF(), takenAt = input.readLong().takeIf { it > 0 },
                             musicTitle = input.readUTF(), musicArtist = input.readUTF(), musicAlbum = input.readUTF(),
                             musicAlbumArtUri = input.readUTF().ifEmpty { null })
-                        val number = if (item.audio) input.readInt().takeIf { it > 0 } else null
-                        IndexedMedia(item, folder, bucket, number)
+                        if (item.audio) IndexedMedia(item, folder, bucket,
+                            trackNumber = input.readInt().takeIf { it > 0 },
+                            genre = input.readUTF(), year = input.readInt().takeIf { it in 1000..9999 },
+                            albumArtist = input.readUTF())
+                        else IndexedMedia(item, folder, bucket)
                     }
                 }
             } catch (_: IOException) {
@@ -82,7 +85,8 @@ internal class MediaIndexCache(context: Context) {
                     val output = DataOutputStream(stream.buffered())
                     output.writeUTF(FORMAT + stamp)
                     output.writeInt(entries.size)
-                    for ((item, folder, bucket, trackNumber) in entries) {
+                    for (entry in entries) {
+                        val (item, folder, bucket, trackNumber) = entry
                         coroutineContext.ensureActive()
                         output.writeUTF(folder)
                         output.writeUTF(bucket.orEmpty())
@@ -95,7 +99,12 @@ internal class MediaIndexCache(context: Context) {
                         output.writeUTF(item.musicArtist)
                         output.writeUTF(item.musicAlbum)
                         output.writeUTF(item.musicAlbumArtUri.orEmpty())
-                        if (item.audio) output.writeInt(trackNumber ?: 0)
+                        if (item.audio) {
+                            output.writeInt(trackNumber ?: 0)
+                            output.writeUTF(entry.genre)
+                            output.writeInt(entry.year ?: 0)
+                            output.writeUTF(entry.albumArtist)
+                        }
                         if (output.size() > 24 * 1024 * 1024) return@withContext
                     }
                     output.flush()

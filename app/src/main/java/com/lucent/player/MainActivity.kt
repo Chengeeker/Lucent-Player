@@ -432,14 +432,14 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         miniDismissed = false
         musicExpanded = !prefs.musicMiniPlayer
     }
-    fun playSongs(tracks: List<MusicTrack>, start: Int) {
+    fun playSongs(tracks: List<MusicTrack>, start: Int, albumOrder: Boolean) {
         if (locked || !canPlayMusic || start !in tracks.indices) return
         miniRevealFromBottom = miniDismissed
         miniDismissed = false
         playRequest?.cancel()
         playRequest = scope.launch {
             try {
-                music.playQueue(tracks, start)
+                music.playQueue(tracks, start, albumOrder)
                 if ((!prefs.musicMiniPlayer || prefs.musicOpenPlayer) &&
                     music.state.value.current?.scopeId == tracks[start].scopeId) {
                     musicExpanded = true
@@ -537,7 +537,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                              galleryCurrentIndex = index
                              gallery = media to index
                          },
-                        onAudio = ::playSongs)
+                        onAudio = { tracks, start -> playSongs(tracks, start, albumOrder = false) })
                 }
                 "settings" -> SettingsHome(prefs, lock, ::back, ::open)
                 "library" -> LibrarySettingsPage(prefs, access, ::back,
