@@ -57,6 +57,15 @@ class LucentPlayerMusicService : MediaSessionService() {
                 else Futures.immediateFuture(emptyList())
             }).build()
         music.timer.attach(player)
+        player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (!player.isPlaying || !events.containsAny(
+                        Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    )) return
+                val uri = player.currentMediaItem?.localConfiguration?.uri ?: return
+                if (isMediaItem(uri, "audio")) (application as AlbumApplication).preferences.songPlayed(uri.toString())
+            }
+        })
         preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this)

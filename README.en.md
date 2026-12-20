@@ -10,6 +10,7 @@
 - **Albums:** Browse media by device folder, with the latest photo as its cover. Set independent sort orders and choose which tab opens at launch.
 - **Media library rules:** Enable photos, videos, and music independently, and set a folder allowlist or blocklist for each type. Folders are selected through Android's system picker, and rules include subfolders.
 - **Music:** Playback queues, background playback, a mini player, embedded artwork and lyrics, and matching `.lrc` files in accessible folders.
+- **Music-only mode** is off by default. Leave only music enabled in **Settings → Media library → Display content** to see the switch. Tap artwork to play a daily mix of up to 30 local tracks. Search titles, artists, albums and filenames, browse folders, save favorites and revisit recent plays. Enabling photos or videos restores the standard library.
 - **Interface and privacy:** Material Design 3 and [LucentUI](https://github.com/Chengeeker/LucentUI), with themes, floating navigation, app lock, and screenshot protection.
 
 Use [WebAlbum](https://github.com/Chengeeker/WebAlbum) to browse media stored on a WebDAV server.

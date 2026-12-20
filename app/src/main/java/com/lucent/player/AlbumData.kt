@@ -77,6 +77,7 @@ internal class LocalFolderPicker : ActivityResultContracts.OpenDocumentTree() {
 }
 
 class AlbumApplication : Application(), ImageLoaderFactory {
+    internal val preferences by lazy { AlbumPreferences(this) }
     val music by lazy { LucentPlayerMusicPlayback(this) }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)

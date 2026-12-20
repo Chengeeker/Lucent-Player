@@ -64,7 +64,7 @@ class MainActivity : FragmentActivity() {
         lock = AppLock(this)
         session = ViewModelProvider(this)[LockSession::class.java]
         if (!session.initialized) { session.locked = lock.enabled; session.initialized = true }
-        val prefs = AlbumPreferences(this)
+        val prefs = (application as AlbumApplication).preferences
         enableEdgeToEdge()
         setContent {
             val revision = lock.revision
@@ -112,7 +112,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         if (::lock.isInitialized && lock.enabled && !isChangingConfigurations) session.locked = true
-        if (!isChangingConfigurations && !AlbumPreferences(this).musicKeepBackground)
+        if (!isChangingConfigurations && !(application as AlbumApplication).preferences.musicKeepBackground)
             (application as AlbumApplication).music.pauseForBackground()
         super.onStop()
     }

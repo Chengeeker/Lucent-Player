@@ -947,6 +947,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                     if (!dual) IconButton(onClick = hapticClick { showLyrics = !showLyrics }) {
                         Icon(Icons.Outlined.Lyrics, if (showLyrics) "封面" else "歌词")
                     }
+                    if (prefs.pureMusic) FavoriteSongButton(track, prefs)
                     IconButton(onClick = hapticClick { tool = MusicTool.LYRICS }) {
                         Icon(Icons.Rounded.Tune, "歌词设置")
                     }
