@@ -28,7 +28,7 @@ private fun MusicTrack.albumKey(): String {
 }
 
 /** Only the already authorized, folder-filtered music page may contribute tracks.
- * The index supplies folder labels, never additional playable items. */
+ * The index supplies folder labels and album positions, never additional playable items. */
 internal class MusicCatalog(
     media: List<LocalMedia>,
     index: List<IndexedMedia>,
@@ -37,20 +37,32 @@ internal class MusicCatalog(
     val tracks = folderAudioQueue(media, sort.mode, sort.descending)
     private val byUrl = tracks.associateBy { it.url }
 
-    val albums = tracks.groupBy { it.albumKey() }.map { (id, songs) ->
-        val first = songs.first()
-        val artist = if (songs.all { it.artist.equals(first.artist, ignoreCase = true) }) first.artist else "多位歌手"
-        MusicGroup("album:$id", first.album.ifBlank { "未知专辑" }, artist, songs)
-    }
-    val artists = tracks.groupBy { it.artist.groupName() }.map { (id, songs) ->
-        MusicGroup("artist:$id", songs.first().artist, "${songs.size} 首", songs)
-    }
-    val folders = index.asSequence().filter { it.item.url in byUrl }
-        .associate { it.item.url to it.folder }.let { paths ->
-            tracks.filter { it.url in paths }.groupBy { paths.getValue(it.url) }.map { (folder, songs) ->
-                MusicGroup("folder:$folder", mediaFolderTitle(folder), folder.trimEnd('/'), songs)
-            }
+    val albums: List<MusicGroup>
+    val artists: List<MusicGroup>
+    val folders: List<MusicGroup>
+
+    init {
+        val metadata = index.asSequence().filter { it.item.url in byUrl }.associateBy { it.item.url }
+        fun List<MusicGroup>.ordered(): List<MusicGroup> {
+            if (sort.mode != AlbumSort.NAME) return this
+            val byTitle = compareBy<MusicGroup> { it.title.groupName() }.thenBy { it.key }
+            return sortedWith(if (sort.descending) byTitle.reversed() else byTitle)
         }
+        albums = tracks.groupBy { it.albumKey() }.map { (id, songs) ->
+            val first = songs.first()
+            val artist = if (songs.all { it.artist.equals(first.artist, ignoreCase = true) }) first.artist else "多位歌手"
+            // MediaStore encodes disc and track together. Keep the library order for untagged songs.
+            val ordered = if (first.album.isBlank()) songs
+                else songs.sortedBy { metadata[it.url]?.trackNumber ?: Int.MAX_VALUE }
+            MusicGroup("album:$id", first.album.ifBlank { "未知专辑" }, artist, ordered)
+        }.ordered()
+        artists = tracks.groupBy { it.artist.groupName() }.map { (id, songs) ->
+            MusicGroup("artist:$id", songs.first().artist, "${songs.size} 首", songs)
+        }.ordered()
+        folders = tracks.filter { it.url in metadata }.groupBy { metadata.getValue(it.url).folder }.map { (folder, songs) ->
+            MusicGroup("folder:$folder", mediaFolderTitle(folder), folder.trimEnd('/'), songs)
+        }.ordered()
+    }
 
     fun resolve(urls: Iterable<String>) = urls.mapNotNull(byUrl::get)
 

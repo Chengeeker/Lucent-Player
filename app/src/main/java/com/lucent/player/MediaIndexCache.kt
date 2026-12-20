@@ -41,6 +41,8 @@ internal class MediaIndexCache(context: Context) {
     private val file = AtomicFile(context.cacheDir.resolve("media-index-v1"))
 
     private companion object {
+        // Reuse the same atomic file. Both older and newer readers reject incompatible snapshots.
+        const val FORMAT = "v2|"
         val lock = Mutex()
     }
 
@@ -49,7 +51,7 @@ internal class MediaIndexCache(context: Context) {
             if (file.baseFile.length() !in 1L..(24L * 1024 * 1024)) return@withContext null
             try {
                 DataInputStream(file.openRead().buffered()).use { input ->
-                    if (input.readUTF() != stamp) return@withContext null
+                    if (input.readUTF() != FORMAT + stamp) return@withContext null
                     val count = input.readInt()
                     if (count !in 0..100_000) return@withContext null
                     List(count) {
@@ -60,7 +62,8 @@ internal class MediaIndexCache(context: Context) {
                             mimeType = input.readUTF(), takenAt = input.readLong().takeIf { it > 0 },
                             musicTitle = input.readUTF(), musicArtist = input.readUTF(), musicAlbum = input.readUTF(),
                             musicAlbumArtUri = input.readUTF().ifEmpty { null })
-                        IndexedMedia(item, folder, bucket)
+                        val number = if (item.audio) input.readInt().takeIf { it > 0 } else null
+                        IndexedMedia(item, folder, bucket, number)
                     }
                 }
             } catch (_: IOException) {
@@ -77,9 +80,9 @@ internal class MediaIndexCache(context: Context) {
                 var complete = false
                 try {
                     val output = DataOutputStream(stream.buffered())
-                    output.writeUTF(stamp)
+                    output.writeUTF(FORMAT + stamp)
                     output.writeInt(entries.size)
-                    for ((item, folder, bucket) in entries) {
+                    for ((item, folder, bucket, trackNumber) in entries) {
                         coroutineContext.ensureActive()
                         output.writeUTF(folder)
                         output.writeUTF(bucket.orEmpty())
@@ -92,6 +95,7 @@ internal class MediaIndexCache(context: Context) {
                         output.writeUTF(item.musicArtist)
                         output.writeUTF(item.musicAlbum)
                         output.writeUTF(item.musicAlbumArtUri.orEmpty())
+                        if (item.audio) output.writeInt(trackNumber ?: 0)
                         if (output.size() > 24 * 1024 * 1024) return@withContext
                     }
                     output.flush()

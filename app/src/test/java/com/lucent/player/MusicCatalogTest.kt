@@ -59,6 +59,31 @@ class MusicCatalogTest {
         assertNull(library.group("album:missing"))
     }
 
+    @Test fun albumPlayOrderUsesDiscAndTrackWithoutChangingTheSongListOrUntaggedTies() {
+        val rows = listOf(
+            entry(1, "Encore").copy(trackNumber = 2001),
+            entry(2, "Prelude").copy(trackNumber = 1001),
+            entry(3, "Interlude").copy(trackNumber = 1002),
+            entry(4, "Demo B"), entry(5, "Demo A"),
+        )
+        val library = catalog(rows)
+        assertEquals(listOf("Demo A", "Demo B", "Encore", "Interlude", "Prelude"), library.tracks.map { it.title })
+        assertEquals(listOf("Prelude", "Interlude", "Encore", "Demo A", "Demo B"),
+            library.albums.single().tracks.map { it.title })
+        assertEquals(library.tracks, library.artists.single().tracks)
+        assertEquals(library.tracks, library.folders.single().tracks)
+    }
+
+    @Test fun nameSortUsesTheVisibleGroupNameInBothDirections() {
+        val rows = listOf(entry(1, "A", "Y", "Z", "disk:B/"), entry(2, "B", "X", "W", "disk:A/"))
+        for (descending in listOf(true, false)) {
+            val library = MusicCatalog(rows.map { it.item }, rows, LibrarySort(AlbumSort.NAME, descending))
+            assertEquals(if (descending) "Z" else "W", library.albums.first().title)
+            assertEquals(if (descending) "Y" else "X", library.artists.first().title)
+            assertEquals(if (descending) "B" else "A", library.folders.first().title)
+        }
+    }
+
     @Test fun onlyAllowedMusicCanPopulateGroupsMixHistorySearchAndQueue() {
         val public = entry(1)
         val hidden = entry(2, "隐藏", "另一位", "隐藏专辑", "external_primary:Music/Private/Child/")
@@ -95,6 +120,8 @@ class MusicCatalogTest {
         assertNull(navigation.detail)
         assertEquals(MusicDestination.LIBRARY, navigation.destination)
         assertEquals(MusicSection.ALBUMS, navigation.section)
+        navigation.library(MusicSection.ALBUMS)
+        assertEquals(1, navigation.topRequest)
         navigation.select(MusicDestination.SEARCH)
         navigation.query = "海岸"
         navigation.back()
@@ -103,6 +130,6 @@ class MusicCatalogTest {
         navigation.back()
         assertEquals(MusicDestination.HOME, navigation.destination)
         navigation.select(MusicDestination.HOME)
-        assertEquals(1, navigation.topRequest)
+        assertEquals(2, navigation.topRequest)
     }
 }
