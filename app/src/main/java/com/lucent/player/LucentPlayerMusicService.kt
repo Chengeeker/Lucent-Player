@@ -21,6 +21,7 @@ import com.google.common.util.concurrent.Futures
 @UnstableApi
 class LucentPlayerMusicService : MediaSessionService() {
     private var musicSession: MediaSession? = null
+    private var playCounter: MusicPlayCounter? = null
     private val music get() = (application as AlbumApplication).music
     private val playbackTools get() = (application as AlbumApplication).playbackTools
     private val preferences by lazy { getSharedPreferences("appearance", MODE_PRIVATE) }
@@ -59,6 +60,7 @@ class LucentPlayerMusicService : MediaSessionService() {
             }).build()
         music.timer.attach(player)
         playbackTools.attach(player) { music.sleepTimer }
+        playCounter = MusicPlayCounter(player, (application as AlbumApplication).preferences)
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (!player.isPlaying || !events.containsAny(
@@ -91,6 +93,8 @@ class LucentPlayerMusicService : MediaSessionService() {
     }
     override fun onDestroy() {
         preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        playCounter?.detach()
+        playCounter = null
         musicSession?.let {
             playbackTools.detach(it.player)
             music.timer.detach(it.player)

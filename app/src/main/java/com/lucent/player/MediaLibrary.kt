@@ -133,6 +133,7 @@ internal data class MediaFolderRules(
 internal data class IndexedMedia(
     val item: LocalMedia, val folder: String, val bucketName: String? = null, val trackNumber: Int? = null,
     val genre: String = "", val year: Int? = null, val albumArtist: String = "",
+    val addedAtSeconds: Long? = null,
 )
 
 // Some providers retain raw tags such as "3/12". Others already combine disc and track as 2003.
@@ -368,9 +369,13 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess, enabl
             }
             val extra = if (audio) {
                 val base = projection + arrayOf(MediaStore.Audio.AudioColumns.TRACK, MediaStore.Audio.AudioColumns.YEAR)
-                val richer = if (Build.VERSION.SDK_INT >= 30) queryAudio(base + arrayOf(MediaColumns.GENRE,
-                    MediaColumns.ALBUM_ARTIST, MediaColumns.DISC_NUMBER, MediaColumns.CD_TRACK_NUMBER)) else null
-                richer ?: queryAudio(base)
+                val rich = if (Build.VERSION.SDK_INT >= 30) base + arrayOf(MediaColumns.GENRE,
+                    MediaColumns.ALBUM_ARTIST, MediaColumns.DISC_NUMBER, MediaColumns.CD_TRACK_NUMBER) else null
+                // Keep the previous metadata projections available even if a provider rejects DATE_ADDED.
+                rich?.let { queryAudio(it + MediaColumns.DATE_ADDED) }
+                    ?: queryAudio(base + MediaColumns.DATE_ADDED)
+                    ?: rich?.let(::queryAudio) ?: queryAudio(base)
+                    ?: queryAudio(projection + MediaColumns.DATE_ADDED)
             } else null
             // Scoped storage often returns no sidecars. Build a lookup only after seeing the first one.
             val audioStems by lazy(LazyThreadSafetyMode.NONE) {
@@ -386,6 +391,7 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess, enabl
                 val albumIdIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.ALBUM_ID)
                 val trackIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.TRACK)
                 val yearIndex = cursor.getColumnIndex(MediaStore.Audio.AudioColumns.YEAR)
+                val addedIndex = if (audio) cursor.getColumnIndex(MediaColumns.DATE_ADDED) else -1
                 val genreIndex = if (Build.VERSION.SDK_INT >= 30) cursor.getColumnIndex(MediaColumns.GENRE) else -1
                 val albumArtistIndex = if (Build.VERSION.SDK_INT >= 30) cursor.getColumnIndex(MediaColumns.ALBUM_ARTIST) else -1
                 val discIndex = if (Build.VERSION.SDK_INT >= 30) cursor.getColumnIndex(MediaColumns.DISC_NUMBER) else -1
@@ -426,7 +432,8 @@ internal suspend fun readMediaIndex(context: Context, access: MediaAccess, enabl
                         "$generation|${modified ?: ""}|${size ?: ""}", mimeType = mime, takenAt = taken,
                         musicTitle = audioText(titleIndex), musicArtist = audioText(artistIndex), musicAlbum = audioText(albumIndex),
                         musicAlbumArtUri = albumArtUri), folder, bucket, trackNumber,
-                        genre = audioText(genreIndex), year = year, albumArtist = audioText(albumArtistIndex)))
+                        genre = audioText(genreIndex), year = year, albumArtist = audioText(albumArtistIndex),
+                        addedAtSeconds = audioText(addedIndex).toLongOrNull()?.takeIf { it > 0L }))
                 }
             } ?: if (!sidecars) throw IOException("媒体库暂时无法读取") else Unit
         }

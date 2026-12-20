@@ -434,16 +434,17 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         miniDismissed = false
         musicExpanded = !prefs.musicMiniPlayer
     }
-    fun playSongs(tracks: List<MusicTrack>, start: Int, albumOrder: Boolean) {
+    fun playSongs(tracks: List<MusicTrack>, start: Int, albumOrder: Boolean, shuffleAll: Boolean = false) {
         if (locked || !canPlayMusic || start !in tracks.indices) return
         miniRevealFromBottom = miniDismissed
         miniDismissed = false
         playRequest?.cancel()
         playRequest = scope.launch {
             try {
-                music.playQueue(tracks, start, albumOrder)
+                music.playQueue(tracks, start, albumOrder, shuffleAll)
+                val current = music.state.value.current
                 if ((!prefs.musicMiniPlayer || prefs.musicOpenPlayer) &&
-                    music.state.value.current?.scopeId == tracks[start].scopeId) {
+                    current != null && (shuffleAll || current.scopeId == tracks[start].scopeId)) {
                     musicExpanded = true
                 }
             } catch (cancelled: CancellationException) { throw cancelled }

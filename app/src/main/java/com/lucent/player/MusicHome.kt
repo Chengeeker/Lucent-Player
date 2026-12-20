@@ -16,6 +16,8 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
@@ -34,6 +36,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chengeeker.lucent.LocalLucentStyle
+import dev.chengeeker.lucent.LucentAction
+import dev.chengeeker.lucent.LucentEmpty
 import dev.chengeeker.lucent.lucentClick
 import dev.chengeeker.lucent.review.hapticClick
 import dev.chengeeker.lucent.review.reviewWeight
@@ -46,21 +50,46 @@ internal fun MusicHome(
     grid: LazyGridState, bottom: Dp, music: LucentPlayerMusicPlayback, mix: List<MusicTrack>,
     recent: List<MusicTrack>, library: MusicCatalog, error: String?, retry: () -> Unit,
     play: (List<MusicTrack>, Int) -> Unit, openGroup: (String) -> Unit, openSection: (MusicSection) -> Unit,
+    suggestions: List<MusicTrack>, refreshSuggestions: () -> Unit, shuffleAll: () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val wide = maxWidth >= 700.dp || (maxWidth >= 540.dp && maxWidth > maxHeight)
         // Reserve the floating player's space even before playback, so the artwork stays put on tap.
         val heroHeight = maxHeight - WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() - 166.dp
-        val padding = if (wide) 32.dp else 22.dp
+        val padding = if (wide) 28.dp else 18.dp
         val tile = (maxWidth / (if (wide) 5.6f else 2.6f)).coerceIn(120.dp, 180.dp)
         val shelfWidth = maxWidth.coerceAtMost(1120.dp) - padding * 2
         LazyVerticalGrid(
             columns = GridCells.Fixed(1), state = grid, modifier = Modifier.widthIn(max = 1120.dp).fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottom), verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
+            item(key = "welcome") {
+                Box(Modifier.padding(start = padding, end = padding, top = 12.dp)) {
+                    MusicWelcome(wide, library.tracks.isNotEmpty(), openGroup, shuffleAll)
+                }
+            }
+            if (library.tracks.isEmpty()) {
+                item(key = "empty") {
+                    LucentEmpty(if (error == null) "暂无音乐" else "无法读取音乐",
+                        error ?: "请检查音乐文件夹规则，或将歌曲添加到本机后刷新。", Icons.Outlined.LibraryMusic,
+                        action = { LucentAction("刷新", retry, icon = Icons.Outlined.Refresh) })
+                }
+                return@LazyVerticalGrid
+            }
             if (error != null) item { MusicScanError(error, retry) }
-            if (mix.isNotEmpty()) item(key = "mix") {
-                DailyMixHero(music, mix, wide, heroHeight, padding, play) { openGroup(MIX_KEY) }
+            item(key = "recommendations") {
+                Row(Modifier.fillMaxWidth().padding(horizontal = padding),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        MusicSuggestions(music, suggestions, play, { openGroup(SUGGESTIONS_KEY) }, refreshSuggestions)
+                    }
+                    if (wide && mix.isNotEmpty()) Box(Modifier.weight(1f)) {
+                        DailyMixHero(music, mix, heroHeight.coerceAtMost(412.dp), 0.dp, play) { openGroup(MIX_KEY) }
+                    }
+                }
+            }
+            if (!wide && mix.isNotEmpty()) item(key = "mix") {
+                DailyMixHero(music, mix, heroHeight, padding, play) { openGroup(MIX_KEY) }
             }
             if (recent.isNotEmpty()) item(key = "recent") {
                 MusicShelf("最近播放", padding, { openSection(MusicSection.RECENT) }) {
@@ -99,7 +128,7 @@ internal fun MusicHome(
 }
 
 @Composable
-private fun RecentSong(track: MusicTrack, modifier: Modifier, onPlay: () -> Unit) {
+internal fun RecentSong(track: MusicTrack, modifier: Modifier, onPlay: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(modifier.clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainer)
         .lucentClick(role = Role.Button, onClick = onPlay).padding(10.dp),
@@ -134,7 +163,7 @@ private fun MusicShelf(
 
 @Composable
 private fun DailyMixHero(
-    music: LucentPlayerMusicPlayback, mix: List<MusicTrack>, wide: Boolean, heroHeight: Dp, padding: Dp,
+    music: LucentPlayerMusicPlayback, mix: List<MusicTrack>, heroHeight: Dp, padding: Dp,
     play: (List<MusicTrack>, Int) -> Unit, open: () -> Unit,
 ) {
     val covers = remember(mix) { mixCoverSongs(mix) }
@@ -173,9 +202,9 @@ private fun DailyMixHero(
             }
         }
     }
-    val compact = !wide && heroHeight < 374.dp
+    val compact = heroHeight < 374.dp
     val art: @Composable () -> Unit = {
-        val maxArt = (if (wide) heroHeight else heroHeight - (if (compact) 104.dp else 146.dp)) * 1.32f
+        val maxArt = (heroHeight - (if (compact) 104.dp else 146.dp)) * 1.32f
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Box(Modifier.widthIn(max = maxArt.coerceIn(216.dp, 480.dp))) {
                 MixCollage(music, lead, covers, accent) { song -> play(mix, mix.indexOf(song)) }
@@ -183,13 +212,7 @@ private fun DailyMixHero(
         }
     }
     Box(Modifier.fillMaxWidth().padding(horizontal = padding), contentAlignment = Alignment.Center) {
-        if (wide) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Box(Modifier.weight(1f)) { headline() }
-                Box(Modifier.weight(1f)) { art() }
-            }
-        } else Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(top = if (compact) 2.dp else 14.dp),
+        Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(top = if (compact) 2.dp else 14.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 22.dp)) {
             headline()
             art()

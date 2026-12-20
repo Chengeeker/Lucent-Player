@@ -22,6 +22,7 @@ import android.os.Bundle
 import kotlin.math.log2
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 internal fun PlaybackParameters.musicSpeed(value: Float) =
     PlaybackParameters(if (value.isFinite()) value.coerceIn(.5f, 2f) else 1f, pitch)
@@ -31,6 +32,10 @@ internal fun PlaybackParameters.musicPitch(semitones: Int) =
 
 internal fun musicPitchSemitones(pitch: Float): Int =
     if (pitch.isFinite() && pitch > 0f) (12f * log2(pitch)).roundToInt().coerceIn(-12, 12) else 0
+
+// A failed player may still have playWhenReady set. Its next tap should prepare and retry.
+internal fun Player.shouldPauseOnToggle(): Boolean =
+    playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
 
 data class MusicPlaybackState(
     val songs: List<MusicTrack> = emptyList(), val index: Int = -1,
@@ -51,15 +56,33 @@ internal fun MusicPlaybackState.withLibraryLyrics(visible: Map<String, LocalMedi
     return if (revised == null) this else copy(songs = revised)
 }
 
-/** Suspend an existing shuffle choice only for one ordered pass through an album. */
+internal fun initialMusicQueue(
+    tracks: List<MusicTrack>, start: Int, shuffleAll: Boolean, random: Random = Random.Default,
+): MusicPlaybackState = MusicPlaybackState(
+    songs = if (shuffleAll) tracks.shuffled(random) else tracks,
+    index = if (shuffleAll) 0 else start,
+    loading = true,
+)
+
+/** Keep a preordered queue intact for one pass and restore the user's previous modes. */
 internal class AlbumPlayOrder : Player.Listener {
     private var held: Player? = null
+    private var restoreShuffle = false
+    private var restoreRepeatOne = false
 
-    fun forQueue(player: Player, albumOrder: Boolean) {
-        if (held === player && albumOrder) return
+    fun forQueue(player: Player, albumOrder: Boolean, shuffleAll: Boolean = false) {
+        val ordered = albumOrder || shuffleAll
+        if (held === player && ordered && !player.shuffleModeEnabled) {
+            val repeatMatches = if (shuffleAll) player.repeatMode != Player.REPEAT_MODE_ONE else !restoreRepeatOne
+            if (repeatMatches) return
+        }
         finish(restore = held === player)
-        if (!albumOrder || !player.shuffleModeEnabled) return
-        player.shuffleModeEnabled = false
+        if (!ordered) return
+        restoreShuffle = player.shuffleModeEnabled
+        restoreRepeatOne = shuffleAll && player.repeatMode == Player.REPEAT_MODE_ONE
+        if (!restoreShuffle && !restoreRepeatOne) return
+        if (restoreShuffle) player.shuffleModeEnabled = false
+        if (restoreRepeatOne) player.repeatMode = Player.REPEAT_MODE_OFF
         held = player
         player.addListener(this)
     }
@@ -68,16 +91,27 @@ internal class AlbumPlayOrder : Player.Listener {
         val player = held ?: return
         held = null
         player.removeListener(this)
-        if (restore && !player.shuffleModeEnabled) player.shuffleModeEnabled = true
+        if (restore && restoreShuffle && !player.shuffleModeEnabled) player.shuffleModeEnabled = true
+        if (restore && restoreRepeatOne && player.repeatMode == Player.REPEAT_MODE_OFF)
+            player.repeatMode = Player.REPEAT_MODE_ONE
+        restoreShuffle = false
+        restoreRepeatOne = false
     }
 
     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
         // A manual change supersedes this temporary override, including a second tap to turn it off.
-        if (shuffleModeEnabled) finish(restore = false)
+        if (shuffleModeEnabled) restoreShuffle = false
+        if (!restoreShuffle && !restoreRepeatOne) finish(restore = false)
+    }
+
+    override fun onRepeatModeChanged(repeatMode: Int) {
+        if (repeatMode != Player.REPEAT_MODE_OFF) restoreRepeatOne = false
+        if (!restoreShuffle && !restoreRepeatOne) finish(restore = false)
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
-        if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) finish()
+        if (playbackState == Player.STATE_ENDED ||
+            (playbackState == Player.STATE_IDLE && held?.playerError == null)) finish()
     }
 
     override fun onPositionDiscontinuity(
@@ -242,7 +276,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
         pitchSemitones = musicPitchSemitones(p.playbackParameters.pitch)
         mutable.value = previous.copy(songs = recovered,
             index = index.coerceIn(-1, recovered.lastIndex),
-            playing = p.playWhenReady && p.playbackState != Player.STATE_ENDED,
+            playing = p.shouldPauseOnToggle(),
             loading = p.playbackState == Player.STATE_BUFFERING,
             repeat = p.repeatMode, shuffle = p.shuffleModeEnabled, speed = p.playbackParameters.speed,
         )
@@ -276,20 +310,24 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
 
     private val albumPlayOrder = AlbumPlayOrder()
 
-    suspend fun playQueue(tracks: List<MusicTrack>, start: Int, albumOrder: Boolean = false) {
+    suspend fun playQueue(
+        tracks: List<MusicTrack>, start: Int, albumOrder: Boolean = false, shuffleAll: Boolean = false,
+    ) {
         if (start !in tracks.indices) return
         if (!readMediaAccess(app).audio) return
         require(tracks.all(::playable))
         val p = ready()
         if (!readMediaAccess(app).audio) return
-        albumPlayOrder.forQueue(p, albumOrder)
+        // A second shuffle by Media3 could start partway through its own permutation.
+        albumPlayOrder.forQueue(p, albumOrder, shuffleAll)
         lastMetadataKey = null
-        mutable.value = MusicPlaybackState(songs = tracks, index = start, loading = true)
-        val prepared = tracks.map { enriched(it) }
-        mutable.value = MusicPlaybackState(songs = prepared, index = start, loading = true)
+        val queue = initialMusicQueue(tracks, start, shuffleAll)
+        mutable.value = queue
+        val prepared = queue.songs.map { enriched(it) }
+        mutable.value = queue.copy(songs = prepared)
         try {
             p.switchTrack {
-                setMediaItems(prepared.map(::media), start, 0L)
+                setMediaItems(prepared.map(::media), queue.index, 0L)
                 prepare()
             }
         } catch (error: RuntimeException) {
@@ -336,7 +374,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
 
     suspend fun toggle() = safeControl("toggle") {
         val p = ready()
-        if (p.playWhenReady && p.playbackState != Player.STATE_ENDED) p.pause() else {
+        if (p.shouldPauseOnToggle()) p.pause() else {
             if (p.playbackState == Player.STATE_ENDED) p.seekToDefaultPosition()
             if (p.playbackState == Player.STATE_IDLE) p.prepare()
             mutable.value = mutable.value.copy(error = null)
@@ -403,6 +441,8 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
     suspend fun stop(clear: Boolean = false) = safeControl("stop") {
         cancelSleepTimer()
         controller?.stop()
+        // A stop issued while already idle after a failure need not trigger a state change.
+        albumPlayOrder.finish(restore = controller != null)
         if (clear) {
             controller?.clearMediaItems()
             metadataJob?.cancel()

@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,13 +41,10 @@ import dev.chengeeker.lucent.LucentIcon
 import dev.chengeeker.lucent.review.hapticClick
 import dev.chengeeker.lucent.review.reviewWeight
 import kotlinx.coroutines.flow.first
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 @Composable
 internal fun MusicBrowserHeader(
-    title: String, date: LocalDate?, back: (() -> Unit)?, selectedCount: Int?,
+    title: String, back: (() -> Unit)?, selectedCount: Int?,
     onSelectAll: () -> Unit, onCancelSelection: () -> Unit, onRestore: (() -> Unit)?,
     onLocate: (() -> Unit)?, onSettings: () -> Unit,
 ) {
@@ -62,17 +58,9 @@ internal fun MusicBrowserHeader(
             return@Row
         }
         if (back != null) LucentIcon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", onClick = back)
-        if (date != null) {
-            Icon(Icons.Rounded.GraphicEq, null, Modifier.size(24.dp), tint = colors.primary)
-            Spacer(Modifier.width(8.dp))
-            Text(remember(date) { date.format(DateTimeFormatter.ofPattern("M 月 d 日 · EEEE", Locale.CHINA)) },
-                Modifier.weight(1f), color = colors.onSurfaceVariant, style = MaterialTheme.typography.titleSmall,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-        } else {
-            Text(title, Modifier.weight(1f).semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = if (back != null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
-                fontWeight = reviewWeight(FontWeight.Bold))
-        }
+        Text(title, Modifier.weight(1f).semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = if (back != null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+            fontWeight = reviewWeight(FontWeight.Bold))
         if (onLocate != null) LucentIcon(Icons.Outlined.MyLocation, locateSongLabel, onClick = onLocate)
         if (onRestore != null) LucentIcon(Icons.Outlined.LibraryMusic, "重新打开音乐播放器", onClick = onRestore)
         IconButton(onClick = hapticClick(onSettings),

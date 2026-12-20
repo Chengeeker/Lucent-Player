@@ -96,8 +96,11 @@ class MainActivity : FragmentActivity() {
                     Box(Modifier.fillMaxSize().then(if (session.locked) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier)) {
                         val external = externalViewIntent
                         if (external == null) CompositionLocalProvider(LocalPlayerBarTone provides playerBarTone) {
-                            SongLyricHost(application as AlbumApplication, prefs, session.locked) {
-                                AlbumScreen(application as AlbumApplication, prefs, lock, this@MainActivity, session)
+                            val app = application as AlbumApplication
+                            MusicProfileHost(app, session.locked) {
+                                SongLyricHost(app, prefs, session.locked) {
+                                    AlbumScreen(app, prefs, lock, this@MainActivity, session)
+                                }
                             }
                         } else if (!session.locked) key(external) {
                             ExternalMediaScreen(external, ::finish)

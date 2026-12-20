@@ -41,8 +41,7 @@ internal class MediaIndexCache(context: Context) {
     private val file = AtomicFile(context.cacheDir.resolve("media-index-v1"))
 
     private companion object {
-        // Reuse the same atomic file. Both older and newer readers reject incompatible snapshots.
-        const val FORMAT = "v3|"
+        const val FORMAT = "v4|"
         val lock = Mutex()
     }
 
@@ -51,7 +50,10 @@ internal class MediaIndexCache(context: Context) {
             if (file.baseFile.length() !in 1L..(24L * 1024 * 1024)) return@withContext null
             try {
                 DataInputStream(file.openRead().buffered()).use { input ->
-                    if (input.readUTF() != FORMAT + stamp) return@withContext null
+                    val header = input.readUTF()
+                    // Only audio rows changed. Keep visual-only snapshots and rescan older audio metadata.
+                    val legacy = header == "v3|" + stamp
+                    if (!legacy && header != FORMAT + stamp) return@withContext null
                     val count = input.readInt()
                     if (count !in 0..100_000) return@withContext null
                     List(count) {
@@ -62,10 +64,11 @@ internal class MediaIndexCache(context: Context) {
                             mimeType = input.readUTF(), takenAt = input.readLong().takeIf { it > 0 },
                             musicTitle = input.readUTF(), musicArtist = input.readUTF(), musicAlbum = input.readUTF(),
                             musicAlbumArtUri = input.readUTF().ifEmpty { null })
+                        if (legacy && item.audio) return@withContext null
                         if (item.audio) IndexedMedia(item, folder, bucket,
                             trackNumber = input.readInt().takeIf { it > 0 },
                             genre = input.readUTF(), year = input.readInt().takeIf { it in 1000..9999 },
-                            albumArtist = input.readUTF())
+                            albumArtist = input.readUTF(), addedAtSeconds = input.readLong().takeIf { it > 0L })
                         else IndexedMedia(item, folder, bucket)
                     }
                 }
@@ -104,6 +107,7 @@ internal class MediaIndexCache(context: Context) {
                             output.writeUTF(entry.genre)
                             output.writeInt(entry.year ?: 0)
                             output.writeUTF(entry.albumArtist)
+                            output.writeLong(entry.addedAtSeconds ?: 0L)
                         }
                         if (output.size() > 24 * 1024 * 1024) return@withContext
                     }

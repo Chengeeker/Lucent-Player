@@ -18,7 +18,10 @@ import org.robolectric.shadows.ShadowContentResolver
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = AlbumApplication::class)
 class MusicIndexMetadataTest {
-    private class Provider(val rejectExtraColumns: Boolean = false) : ContentProvider() {
+    private class Provider(
+        val rejectExtraColumns: Boolean = false, val rejectAdded: Boolean = false,
+        val added: Any? = 1_720_000_010L,
+    ) : ContentProvider() {
         var richQueries = 0
         var sidecarQueries = 0
         override fun onCreate() = true
@@ -30,12 +33,14 @@ class MusicIndexMetadataTest {
             selectionArgs: Array<out String>?, sortOrder: String?): MatrixCursor {
             val columns = requireNotNull(projection)
             val audio = uri == MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            if (rejectAdded && MediaColumns.DATE_ADDED in columns) throw IllegalArgumentException("Missing date_added")
             if (MediaColumns.GENRE in columns) {
                 richQueries++
                 if (rejectExtraColumns) throw IllegalArgumentException("Unknown column")
             }
             if (!audio) {
                 assertEquals(MediaStore.Files.getContentUri("external"), uri)
+                assertFalse(MediaColumns.DATE_ADDED in columns)
                 sidecarQueries++
                 val patterns = requireNotNull(selectionArgs).toSet()
                 assertTrue("%.ttml" in patterns && "%.lrc" in patterns)
@@ -49,6 +54,7 @@ class MusicIndexMetadataTest {
                         MediaColumns.DISPLAY_NAME -> name
                         MediaColumns.MIME_TYPE -> if (audio) "audio/mpeg" else "text/plain"
                         MediaColumns.DATE_MODIFIED -> 456L
+                        MediaColumns.DATE_ADDED -> added
                         MediaColumns.SIZE -> bytes
                         MediaColumns.GENERATION_MODIFIED -> 10L
                         MediaColumns.RELATIVE_PATH -> folder
@@ -95,6 +101,8 @@ class MusicIndexMetadataTest {
         assertEquals(2024, audio.year)
         assertEquals("Jazz", audio.genre)
         assertEquals("合辑", audio.albumArtist)
+        assertEquals(1_720_000_010L, audio.addedAtSeconds)
+        assertNull(rows.last().addedAtSeconds)
         val cache = MediaIndexCache(RuntimeEnvironment.getApplication())
         val stamp = "audio|test:1:4"
         cache.write(stamp, rows)
@@ -111,7 +119,53 @@ class MusicIndexMetadataTest {
         assertEquals(1, provider.richQueries)
         assertEquals(3, audio.trackNumber)
         assertEquals(2024, audio.year)
+        assertEquals(1_720_000_010L, audio.addedAtSeconds)
         assertEquals("", audio.genre)
+    }
+
+    @Test fun missingDateAddedKeepsTheOtherTagsAndNeverUsesTheModificationDate() = runBlocking {
+        val unsupported = scan(Provider(rejectAdded = true)).first()
+        assertNull(unsupported.addedAtSeconds)
+        assertEquals("Jazz", unsupported.genre)
+        assertEquals(2003, unsupported.trackNumber)
+        assertEquals("10|456000|2048", unsupported.item.version)
+        for (value in listOf(null, -1L, 0L, "unknown")) {
+            assertNull(scan(Provider(added = value)).first().addedAtSeconds)
+        }
+    }
+
+    @Test fun aPreviousSnapshotWithAudioIsRescannedButVisualOnlyDataIsStillReadable() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val file = app.cacheDir.resolve("media-index-v1")
+        val cache = MediaIndexCache(app)
+        fun writeV3(stamp: String, audio: Boolean) {
+            java.io.DataOutputStream(file.outputStream()).use { out ->
+                out.writeUTF("v3|$stamp")
+                out.writeInt(1)
+                out.writeUTF("disk:Folder/")
+                out.writeUTF("")
+                out.writeUTF("url")
+                out.writeUTF(if (audio) "sample.mp3" else "sample.jpg")
+                out.writeUTF("1|456000|0")
+                out.writeUTF(if (audio) "audio/mpeg" else "image/jpeg")
+                out.writeLong(0)
+                repeat(4) { out.writeUTF("") }
+                if (audio) {
+                    out.writeInt(3)
+                    out.writeUTF("Jazz")
+                    out.writeInt(2024)
+                    out.writeUTF("合辑")
+                }
+            }
+        }
+        val visual = "image|disk:ver:6"
+        writeV3(visual, audio = false)
+        assertEquals("sample.jpg", cache.read(visual)?.single()?.item?.name)
+        val audio = "audio|disk:ver:6"
+        writeV3(audio, audio = true)
+        val original = file.readBytes()
+        assertNull(cache.read(audio))
+        assertArrayEquals(original, file.readBytes())
     }
 
     @Test @Config(sdk = [28]) fun legacyScanDoesNotRequestModernMetadata() = runBlocking {
@@ -120,6 +174,7 @@ class MusicIndexMetadataTest {
         assertEquals(0, provider.richQueries)
         assertEquals(3, rows.first().trackNumber)
         assertEquals(2024, rows.first().year)
+        assertEquals(1_720_000_010L, rows.first().addedAtSeconds)
         assertEquals(2, rows.size)
     }
 }
