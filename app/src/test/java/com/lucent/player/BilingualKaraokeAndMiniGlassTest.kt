@@ -231,7 +231,10 @@ class BilingualKaraokeAndMiniGlassTest {
         assertTrue(mini.contains("expandVertically("))
         assertTrue(mini.contains("shrinkVertically("))
         assertTrue(mini.contains(".miniPlayerGlassBackground(glassTokens)"))
-        assertTrue(mini.contains("BackHandler(enabled = showMiniQueue)"))
+        val visibility = mini.indexOf("visible = showMiniQueue")
+        val back = mini.indexOf("BackHandler(enabled = showMiniQueue)")
+        assertTrue("Queue owns Back only while mounted, even after the browser is replaced",
+            visibility >= 0 && back > visibility && back < mini.indexOf("InlineMiniMusicQueue("))
         assertFalse("Mini player must no longer open modal sheet",
             mini.contains("GreenMusicQueueSheet(music)"))
         assertTrue("Fullscreen queue is intentionally unchanged",
