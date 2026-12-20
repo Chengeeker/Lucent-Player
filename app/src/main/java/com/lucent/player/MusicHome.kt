@@ -50,7 +50,7 @@ internal fun MusicHome(
     grid: LazyGridState, bottom: Dp, music: LucentPlayerMusicPlayback, mix: List<MusicTrack>,
     recent: List<MusicTrack>, library: MusicCatalog, error: String?, retry: () -> Unit,
     play: (List<MusicTrack>, Int) -> Unit, openGroup: (String) -> Unit, openSection: (MusicSection) -> Unit,
-    suggestions: List<MusicTrack>, refreshSuggestions: () -> Unit, shuffleAll: () -> Unit,
+    suggestions: List<MusicTrack>, refreshSuggestions: () -> Unit, shuffle: (List<MusicTrack>) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val wide = maxWidth >= 700.dp || (maxWidth >= 540.dp && maxWidth > maxHeight)
@@ -65,7 +65,7 @@ internal fun MusicHome(
         ) {
             item(key = "welcome") {
                 Box(Modifier.padding(start = padding, end = padding, top = if (heroHeight < 120.dp) 4.dp else 12.dp)) {
-                    MusicWelcome(wide, heroHeight + 16.dp, library.tracks.isNotEmpty(), openGroup, shuffleAll)
+                    MusicWelcome(wide, heroHeight + 16.dp, library.tracks.isNotEmpty(), openGroup) { shuffle(library.tracks) }
                 }
             }
             if (library.tracks.isEmpty()) {
@@ -81,15 +81,16 @@ internal fun MusicHome(
                 Row(Modifier.fillMaxWidth().padding(horizontal = padding),
                     horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
-                        MusicSuggestions(music, suggestions, play, { openGroup(SUGGESTIONS_KEY) }, refreshSuggestions)
+                        MusicSuggestions(music, suggestions, play, { openGroup(SUGGESTIONS_KEY) }, refreshSuggestions,
+                            canReplace = canReplaceSuggestions(library.recentlyAdded, suggestions))
                     }
                     if (wide && mix.isNotEmpty()) Box(Modifier.weight(1f)) {
-                        DailyMixHero(music, mix, heroHeight.coerceAtMost(412.dp), 0.dp, play) { openGroup(MIX_KEY) }
+                        DailyMixHero(music, mix, heroHeight.coerceAtMost(412.dp), 0.dp, play, shuffle) { openGroup(MIX_KEY) }
                     }
                 }
             }
             if (recent.isNotEmpty()) item(key = "recent") {
-                MusicShelf("最近播放", padding, { openSection(MusicSection.RECENT) }) {
+                MusicShelf("再听一遍", padding, { openGroup(HISTORY_KEY) }, "查看全部最近播放") {
                     itemsIndexed(recent.take(12), key = { _, song -> song.url }) { index, song ->
                         val track = rememberMusicRow(music, song)
                         if (recent.size == 1 || (wide && recent.size == 2)) {
@@ -105,7 +106,7 @@ internal fun MusicHome(
                 }
             }
             if (!wide && mix.isNotEmpty()) item(key = "mix") {
-                DailyMixHero(music, mix, heroHeight, padding, play) { openGroup(MIX_KEY) }
+                DailyMixHero(music, mix, heroHeight, padding, play, shuffle) { openGroup(MIX_KEY) }
             }
             item(key = "albums") {
                 MusicShelf("专辑", padding, { openSection(MusicSection.ALBUMS) }) {
@@ -146,7 +147,8 @@ internal fun RecentSong(track: MusicTrack, modifier: Modifier, onPlay: () -> Uni
 
 @Composable
 private fun MusicShelf(
-    title: String, padding: Dp, open: () -> Unit, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
+    title: String, padding: Dp, open: () -> Unit, allLabel: String = "查看全部$title",
+    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = padding).heightIn(min = 48.dp)
@@ -154,7 +156,7 @@ private fun MusicShelf(
             verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge,
                 fontWeight = reviewWeight(FontWeight.Bold))
-            Icon(Icons.AutoMirrored.Rounded.ArrowForward, "查看全部$title", tint = MaterialTheme.colorScheme.primary)
+            Icon(Icons.AutoMirrored.Rounded.ArrowForward, allLabel, tint = MaterialTheme.colorScheme.primary)
         }
         LazyRow(contentPadding = PaddingValues(horizontal = padding),
             horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
@@ -164,7 +166,7 @@ private fun MusicShelf(
 @Composable
 private fun DailyMixHero(
     music: LucentPlayerMusicPlayback, mix: List<MusicTrack>, heroHeight: Dp, padding: Dp,
-    play: (List<MusicTrack>, Int) -> Unit, open: () -> Unit,
+    play: (List<MusicTrack>, Int) -> Unit, shuffle: (List<MusicTrack>) -> Unit, open: () -> Unit,
 ) {
     val covers = remember(mix) { mixCoverSongs(mix) }
     val lead = rememberMusicRow(music, covers.first())
@@ -191,11 +193,11 @@ private fun DailyMixHero(
                     Text("今日混音", Modifier.semantics { heading() }, fontSize = size, lineHeight = size * 1.2f,
                         letterSpacing = (-1).sp, fontWeight = reviewWeight(FontWeight.Black), color = accent, maxLines = 1)
                     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${mix.size} 首 · 每天更新", style = MaterialTheme.typography.bodyMedium, color = theme.onSurfaceVariant)
+                        Text("${mix.size} 首 · ${dailyMixSummary(mix.size)}", style = MaterialTheme.typography.bodyMedium, color = theme.onSurfaceVariant)
                         Icon(Icons.Rounded.ChevronRight, "查看今日混音", Modifier.size(20.dp), tint = theme.onSurfaceVariant)
                     }
                 }
-                FilledIconButton(onClick = hapticClick { play(mix.shuffled(), 0) }, modifier = Modifier.size(control),
+                FilledIconButton(onClick = hapticClick { shuffle(mix) }, modifier = Modifier.size(control),
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = button, contentColor = colors.onTertiaryContainer)) {
                     Icon(Icons.Rounded.Shuffle, "随机播放今日混音", Modifier.size(control * .43f))
                 }

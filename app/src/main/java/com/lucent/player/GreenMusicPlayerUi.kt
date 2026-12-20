@@ -930,7 +930,8 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                         if (lyricStyle == LyricStyle.PICTURE) {
                             PictureLyrics(track, lyric, lyricPosition, total, prefs, area, seek)
                         } else GreenMusicLyricPanel(lyric, lyricPosition, total, prefs, seek, area)
-                        if (!compact || lyricStyle != LyricStyle.CLASSIC)
+                        if (!compact || lyricStyle != LyricStyle.CLASSIC ||
+                            remember(rawLyric) { rawLyric.lines.any { it.translation.isNotBlank() } })
                             LyricToolbar(rawLyric, lyricPosition, prefs, compact, LocalOpenLyrics.current)
                     }
                 }
@@ -997,7 +998,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                         Icon(Icons.Rounded.Tune, "歌词设置")
                     }
                     IconButton(onClick = hapticClick { tool = MusicTool.SOUND }) {
-                        Icon(Icons.Rounded.Speed, "速度与音调")
+                        Icon(Icons.Rounded.Speed, "播放工具，速度、音调、音量和片段循环")
                     }
                     IconButton(onClick = hapticClick { showQueue = true }) {
                         Icon(Icons.Rounded.QueueMusic, "播放队列")

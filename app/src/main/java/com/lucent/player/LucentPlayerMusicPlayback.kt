@@ -37,11 +37,27 @@ internal fun musicPitchSemitones(pitch: Float): Int =
 internal fun Player.shouldPauseOnToggle(): Boolean =
     playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
 
+/** Activity lifecycle and in-app controls run on main. A background pause retires
+ * pending play requests without cancelling the connection shared with later taps. */
+internal class MusicPlayRequests {
+    private var generation = 0L
+
+    fun invalidate() { generation++ }
+
+    suspend fun <T> awaitReady(connect: suspend () -> T): T {
+        val requested = generation
+        val player = connect()
+        if (requested != generation) throw CancellationException("Playback paused while connecting")
+        return player
+    }
+}
+
 data class MusicPlaybackState(
     val songs: List<MusicTrack> = emptyList(), val index: Int = -1,
     val playing: Boolean = false, val loading: Boolean = false,
     val repeat: Int = Player.REPEAT_MODE_OFF, val shuffle: Boolean = false,
     val speed: Float = 1f, val error: String? = null,
+    val queueEditable: Boolean = false,
 ) { val current: MusicTrack? get() = songs.getOrNull(index) }
 
 /** A missing URL invalidates the queue. Only sidecars may change while Media3 owns the source. */
@@ -185,7 +201,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
                         connecting = null
                         positionJob?.cancel()
                         mutable.value = mutable.value.copy(
-                            playing = false, loading = false,
+                            playing = false, loading = false, queueEditable = false,
                             error = "播放服务连接中断，点击播放可重新连接",
                         )
                     }
@@ -213,12 +229,15 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
                         } catch (error: Exception) {
                             android.util.Log.e("LucentPlayerMusic", "MediaController event failed", error)
                             mutable.value = mutable.value.copy(
+                                queueEditable = false,
                                 error = "播放状态更新失败：" + (error.localizedMessage ?: "请重试"),
                             )
                         }
                     }
                     override fun onPlayerError(error: PlaybackException) {
-                        mutable.value = mutable.value.copy(error = error.localizedMessage ?: "无法播放此音频")
+                        if (controller !== player) return
+                        mutable.value = mutable.value.copy(queueEditable = false,
+                            error = error.localizedMessage ?: "无法播放此音频")
                     }
                 })
                 refresh(syncOrder = true)
@@ -237,7 +256,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
                                 controller = null
                                 connecting = null
                                 mutable.value = mutable.value.copy(
-                                    playing = false, loading = false,
+                                    playing = false, loading = false, queueEditable = false,
                                     error = "播放服务暂时不可用，请重试",
                                 )
                             }
@@ -249,7 +268,10 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
                 connecting = null
                 ready.complete(player)
             } catch (error: Exception) {
-                mutable.value = mutable.value.copy(error = "无法连接播放服务：" + error.message)
+                val failed = controller
+                controller = null
+                runCatching { failed?.release() }
+                mutable.value = mutable.value.copy(queueEditable = false, error = "无法连接播放服务：" + error.message)
                 connecting = null
                 ready.completeExceptionally(error)
             }
@@ -260,6 +282,10 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
         connect()
         return controller ?: requireNotNull(connecting).await()
     }
+
+    private val playRequests = MusicPlayRequests()
+    private suspend fun readyForPlayback() = playRequests.awaitReady(::ready)
+
     private fun refreshPosition() {
         val p = controller ?: return
         position.value = p.currentPosition.coerceAtLeast(0)
@@ -279,6 +305,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
             playing = p.shouldPauseOnToggle(),
             loading = p.playbackState == Player.STATE_BUFFERING,
             repeat = p.repeatMode, shuffle = p.shuffleModeEnabled, speed = p.playbackParameters.speed,
+            queueEditable = p.isConnected && p.musicQueueEditBlock() == null,
         )
         refreshPosition()
     }
@@ -316,7 +343,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
         if (start !in tracks.indices) return
         if (!readMediaAccess(app).audio) return
         require(tracks.all(::playable))
-        val p = ready()
+        val p = readyForPlayback()
         if (!readMediaAccess(app).audio) return
         // A second shuffle by Media3 could start partway through its own permutation.
         albumPlayOrder.forQueue(p, albumOrder, shuffleAll)
@@ -360,7 +387,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
         } catch (error: Exception) {
             android.util.Log.e("LucentPlayerMusic", "MediaController action failed: $action", error)
             mutable.value = mutable.value.copy(
-                loading = false,
+                loading = false, queueEditable = false,
                 error = "播放控制失败，请重试：" + (error.localizedMessage ?: error.javaClass.simpleName),
             )
             // Reconnect on the NEXT action instead of reusing a disconnected
@@ -373,7 +400,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
     }
 
     suspend fun toggle() = safeControl("toggle") {
-        val p = ready()
+        val p = readyForPlayback()
         if (p.shouldPauseOnToggle()) p.pause() else {
             if (p.playbackState == Player.STATE_ENDED) p.seekToDefaultPosition()
             if (p.playbackState == Player.STATE_IDLE) p.prepare()
@@ -383,14 +410,17 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
         refresh()
     }
     suspend fun pause() = safeControl("pause") { controller?.pause(); refresh() }
-    fun pauseForBackground() { scope.launch { pause() } }
+    fun pauseForBackground() {
+        playRequests.invalidate()
+        scope.launch { pause() }
+    }
     suspend fun seek(ms: Long) = safeControl("seek") {
-        val p = ready()
+        val p = readyForPlayback()
         p.seekTo(ms.coerceIn(0L, duration.value.coerceAtLeast(0L)))
         refreshPosition()
     }
     suspend fun next() = safeControl("next") {
-        val p = ready()
+        val p = readyForPlayback()
         if (p.mediaItemCount > 0) {
             p.switchTrack {
                 if (hasNextMediaItem()) seekToNextMediaItem() else seekTo(0, 0L)
@@ -399,7 +429,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
         }
     }
     suspend fun previous() = safeControl("previous") {
-        val p = ready()
+        val p = readyForPlayback()
         if (p.currentPosition > 3000L) p.seekTo(0L) else if (p.mediaItemCount > 0) {
             p.switchTrack {
                 if (hasPreviousMediaItem()) seekToPreviousMediaItem() else seekTo(mediaItemCount - 1, 0L)
@@ -408,7 +438,7 @@ class LucentPlayerMusicPlayback(private val app: AlbumApplication) {
         refresh(); updateMetadata()
     }
     suspend fun select(index: Int) = safeControl("select") {
-        val p = ready()
+        val p = readyForPlayback()
         if (index in 0 until p.mediaItemCount) {
             p.switchTrack { seekTo(index, 0L) }
             refresh(); updateMetadata()

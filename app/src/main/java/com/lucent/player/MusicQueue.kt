@@ -6,6 +6,23 @@ import androidx.media3.common.Player
 internal const val queueChangedMessage = "队列已变化，请重试"
 internal const val queuedNextMessage = "已设为下一首"
 
+// A paused queue can still be edited. A retained track after an error or at the end cannot.
+internal fun Player.musicQueueEditBlock(): String? = when {
+    playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED -> "请先播放一首歌曲"
+    !isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) -> queueChangedMessage
+    else -> null
+}
+
+private fun playNextModeBlock(waitingForEnd: Boolean, shuffle: Boolean, repeat: Int): String? = when {
+    waitingForEnd -> "定时将在本曲结束时暂停"
+    shuffle -> "请先关闭随机播放"
+    repeat == Player.REPEAT_MODE_ONE -> "请先关闭单曲循环"
+    else -> null
+}
+
+internal fun MusicPlaybackState.canOfferPlayNext(waitingForEnd: Boolean): Boolean =
+    current != null && queueEditable && playNextModeBlock(waitingForEnd, shuffle, repeat) == null
+
 /** Edit the queue in place so playback, focus and the current position are left alone. */
 internal fun Player.playNextInQueue(
     state: MusicPlaybackState,
@@ -14,15 +31,12 @@ internal fun Player.playNextInQueue(
     newItem: () -> MediaItem,
 ): String {
     val current = state.current ?: return "请先播放一首歌曲"
-    if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) return "请先播放一首歌曲"
-    if (waitingForEnd) return "定时将在本曲结束时暂停"
-    if (shuffleModeEnabled) return "请先关闭随机播放"
-    if (repeatMode == Player.REPEAT_MODE_ONE) return "请先关闭单曲循环"
+    musicQueueEditBlock()?.let { return it }
+    playNextModeBlock(waitingForEnd, shuffleModeEnabled, repeatMode)?.let { return it }
     val index = currentMediaItemIndex
     val count = mediaItemCount
-    if (index != state.index || count != state.songs.size || currentMediaItem?.mediaId != current.scopeId ||
-        !isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)
-    ) return queueChangedMessage
+    if (index != state.index || count != state.songs.size || currentMediaItem?.mediaId != current.scopeId)
+        return queueChangedMessage
 
     // A MediaStore row may have a new version since the queue was assembled.
     // Never add a second copy of that URI or move a stale row by index.

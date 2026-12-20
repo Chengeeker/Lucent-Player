@@ -34,6 +34,12 @@ internal class LyricOptions(context: Context) {
     private val storage = context.getSharedPreferences("lyricOptions", Context.MODE_PRIVATE)
     var style by mutableStateOf(LyricStyle.entries.find { it.name == storage.getString("style", null) } ?: LyricStyle.AUTO)
         private set
+    // Older picture-only preferences returned to immersive. Keep the raw choice
+    // thereafter so AUTO continues to follow the active player across restarts.
+    private var beforePicture = LyricStyle.entries.firstOrNull {
+        it != LyricStyle.PICTURE && it.name == storage.getString("beforePicture", null)
+    } ?: LyricStyle.IMMERSIVE
+    val pictureSwitchTarget get() = if (style == LyricStyle.PICTURE) beforePicture else LyricStyle.PICTURE
     var order by mutableStateOf(LyricOrder.entries.find { it.name == storage.getString("order", null) } ?: LyricOrder.LOCAL)
         private set
     var pronunciation by mutableStateOf(storage.getBoolean("pronunciation", true))
@@ -52,7 +58,16 @@ internal class LyricOptions(context: Context) {
         private set
     private var change by mutableIntStateOf(0)
 
-    fun setMode(value: LyricStyle) { style = value; storage.edit().putString("style", value.name).apply() }
+    fun setMode(value: LyricStyle) {
+        if (style == value) return
+        val editor = storage.edit().putString("style", value.name)
+        if (value == LyricStyle.PICTURE) {
+            beforePicture = style
+            editor.putString("beforePicture", beforePicture.name)
+        }
+        editor.apply()
+        style = value
+    }
     fun choose(value: LyricOrder) { order = value; storage.edit().putString("order", value.name).apply() }
     fun usePronunciation(value: Boolean) { pronunciation = value; storage.edit().putBoolean("pronunciation", value).apply() }
     fun useHarmony(value: Boolean) { harmony = value; storage.edit().putBoolean("harmony", value).apply() }

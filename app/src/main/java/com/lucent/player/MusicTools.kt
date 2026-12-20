@@ -29,7 +29,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 internal enum class MusicTool(val title: String) {
-    TIMER("睡眠定时"), SOUND("速度与音调"), LYRICS("歌词设置")
+    TIMER("睡眠定时"), SOUND("播放工具"), LYRICS("歌词设置")
 }
 
 // Keep the source timestamps intact, including any embedded LRC offset.
@@ -229,16 +229,18 @@ private fun LoopControls(music: LucentPlayerMusicPlayback, tools: LocalPlaybackT
     }
 }
 
+internal fun lyricOffsetLabel(offsetMs: Int): String {
+    if (offsetMs == 0) return "同步"
+    val seconds = kotlin.math.abs(offsetMs) / 1000f
+    return (if (offsetMs > 0) "提前" else "延后") + " $seconds 秒"
+}
+
 @Composable
 internal fun LyricOffsetSetting(prefs: AlbumPreferences) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-        MusicAdjustment("全局歌词校时", prefs.musicLyricOffsetMs / 100, -50..50, {
-            when {
-                it == 0 -> "同步"
-                it > 0 -> "提前 ${it / 10f} 秒"
-                else -> "延后 ${-it / 10f} 秒"
-            }
-        }, onReset = { prefs.updateMusicLyricOffsetMs(0) }) { prefs.updateMusicLyricOffsetMs(it * 100) }
+        // Keep sub-step offsets from older preferences readable and resettable.
+        MusicAdjustment("全局歌词时间", prefs.musicLyricOffsetMs, -5000..5000, ::lyricOffsetLabel,
+            onReset = { prefs.updateMusicLyricOffsetMs(0) }, step = 100, onChange = prefs::updateMusicLyricOffsetMs)
     }
 }
 

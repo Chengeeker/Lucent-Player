@@ -453,7 +453,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     }
     val musicDismissed = canPlayMusic && musicState.current != null && (miniDismissed || !prefs.musicMiniPlayer)
     val currentMusicId = if (canPlayMusic && !locked) musicState.current?.scopeId else null
-    val showPlayNext = currentMusicId != null && prefs.musicShowPlayNext
+    val showPlayNext = currentMusicId != null && prefs.musicShowPlayNext &&
+        musicState.canOfferPlayNext(music.sleepTimer?.waitingForEnd == true)
     val predictive = Build.VERSION.SDK_INT >= 34 && prefs.predictive && LocalLucentStyle.current.motion
     BackHandler(enabled = selecting && gallery == null && routes.size == 1) { selecting = false; selected.clear() }
     val canPageBack = !selecting && gallery == null && routes.size > 1
@@ -491,7 +492,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
         Box(Modifier.fillMaxSize()
             .then(if (!locked && (gallery != null || properties != null)) Modifier.clearAndSetSemantics { } else Modifier)
             .recordBackdrop(miniBackdrop)) {
-        PageStack(routes.toList()) { route ->
+        CompositionLocalProvider(LocalSettingsMiniVisible provides miniVisible) {
+            PageStack(routes.toList()) { route ->
             when (route.name) {
                 "root" -> {
                     if (readableMedia.isEmpty()) MediaPermissionPage(requestEnabledAccess, ::openPermissionSettings) { open("settings") }
@@ -542,7 +544,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                          },
                         onAudio = { tracks, start -> playSongs(tracks, start, albumOrder = false) })
                 }
-                "settings" -> SettingsHome(prefs, lock, ::back, ::open)
+                "settings" -> SettingsHome(prefs, lock, ::back, ::open,
+                    if (pureMusic && canPlayMusic) entries else emptyList())
                 "library" -> LibrarySettingsPage(prefs, access, ::back,
                     requestEnabledAccess, ::openPermissionSettings, { open("mediaTypes") }) { kind -> open("folders:${kind.key}") }
                 "mediaTypes" -> MediaTypesPage(prefs, ::back) { message = it }
@@ -558,6 +561,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                 else -> MediaKind.entries.firstOrNull { route.name == "folders:${it.key}" }?.let { kind ->
                     FolderRulesPage(prefs, kind, locked, ::back) { message = it }
                 }
+            }
             }
         }
         }
@@ -1134,7 +1138,7 @@ private fun BrowsePage(location: LibraryLocation, library: MediaLibrary, prefs: 
                                     if (selecting) {
                                         Icon(if (item.url in selected) Icons.Outlined.CheckCircle
                                             else Icons.Outlined.RadioButtonUnchecked, "播放或选择")
-                                    } else if (showPlayNext) {
+                                    } else if (showPlayNext && musicTrack.scopeId != currentMusicId) {
                                         IconButton(onClick = {
                                             if (path == location) {
                                                 audioTapTick()

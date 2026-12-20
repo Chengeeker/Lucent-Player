@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -26,10 +27,17 @@ import dev.chengeeker.lucent.LucentIcon
 import dev.chengeeker.lucent.lucentClick
 import dev.chengeeker.lucent.review.reviewWeight
 
+internal fun canReplaceSuggestions(newest: List<MusicTrack>, picks: List<MusicTrack>): Boolean {
+    if (picks.size < 2 || newest.size <= picks.size) return false
+    val shown = picks.mapTo(hashSetOf()) { it.url }
+    // songSuggestions rotates only the first 40 entries, including any duplicate URLs.
+    return newest.asSequence().take(40).any { it.url !in shown }
+}
+
 @Composable
 internal fun MusicSuggestions(
     music: LucentPlayerMusicPlayback, picks: List<MusicTrack>, play: (List<MusicTrack>, Int) -> Unit,
-    open: () -> Unit, refresh: () -> Unit,
+    open: () -> Unit, refresh: () -> Unit, canReplace: Boolean,
 ) {
     if (picks.isEmpty()) return
     val colors = MaterialTheme.colorScheme
@@ -41,7 +49,9 @@ internal fun MusicSuggestions(
             if (picks.size > 1) {
                 var turns by remember { mutableIntStateOf(0) }
                 val angle by animateFloatAsState(turns * 360f, tween(if (motion) 350 else 0), label = "refresh-mix")
-                LucentIcon(Icons.Outlined.Refresh, "换一组推荐", Modifier.graphicsLayer { rotationZ = angle }) {
+                LucentIcon(if (canReplace) Icons.Outlined.Refresh else Icons.Outlined.SwapHoriz,
+                    if (canReplace) "换一组推荐" else "调整推荐顺序",
+                    Modifier.graphicsLayer { rotationZ = angle }) {
                     turns++
                     refresh()
                 }

@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -41,7 +42,7 @@ internal fun MusicCollectionGrid(
     searching: Boolean, query: String, pending: Boolean, error: String?, retry: () -> Unit,
     currentId: String?, showPlayNext: Boolean, selecting: Boolean, selected: List<String>,
     onSelect: (String) -> Unit, onAudio: (List<MusicTrack>, Int) -> Unit,
-    onPlayAlbum: (List<MusicTrack>) -> Unit, openGroup: (String) -> Unit,
+    onPlayAlbum: (List<MusicTrack>) -> Unit, onShuffle: (List<MusicTrack>) -> Unit, openGroup: (String) -> Unit,
 ) {
     if (groups == null && tracks.isEmpty() && error == null) {
         when {
@@ -50,9 +51,11 @@ internal fun MusicCollectionGrid(
             searching -> MusicBrowserMessage("没有匹配的歌曲", "试试更短的关键词或其他写法。")
             section == MusicSection.FAVORITES -> MusicBrowserMessage("还没有收藏", "轻点歌曲旁的爱心，就能在这里找到它。")
             section == MusicSection.RECENT || group?.key == HISTORY_KEY ->
-                MusicBrowserMessage("暂无播放记录", "开启音乐专属模式后，听过的歌曲会显示在这里。")
+                MusicBrowserMessage("暂无播放记录", if (prefs.recentSongs.isEmpty()) "这里会显示最近听过的 100 首歌曲。"
+                    else "最近听过的歌曲不在当前曲库中。")
             group?.key == TOP_KEY -> MusicBrowserMessage("还没有常听的歌曲",
-                "在音乐专属模式中，听满 30 秒会记一次。不到 1 分钟的歌曲，听满一半就会记一次。")
+                if (prefs.playCounts.isEmpty()) "听满 30 秒记一次。不到 1 分钟的歌曲，听满一半记一次。"
+                else "有播放次数的歌曲不在当前曲库中。")
             else -> MusicBrowserMessage("没有可用的歌曲", "请检查媒体库中的文件夹规则。", onRefresh = retry)
         }
         return
@@ -75,11 +78,11 @@ internal fun MusicCollectionGrid(
                 Column {
                     if (error != null) MusicScanError(error, retry)
                     if (group != null && tracks.isNotEmpty() && group.key != HISTORY_KEY && group.key != TOP_KEY) {
-                        MusicGroupHeading(group, music, onAudio, onPlayAlbum, selecting)
+                        MusicGroupHeading(group, music, onAudio, onPlayAlbum, onShuffle, selecting)
                     } else if (groups == null && tracks.isNotEmpty()) {
                         MusicQueueActions(
                             tracks, prefs, if (group?.key == HISTORY_KEY) MusicSection.RECENT else section,
-                            searching && query.isEmpty(), group?.key == TOP_KEY, selecting, onAudio,
+                            searching && query.isEmpty(), group?.key == TOP_KEY, selecting, onShuffle,
                         )
                     } else if (groups != null) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -137,7 +140,7 @@ internal fun MusicScanError(error: String, retry: () -> Unit) {
 @Composable
 private fun MusicGroupHeading(
     group: MusicGroup, music: LucentPlayerMusicPlayback, play: (List<MusicTrack>, Int) -> Unit,
-    playAlbum: (List<MusicTrack>) -> Unit, selecting: Boolean,
+    playAlbum: (List<MusicTrack>) -> Unit, shuffle: (List<MusicTrack>) -> Unit, selecting: Boolean,
 ) {
     val artist = group.key.startsWith("artist:")
     val subtitle = if (artist || group.key.startsWith("genre:") || group.key.startsWith("year:"))
@@ -157,7 +160,7 @@ private fun MusicGroupHeading(
                     Icon(Icons.Rounded.PlayArrow, "播放全部", Modifier.size(30.dp))
                 }
                 Spacer(Modifier.width(8.dp))
-                FilledTonalIconButton(onClick = hapticClick { play(group.tracks.shuffled(), 0) },
+                FilledTonalIconButton(onClick = hapticClick { shuffle(group.tracks) },
                     modifier = Modifier.size(54.dp)) { Icon(Icons.Rounded.Shuffle, "随机播放") }
             }
         }
@@ -167,38 +170,45 @@ private fun MusicGroupHeading(
 @Composable
 private fun MusicQueueActions(
     tracks: List<MusicTrack>, prefs: AlbumPreferences, section: MusicSection?, recentSearch: Boolean,
-    top: Boolean, selecting: Boolean, play: (List<MusicTrack>, Int) -> Unit,
+    top: Boolean, selecting: Boolean, shuffle: (List<MusicTrack>) -> Unit,
 ) {
-    var clearing by remember { mutableStateOf(false) }
+    var clearing by remember(top, section, recentSearch) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(if (recentSearch) "最近播放" else "${tracks.size} 首", Modifier.weight(1f).padding(start = 6.dp),
             style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (!selecting) {
             FilledTonalButton(
-                onClick = hapticClick { play(tracks.shuffled(), 0) },
+                onClick = hapticClick { shuffle(tracks) },
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 Icon(Icons.Rounded.Shuffle, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("随机播放")
             }
-            if (top) {
-                LucentIcon(Icons.Outlined.History, "清空播放次数") { clearing = true }
-            } else if (section == MusicSection.RECENT || recentSearch) {
-                LucentIcon(Icons.Outlined.History, "清空最近播放") { clearing = true }
+            if (top || section == MusicSection.RECENT || recentSearch) {
+                TextButton(onClick = hapticClick { clearing = true },
+                    modifier = Modifier.heightIn(min = 48.dp).semantics {
+                        contentDescription = if (top) "清空播放次数" else "清空最近播放"
+                    }) { Text("清空") }
             } else if (section != null) MusicSortMenu(prefs)
         }
     }
-    if (clearing) ReviewAlertDialog(
-        onDismissRequest = { clearing = false },
+    if (clearing) ClearMusicHistoryDialog(prefs, top) { clearing = false }
+}
+
+@Composable
+internal fun ClearMusicHistoryDialog(prefs: AlbumPreferences, top: Boolean, dismiss: () -> Unit) {
+    if (LocalLyricsLocked.current) return
+    ReviewAlertDialog(
+        onDismissRequest = dismiss,
         title = { Text(if (top) "清空播放次数？" else "清空最近播放？") },
         text = { Text(if (top) "清除本机所有歌曲的播放次数，保留最近播放和收藏。"
             else "只清除本机的最近播放，播放次数、歌曲文件、收藏和当前队列会保留。") },
         confirmButton = { LucentAction("清空", {
             if (top) prefs.clearPlayCounts() else prefs.clearRecentSongs()
-            clearing = false
+            dismiss()
         }, primary = false) },
-        dismissButton = { LucentAction("取消", { clearing = false }, primary = false) },
+        dismissButton = { LucentAction("取消", dismiss, primary = false) },
     )
 }
 
@@ -268,7 +278,7 @@ private fun MusicSongRow(
                 if (checked) "已选" else "未选", Modifier.padding(12.dp))
         } else {
             FavoriteSongButton(track, prefs)
-            if (showPlayNext) IconButton(onClick = hapticClick {
+            if (showPlayNext && !current) IconButton(onClick = hapticClick {
                 Toast.makeText(context, music.playNext(track), Toast.LENGTH_SHORT).show()
             }) { Icon(Icons.AutoMirrored.Outlined.PlaylistPlay, "下一首播放，${track.title}") }
         }

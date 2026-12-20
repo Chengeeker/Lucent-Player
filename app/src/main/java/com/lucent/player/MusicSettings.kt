@@ -12,6 +12,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -21,9 +22,11 @@ internal fun musicSettingsBottomPadding(miniVisible: Boolean) =
     28.dp + selectionBarClearance(miniVisible)
 
 internal enum class MusicPlayerEntry(val mini: Boolean, val expand: Boolean, val label: String, val description: String) {
-    MINI(true, false, "显示迷你播放器", "留在当前页面继续选歌"),
-    EXPAND(true, true, "展开播放页", "收起后显示迷你播放器"),
-    FULL(false, true, "只用完整播放页", "收起后不显示迷你播放器");
+    MINI(true, false, "留在当前页", "在底部显示迷你播放器"),
+    EXPAND(true, true, "打开播放页", "返回后显示迷你播放器"),
+    FULL(false, true, "只用完整播放页", "返回后不显示迷你播放器");
+
+    val summary get() = "$label，$description"
 
     companion object {
         // Older versions retained the expand preference even when the mini-player was disabled.
@@ -59,34 +62,39 @@ internal fun MusicSettingsPage(
 ) {
     MusicPreferences("音乐播放器", miniVisible, onBack) {
         MusicGroup("播放", Icons.Outlined.Headphones) {
-            LucentToggle("后台播放", prefs.musicKeepBackground, prefs::updateMusicKeepBackground)
+            LucentToggle("后台播放", prefs.musicKeepBackground, prefs::updateMusicKeepBackground,
+                "锁屏或切换应用后继续播放")
             LucentToggle("划掉应用时暂停", prefs.musicStopOnTaskRemoved, prefs::updateMusicStopOnTaskRemoved,
-                "同时取消睡眠定时")
-            LucentToggle("跳过静音", prefs.musicSkipSilence, prefs::updateMusicSkipSilence)
+                "从最近任务划掉时也会取消睡眠定时")
+            LucentToggle("跳过静音", prefs.musicSkipSilence, prefs::updateMusicSkipSilence,
+                "略过歌曲中的静音片段")
         }
         MusicGroup("播放页", Icons.Outlined.Album) {
-            LucentToggle("播放时保持亮屏", prefs.musicKeepScreenOn, prefs::updateMusicKeepScreenOn)
+            LucentToggle("播放页保持亮屏", prefs.musicKeepScreenOn, prefs::updateMusicKeepScreenOn,
+                "暂停或收起播放页后恢复系统设置")
             val entry = MusicPlayerEntry.from(prefs.musicMiniPlayer, prefs.musicOpenPlayer)
-            MusicChoice("点歌时", entry, MusicPlayerEntry.entries.map { LucentChoice(it, it.label, it.description) }) {
-                if (it != entry) prefs.updateMusicPlayerEntry(it.mini, it.expand)
+            MusicChoice("点歌后的界面", entry, MusicPlayerEntry.entries.map { LucentChoice(it, it.label, it.description) },
+                summary = entry.summary) {
+                prefs.updateMusicPlayerEntry(it.mini, it.expand)
             }
             LucentRow("歌词设置", onClick = onLyrics)
         }
         LucentCard {
             MusicDisclosure("外观与歌曲列表", if (prefs.musicMiniPlayer)
-                "封面、进度条、迷你播放器和列表选项" else "封面、进度条、歌曲标题和下一首按钮") {
-                LucentToggle("用文件名作标题", prefs.musicListFilename, prefs::updateMusicListFilename)
-                LucentToggle("显示「下一首播放」", prefs.musicShowPlayNext, prefs::updateMusicShowPlayNext)
-                MusicChoice("封面形状", prefs.musicRoundCover,
+                "歌曲列表、封面、进度条与迷你播放器" else "歌曲列表、封面与进度条") {
+                LucentToggle("列表用文件名代替歌名", prefs.musicListFilename, prefs::updateMusicListFilename)
+                LucentToggle("显示「下一首播放」按钮", prefs.musicShowPlayNext, prefs::updateMusicShowPlayNext,
+                    "仅在可以安排下一首时显示在歌曲旁")
+                MusicChoice("播放页封面", prefs.musicRoundCover,
                     listOf(LucentChoice(false, "圆角方形"), LucentChoice(true, "圆形")),
-                    prefs::updateMusicRoundCover)
-                MusicChoice("进度条", prefs.musicProgressWavy,
+                    onSelect = prefs::updateMusicRoundCover)
+                MusicChoice("播放页进度条", prefs.musicProgressWavy,
                     listOf(LucentChoice(false, "直线"), LucentChoice(true, "波浪线")),
-                    prefs::updateMusicProgressWavy)
+                    onSelect = prefs::updateMusicProgressWavy)
                 if (prefs.musicMiniPlayer) {
-                    MusicChoice("迷你播放器收起后恢复", prefs.musicMiniRecovery,
+                    MusicChoice("下滑隐藏迷你播放器后", prefs.musicMiniRecovery,
                         MiniPlayerRecovery.entries.map { LucentChoice(it, it.label, it.description) },
-                        prefs::updateMusicMiniRecovery)
+                        summary = prefs.musicMiniRecovery.label, onSelect = prefs::updateMusicMiniRecovery)
                 }
             }
         }
@@ -98,41 +106,80 @@ internal fun LyricSettingsPage(prefs: AlbumPreferences, miniVisible: Boolean, on
     MusicPreferences("歌词设置", miniVisible, onBack) { MusicLyricSettings(prefs) }
 }
 
+// Only offer controls which the source can actually supply. Inspect the original
+// lyrics so switching an option off never hides the way to turn it back on.
+internal enum class LyricExtra(val label: String) {
+    COLOR("歌词配色"), INTERLUDE("前奏与间奏进度"), PHONETIC("注音与音译"),
+    HARMONY("和声歌词"), ANNOTATIONS("段落、演唱者与乐谱提示")
+}
+
+internal fun LyricDisplayFeatures.extras() = buildList {
+    if (hasAccent) add(LyricExtra.COLOR)
+    if (hasInterlude) add(LyricExtra.INTERLUDE)
+    if (hasPronunciation) add(LyricExtra.PHONETIC)
+    if (hasHarmony) add(LyricExtra.HARMONY)
+    if (hasAnnotations) add(LyricExtra.ANNOTATIONS)
+}
+
+internal fun lyricFontSizes(current: Int) =
+    (listOf(16, 18, 20, 24, 28, 32, 36, 40) + current).distinct().sorted().map { LucentChoice(it, "$it sp") }
+
+internal fun lyricWeights(current: Int): List<LucentChoice<Int>> {
+    // Keep any previously selected weight available while offering a few readable presets.
+    val presets = mapOf(300 to "细", 400 to "常规", 600 to "半粗", 700 to "粗", 900 to "特粗")
+    return (presets.keys + current).sorted().map { LucentChoice(it, presets[it] ?: "自定（$it）") }
+}
+
 // The player sheet and the settings route expose exactly the same options.
 @Composable
 internal fun MusicLyricSettings(prefs: AlbumPreferences) {
     val options = prefs.lyricOptions
     val style = options.style.resolved(prefs.pureMusic)
+    val music = (LocalContext.current.applicationContext as AlbumApplication).music
+    val raw by music.lyrics.collectAsState()
+    val extras = remember(raw) { raw.displayFeatures().extras() }
     MusicGroup("歌词显示", Icons.Outlined.Lyrics) {
         LucentToggle("封面下显示歌词", prefs.musicCoverLyrics, prefs::updateMusicCoverLyrics)
-        LucentToggle("显示译文", prefs.musicShowTranslation, prefs::updateMusicShowTranslation)
-        MusicChoice("字号", prefs.musicLyricsFontSize,
-            listOf(16, 18, 20, 24, 28, 32, 36, 40).map { LucentChoice(it, "$it sp") },
-            prefs::updateMusicLyricsFontSize)
+        MusicChoice("歌词字号", prefs.musicLyricsFontSize, lyricFontSizes(prefs.musicLyricsFontSize),
+            onSelect = prefs::updateMusicLyricsFontSize)
         MusicChoice("逐字高亮", prefs.musicLyricKaraoke,
             MusicKaraokeMode.entries.map { LucentChoice(it, it.label, it.description) },
-            prefs::updateMusicLyricKaraoke)
+            onSelect = prefs::updateMusicLyricKaraoke)
         LyricSourceSettings(prefs)
     }
     LucentCard {
-        MusicDisclosure("排版与效果", if (style == LyricStyle.PICTURE) "字重、多彩歌词和间奏进度"
-            else "字重、对齐、行间淡化和多彩歌词") {
-            if (style != LyricStyle.PICTURE) {
+        val weight: @Composable () -> Unit = {
+            MusicChoice("歌词粗细", prefs.musicLyricsWeight, lyricWeights(prefs.musicLyricsWeight),
+                onSelect = prefs::updateMusicLyricsWeight)
+        }
+        if (style == LyricStyle.PICTURE) {
+            weight()
+        } else {
+            MusicDisclosure("歌词排版", "对齐方式、行间淡化与文字粗细") {
                 if (style == LyricStyle.IMMERSIVE)
                     LucentToggle("居中对齐", options.centered, options::useCenter)
                 else LucentToggle("居中对齐", prefs.musicLyricsCenter, prefs::updateMusicLyricsCenter)
                 LucentToggle("淡化其他行", prefs.musicLyricsBlur, prefs::updateMusicLyricsBlur)
+                weight()
             }
-            LucentToggle("多彩歌词", options.color, options::useColor, "使用歌词配色或按演唱者区分颜色")
-            LucentToggle("间奏进度", options.interlude, options::useInterlude)
-            MusicChoice("字重", prefs.musicLyricsWeight,
-                (100..900 step 100).map { LucentChoice(it, it.toString()) },
-                prefs::updateMusicLyricsWeight)
         }
-        MusicDisclosure("歌词标注", "注音、和声、演唱者与乐谱提示") {
-            LucentToggle("注音与音译", options.pronunciation, options::usePronunciation)
-            LucentToggle("和声歌词", options.harmony, options::useHarmony)
-            LucentToggle("段落、演唱者与乐谱提示", options.annotations, options::useAnnotations)
+        if (extras.isNotEmpty()) {
+            MusicDisclosure("歌词附加内容", extras.joinToString("、") { it.label }) {
+                Text("只列出当前歌曲支持的内容，选择也适用于其他歌曲。",
+                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                for (extra in extras) key(extra) {
+                    when (extra) {
+                        LyricExtra.COLOR -> LucentToggle(extra.label, options.color, options::useColor,
+                            "按歌词标记或演唱者区分颜色")
+                        LyricExtra.INTERLUDE -> LucentToggle(extra.label, options.interlude, options::useInterlude,
+                            "歌词间隔至少 4 秒且空间足够时显示")
+                        LyricExtra.PHONETIC -> LucentToggle(extra.label, options.pronunciation, options::usePronunciation)
+                        LyricExtra.HARMONY -> LucentToggle(extra.label, options.harmony, options::useHarmony)
+                        LyricExtra.ANNOTATIONS -> LucentToggle(extra.label, options.annotations, options::useAnnotations)
+                    }
+                }
+            }
         }
         LyricExtraSettings(prefs)
     }
@@ -169,14 +216,14 @@ internal fun MusicGroup(title: String, icon: ImageVector, content: @Composable C
 
 @Composable
 internal fun <T> MusicChoice(
-    title: String, value: T, options: List<LucentChoice<T>>, onSelect: (T) -> Unit,
+    title: String, value: T, options: List<LucentChoice<T>>, summary: String? = null, onSelect: (T) -> Unit,
 ) {
     var choosing by rememberSaveable(title) { mutableStateOf(false) }
     val label = lucentSelectedChoice(value, options)?.label ?: "请选择"
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // In a narrow pane or at large font scales, let the value wrap below the title.
-        if (maxWidth < 252.dp * LocalDensity.current.fontScale) {
-            LucentRow(title, label, onClick = { choosing = true })
+        if (summary != null || maxWidth < 252.dp * LocalDensity.current.fontScale) {
+            LucentRow(title, summary ?: label, onClick = { choosing = true })
         } else {
             LucentRow(title, onClick = { choosing = true }) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -195,7 +242,7 @@ internal fun <T> MusicChoice(
                     .verticalScroll(rememberScrollState()).selectableGroup()) {
                     options.forEach { option ->
                         LucentOptionRow(option.label, option.value == value, option.description) {
-                            onSelect(option.value)
+                            if (option.value != value) onSelect(option.value)
                             choosing = false
                         }
                     }
