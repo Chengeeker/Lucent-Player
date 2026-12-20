@@ -671,7 +671,7 @@ private fun GreenMusicLyricPanel(
         ) {
             itemsIndexed(lyric.lines) { i, line ->
                 val selected = i == current && singing
-                val tint = lyricAccent(line, options.color, immersive)
+                val tint = lyric.lyricAccent(line, options.color, immersive)
                 val alpha by animateFloatAsState(
                     if (selected) 1f else if (prefs.musicLyricsBlur && immersive) .37f else if (prefs.musicLyricsBlur) .48f else .65f,
                     animationSpec = tween(if (prefs.style.motion) 280 else 0, easing = CubicBezierEasing(.645f,.045f,.355f,1f)),
@@ -707,10 +707,10 @@ private fun GreenMusicLyricPanel(
                         weight = if (selected) prefs.musicLyricsWeight
                             else (prefs.musicLyricsWeight - 100).coerceAtLeast(100),
                         center = centered,
-                        base = if (selected && words.isEmpty() && options.color && line.marks.singer.isNotBlank())
+                        base = if (selected && words.isEmpty() && options.color && line.marks.hasAccent)
                             tint else MaterialTheme.colorScheme.onSurface,
                         accent = tint,
-                        complete = if (immersive && line.marks.color == null && line.marks.singer.isBlank())
+                        complete = if (immersive && !line.marks.hasAccent)
                             MaterialTheme.colorScheme.onSurface else tint,
                     )
                     if (options.harmony && line.marks.harmony.isNotBlank()) Text(line.marks.harmony,
