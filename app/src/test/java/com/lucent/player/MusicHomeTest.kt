@@ -41,6 +41,18 @@ class MusicHomeTest {
         assertEquals(only.toSet(), songSuggestions(only + only.first().copy(version = "2"), day, 1).toSet())
     }
 
+    @Test fun refreshingInterleavesUnevenAlbumsAndReusesOnlyUnavoidableTracks() {
+        for (n in 8..40) {
+            val library = List(n) { song(it, "专辑${it / 5}") }
+            for (round in 0..10) {
+                val current = songSuggestions(library, day, round)
+                val next = songSuggestions(library, day, round + 1)
+                assertEquals(maxOf(0, 16 - n), current.intersect(next.toSet()).size)
+                assertNotEquals(current, next)
+            }
+        }
+    }
+
     @Test fun eachHomeShortcutReturnsToHomeAndCannotShadowACatalogKey() {
         val navigation = MusicNavigation(MusicDestination.HOME)
         val keys = listOf(MIX_KEY, SUGGESTIONS_KEY, HISTORY_KEY, TOP_KEY, ADDED_KEY)
