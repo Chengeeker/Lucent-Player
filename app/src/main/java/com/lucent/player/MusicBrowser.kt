@@ -69,7 +69,8 @@ internal fun MusicModeBar(navigation: MusicNavigation, selecting: Boolean, onAct
     // Lucent's 56 dp capsule has one label line below its icons. Keep all three
     // characters of 文件夹 visible without changing the scale of any page or preference.
     val density = LocalDensity.current
-    val limit = if (LocalConfiguration.current.screenWidthDp < 320) 1.25f else 1.5f
+    // The solid bar also has 4 dp of padding on each edge, leaving just 24 dp for text.
+    val limit = if (style.glass && LocalConfiguration.current.screenWidthDp >= 320) 1.5f else 1.25f
     val barDensity = remember(density, limit) {
         if (density.fontScale <= limit) density else Density(density.density, limit)
     }
@@ -295,7 +296,7 @@ internal fun MusicBrowser(
                     favorites = { navigation.library(MusicSection.FAVORITES) },
                     restore = onRestoreMusic.takeIf { musicDismissed }, settings = onSettings,
                 ) else MusicBrowserHeader(
-                    title = group?.title ?: if (homeChild) screen.section!!.label
+                    title = group?.title ?: if (homeChild) screen.section.label
                         else screen.destination.label,
                     back = if (screen.detail != null || homeChild) navigation::back else null,
                     onSearch = if (screen.detail == null && !homeChild) navigation::startSearch else null,
