@@ -25,6 +25,7 @@ import androidx.test.core.app.ApplicationProvider
 import dev.chengeeker.lucent.*
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -93,10 +94,14 @@ class MusicToolPanelTest {
     }
 
     @Test fun collapsingExtrasClosesTheGapAboveTheNextSettingWithoutAnEmptyAnimation() {
+        // Watch every measured height rather than sampling a paused test clock.
+        // A disappearing child inside animateContentSize would leave intermediate
+        // empty heights before the following setting returned to its original top.
+        val heights = mutableListOf<Int>()
         ui.setContent {
             CompositionLocalProvider(LocalLucentStyle provides LucentStyle(motion = true)) {
                 MaterialTheme {
-                    Column {
+                    Column(Modifier.wrapContentHeight(Alignment.Top).onSizeChanged { heights += it.height }) {
                         MusicDisclosure("歌词附加内容", "注音与和声") {
                             repeat(3) { LucentRow("歌词项 $it") }
                         }
@@ -105,22 +110,20 @@ class MusicToolPanelTest {
                 }
             }
         }
-        val header = ui.onNodeWithText("歌词附加内容")
         fun nextTop() = ui.onNodeWithText("歌词时间与来源").fetchSemanticsNode().boundsInRoot.top
         val before = nextTop()
-        header.performClick()
+        val closed = ui.runOnIdle { heights.last() }
+        ui.onNodeWithText("歌词附加内容").performClick()
         ui.onNodeWithText("歌词项 2").assertIsDisplayed()
-        ui.mainClock.autoAdvance = false
-        try {
-            // Start the clock at the actual collapse action, excluding touch dispatch.
-            ui.onNode(hasStateDescription("已展开")).performSemanticsAction(SemanticsActions.Collapse)
-            ui.mainClock.advanceTimeBy(48L)
-            ui.onNode(hasStateDescription("已收起")).assertExists()
-            ui.onNodeWithText("歌词项 2").assertDoesNotExist()
-            assertEquals(before, nextTop(), .5f)
-        } finally {
-            ui.mainClock.autoAdvance = true
+        ui.runOnIdle {
+            assertTrue(heights.last() > closed)
+            heights.clear()
         }
+        ui.onNode(hasStateDescription("已展开")).performSemanticsAction(SemanticsActions.Collapse)
+        ui.onNode(hasStateDescription("已收起")).assertExists()
+        ui.onNodeWithText("歌词项 2").assertDoesNotExist()
+        assertEquals(before, nextTop(), .5f)
+        ui.runOnIdle { assertEquals(listOf(closed), heights) }
     }
 
     @Test fun restoredExtrasKeepTheirHeightAndTheExistingScrollPosition() {
