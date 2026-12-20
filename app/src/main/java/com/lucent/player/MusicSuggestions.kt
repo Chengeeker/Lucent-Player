@@ -48,9 +48,10 @@ internal fun MusicSuggestions(
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val gap = (maxWidth / 24).coerceIn(6.dp, 16.dp)
-            val cell = (maxWidth - gap * 4) / 5
-            val wide = if (picks.size >= 3) cell * 2 + gap else (maxWidth - gap * picks.size) / (picks.size + 1)
+            val width = maxWidth
+            val gap = (width / 24).coerceIn(6.dp, 16.dp)
+            val cell = (width - gap * 4) / 5
+            val wide = if (picks.size >= 3) cell * 2 + gap else (width - gap * picks.size) / (picks.size + 1)
             val shape = RoundedCornerShape(19)
             val size = with(LocalDensity.current) { (wide * .36f).toSp() }
             @Composable fun cover(index: Int, side: Dp) {
@@ -86,7 +87,7 @@ internal fun MusicSuggestions(
                 if (remaining == 1) {
                     RecentSong(rememberMusicRow(music, picks.last()), Modifier.fillMaxWidth()) { play(picks, 3) }
                 } else if (remaining > 1) {
-                    val side = (maxWidth - gap * (remaining - 1)) / remaining
+                    val side = (width - gap * (remaining - 1)) / remaining
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                         repeat(remaining) { cover(it + 3, side) }
                     }
