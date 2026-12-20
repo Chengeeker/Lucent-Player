@@ -852,7 +852,13 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
     val dual = useLandscapePlayer(safeWidth, safeHeight)
     val rich = lyricStyle != LyricStyle.CLASSIC && (dual || showLyrics)
     val scheme = remember(artworkScheme, rich) { if (rich) immersiveLyricScheme(artworkScheme) else artworkScheme }
-    MaterialTheme(colorScheme = scheme) {
+    val barTone = LocalPlayerBarTone.current
+    val darkSurface = scheme.surface.luminance() < .5f
+    DisposableEffect(barTone, expanded, darkSurface) {
+        if (expanded) barTone?.value = darkSurface
+        onDispose { if (expanded) barTone?.value = null }
+    }
+    PlayerTheme(scheme) {
     val gradient = Brush.verticalGradient(listOf(
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = .46f)
             .compositeOver(MaterialTheme.colorScheme.surface),
