@@ -20,6 +20,14 @@ class MusicCatalogTest {
         return MusicCatalog(visible.pages.getValue("music"), items, LibrarySort(AlbumSort.NAME, false))
     }
 
+    @Test fun artistArtworkSearchHasADistinctAndBoundedSetOfReleases() {
+        val songs = (1..24).map { MusicTrack("$it", "v1", "$it.mp3", album = "专辑${it / 3}") }
+        assertEquals(listOf("1", "3", "6"), artistArtworkCandidates(songs).map { it.url })
+        assertEquals(1, artistArtworkCandidates(songs.map { it.copy(albumArtUri = "album:one") }).size)
+        assertEquals(3, artistArtworkCandidates(songs.map { it.copy(album = "") }).size)
+        assertTrue(artistArtworkCandidates(emptyList()).isEmpty())
+    }
+
     @Test fun mixIsStableAcrossResortsHasDistinctArtistsFirstAndRotatesOnTheLocalDay() {
         val tracks = catalog((1..90).map { entry(it, artist = "歌手${it % 8}") }).tracks
         val today = dailyMix(tracks, day)

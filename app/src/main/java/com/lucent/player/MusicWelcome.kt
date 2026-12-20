@@ -48,18 +48,24 @@ internal fun MusicHomeHeader(
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center) {
         val colors = MaterialTheme.colorScheme
-        val available = maxWidth - 196.dp
-        val typeSize = with(LocalDensity.current) { (available / 6.6f).toSp().value.coerceIn(14f, 24f).sp }
+        val density = LocalDensity.current
+        // On narrow phones use the free space next to Search before shortening the title.
+        val shift = if (restore == null && maxWidth - 196.dp < with(density) { 16.sp.toDp() * 6.8f }) 24.dp else 0.dp
+        val available = (maxWidth - 196.dp + shift * 2).coerceAtLeast(48.dp)
+        val compactTitle = available < with(density) { 12.sp.toDp() * 6.8f }
+        val typeSize = with(density) {
+            (available / if (compactTitle) 3.7f else 6.8f).toSp().value.coerceIn(11f, 24f).sp
+        }
         Row(Modifier.align(Alignment.CenterStart)) {
             LucentIcon(Icons.Outlined.Search, "搜索音乐", onClick = search)
             if (restore != null) LucentIcon(Icons.Outlined.LibraryMusic, "重新打开音乐播放器", onClick = restore)
         }
         Text(
             buildAnnotatedString {
-                append("Lucent ")
-                withStyle(SpanStyle(color = colors.primary)) { append("Player") }
+                append("Lucent")
+                if (!compactTitle) withStyle(SpanStyle(color = colors.primary)) { append(" Player") }
             },
-            modifier = Modifier.widthIn(max = available.coerceAtLeast(48.dp)).semantics { heading() },
+            modifier = Modifier.offset(x = -shift).widthIn(max = available).semantics { heading() },
             fontWeight = reviewWeight(FontWeight.Medium), color = colors.onSurface,
             fontSize = typeSize, lineHeight = typeSize * 1.25f, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )

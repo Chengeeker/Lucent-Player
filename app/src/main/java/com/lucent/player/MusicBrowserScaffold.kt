@@ -3,6 +3,8 @@ package com.lucent.player
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -13,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -22,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import dev.chengeeker.lucent.LocalBackdrop
 import dev.chengeeker.lucent.LucentBackdrop
 import dev.chengeeker.lucent.LucentHeaderSurface
+import dev.chengeeker.lucent.LucentTokens
 import dev.chengeeker.lucent.review.GalleryPhotoMenu
 import dev.chengeeker.lucent.review.GalleryPhotoMenuItem
 import dev.chengeeker.lucent.review.LocalContentTop
@@ -87,9 +91,14 @@ internal fun MusicBrowserScaffold(
                             if (sort.descending) "降序" else "升序")
                     })) { prefs.updateLibrarySort(LibraryTab.MUSIC, mode) }
                 }
+                // Song rows and the solid menu use the same container color. Separate the
+                // floating menu from them without changing the selected glass material.
+                val shape = RoundedCornerShape(LucentTokens.cardRadius)
                 GalleryPhotoMenu(
                     menu, items, topInsets = WindowInsets(0), bottomInsets = WindowInsets(bottom = bottom),
                     anchorTopOffset = musicSortMenuTop(anchor, safeTop, maxHeight - bottom),
+                    surfaceModifier = Modifier.shadow(10.dp, shape, clip = false)
+                        .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .10f), shape),
                     onDismiss = { menu.targetState = false },
                     onSelect = { action -> menu.targetState = false; action() }, paneLabel = "排序方式",
                 )

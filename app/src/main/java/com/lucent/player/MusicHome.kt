@@ -130,7 +130,7 @@ internal fun MusicHome(
             item(key = "artists") {
                 MusicShelf("歌手", padding, { openSection(MusicSection.ARTISTS) }) {
                     items(library.artists.take(16), key = { it.key }) { artist ->
-                        MusicTile(rememberMusicRow(music, artist.tracks.first()), artist.title, artist.subtitle,
+                        MusicTile(rememberGroupCover(music, artist), artist.title, artist.subtitle,
                             Modifier.width(tile)) { openGroup(artist.key) }
                     }
                 }

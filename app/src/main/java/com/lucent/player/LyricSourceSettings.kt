@@ -199,6 +199,7 @@ internal fun SongLyricDialog(
     val offsetLabel = if (offset == 0) "同步" else (if (offset > 0) "提前 " else "延后 ") +
         "${kotlin.math.abs(offset) / 1000f} 秒"
     ReviewAlertDialog(
+        fitKeyboard = true,
         onDismissRequest = { if (!busy) { if (editing != null) editing = null else close() } },
         title = { Text(if (editor == null) "本曲歌词" else "编辑歌词") },
         text = {

@@ -29,6 +29,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import dev.chengeeker.lucent.review.ReviewAlertDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -292,7 +293,7 @@ private fun PhotoNameDialog(
 ) {
     var value by draft
     val name = validate(value)
-    AlertDialog(onDismissRequest = dismiss, title = { Text(title) },
+    ReviewAlertDialog(onDismissRequest = dismiss, fitKeyboard = true, title = { Text(title) },
         text = {
             val focus = rememberEditorFocus(autofocus.value) { autofocus.value = false }
             OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().focusRequester(focus),
