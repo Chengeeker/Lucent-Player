@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -36,9 +35,11 @@ fun PageStack(routes: List<ReviewRoute>, content: @Composable (ReviewRoute) -> U
     SideEffect { routes.forEach { if (it !in mounted) mounted.add(it) } }
     val host = LocalLifecycleOwner.current
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
-    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
-        val width = constraints.maxWidth.toFloat()
-        mounted.toList().forEach { route -> key(route.key) {
+    // A pushed route must participate in hit testing on the first recomposition,
+    // without waiting for a second layout pass. Keep outgoing routes for their exit.
+    val pages = mounted.toList() + routes.filterNot { it in mounted }
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        pages.forEach { route -> key(route.key) {
             val live = route.key in liveKeys
             val active = live && route.key == liveKeys.lastOrNull()
             val offset = remember { Animatable(if (!motion || route.name == "root") 0f else 1f) }
@@ -66,14 +67,14 @@ fun PageStack(routes: List<ReviewRoute>, content: @Composable (ReviewRoute) -> U
                 if (!motion) underneathOffset.snapTo(target)
                 else underneathOffset.animateTo(target, tween(280, easing = CubicBezierEasing(.215f, .61f, .355f, 1f)))
             }
-            Box(Modifier.fillMaxSize().graphicsLayer { translationX = (offset.value + underneathOffset.value) * width * direction }
+            Box(Modifier.fillMaxSize().graphicsLayer { translationX = (offset.value + underneathOffset.value) * size.width * direction }
                 .then(if (active) Modifier else Modifier.clearAndSetSemantics {})) {
                 CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalPageActive provides active, LocalReviewRoute provides route) { content(route) }
                 // Hit testing happens on down. A sibling above the content keeps a new
                 // press off both moving pages, without taking over an existing gesture
                 // or hiding the active page from accessibility. On pop the departing
                 // page stays mounted above the newly active page until it slides out.
-                if (!active || route.backProgress != null || (motion && (mounted.lastOrNull() !== route || moving))) {
+                if (!active || route.backProgress != null || (motion && (pages.lastOrNull() !== route || moving))) {
                     Box(Modifier.matchParentSize().pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) awaitPointerEvent().changes.forEach { it.consume() }

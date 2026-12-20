@@ -93,6 +93,31 @@ private val metaTag = Regex("""(?i)^\[(ti|ar|al|by|au|length|re|ve|offset|awlrc|
 private val mark = Regex("""[\[<](\d{1,5}):(\d{1,2})(?:[.:](\d{1,6}))?[\]>]""")
 private val shift = Regex("""(?i)\[offset:\s*([+-]?\d{1,8})]""")
 
+// The painter indexes words in the cleaned text. Remove only the exact source ranges
+// that were consumed by the heading, voice or chords, even when a tag spans two words.
+private fun lyricWordsForDisplay(
+    words: List<MusicLyricWord>, line: String, verse: String, content: String,
+): List<MusicLyricWord> {
+    if (words.size !in 1..512 || words.sumOf { it.text.length } > 4096) return emptyList()
+    val source = words.joinToString("") { it.text }
+    if (source == content) return words
+    val trimmed = source.trim()
+    if (trimmed != line && trimmed != content) return emptyList()
+    val body = if (trimmed == line) verse else content
+    val start = source.indexOfFirst { !it.isWhitespace() } + trimmed.length - body.length
+    val keep = BooleanArray(source.length) { it in start until (start + body.length) }
+    if (body != content) for (tag in chord.findAll(body)) {
+        for (i in tag.range) keep[start + i] = false
+    }
+    val first = source.indices.firstOrNull { keep[it] && !source[it].isWhitespace() } ?: return emptyList()
+    val last = source.indices.last { keep[it] && !source[it].isWhitespace() }
+    var cursor = 0
+    return words.mapNotNull { word ->
+        val token = word.text.filter { val i = cursor++; i in first..last && keep[i] }
+        if (token.isEmpty()) null else word.copy(text = token)
+    }
+}
+
 internal fun lyricLine(
     timeMs: Long, raw: String, endMs: Long? = null, words: List<MusicLyricWord> = emptyList(),
     marks: LyricMarks = LyricMarks.Empty, translation: String = "",
@@ -111,11 +136,13 @@ internal fun lyricLine(
         singer = voice?.groupValues?.get(1) ?: marks.singer, chords = chords.ifBlank { marks.chords },
     )
     val until = endMs?.takeIf { it in (timeMs + 1)..MAX_LYRIC_SPAN }
-    val good = words.size in 1..512 && words.first().timeMs >= timeMs &&
-        words.zipWithNext().all { (a,b) -> a.timeMs <= b.timeMs } &&
-        words.all { it.timeMs <= (until ?: MAX_LYRIC_SPAN) && (it.endMs == null || it.endMs >= it.timeMs) } &&
-        words.joinToString("") { it.text } == content
-    return MusicLyricLine(timeMs, content, translation.take(1024), if (good) words else emptyList(), until, notes)
+    val tokens = lyricWordsForDisplay(words, line, text, content)
+    val limit = until ?: MAX_LYRIC_SPAN
+    val good = tokens.isNotEmpty() && tokens.first().timeMs >= timeMs &&
+        tokens.zipWithNext().all { (a,b) -> a.timeMs <= b.timeMs } &&
+        tokens.all { it.timeMs <= limit && (it.endMs == null || it.endMs in it.timeMs..limit) } &&
+        tokens.joinToString("") { it.text } == content
+    return MusicLyricLine(timeMs, content, translation.take(1024), if (good) tokens else emptyList(), until, notes)
 }
 
 internal fun timedLyrics(rows: List<MusicLyricLine>, credits: List<String> = emptyList()): MusicLyrics {
@@ -134,18 +161,31 @@ internal fun timedLyrics(rows: List<MusicLyricLine>, credits: List<String> = emp
     return MusicLyrics(lines, credits = credits.distinct().take(32))
 }
 
-internal fun MusicLyrics.withCompanion(other: MusicLyrics, pronunciation: Boolean = false): MusicLyrics {
-    if (!isTimed || !other.hasText) return this
+private fun MusicLyrics.companionTexts(other: MusicLyrics): List<String> {
+    if (!isTimed || !other.hasText) return emptyList()
     val byTime = other.lines.associateBy { it.timeMs }
     val plainLines = if (other.isTimed) emptyList() else other.plain.lines().filter { it.isNotBlank() }
-    return copy(lines = lines.mapIndexed { index, row ->
+    if (!other.isTimed && plainLines.size != lines.size) return emptyList()
+    return lines.mapIndexed { index, row ->
         val line = byTime[row.timeMs]
         val text = if (line != null) line.text.takeUnless { it == row.text } ?: line.translation
-            else if (plainLines.size == lines.size) plainLines[index].trim() else ""
+            else plainLines.getOrNull(index)?.trim().orEmpty()
+        text.takeUnless { it == row.text }.orEmpty().take(1024)
+    }
+}
+
+internal fun canMatchLyricCompanion(main: MusicLyrics, other: MusicLyrics): Boolean =
+    main.companionTexts(other).any { it.isNotBlank() }
+
+internal fun MusicLyrics.withCompanion(other: MusicLyrics, pronunciation: Boolean = false): MusicLyrics {
+    val matches = companionTexts(other)
+    if (matches.none { it.isNotBlank() }) return this
+    return copy(lines = lines.mapIndexed { index, row ->
+        val text = matches[index]
         when {
-            text.isBlank() || text == row.text -> row
-            pronunciation -> row.copy(marks = row.marks.copy(pronunciation = text.take(1024)))
-            else -> row.copy(translation = text.take(1024))
+            text.isBlank() -> row
+            pronunciation -> row.copy(marks = row.marks.copy(pronunciation = text))
+            else -> row.copy(translation = text)
         }
     })
 }
@@ -174,7 +214,11 @@ private fun parseLrc(input: String): MusicLyrics {
         }
         val tags = mark.findAll(row).take(514).toList()
         if (tags.isEmpty()) {
-            if (heading.matches(row)) { section = row.trim('[', ']'); continue }
+            if (heading.matches(row)) {
+                if (lines.isEmpty()) plain.add(row)
+                section = row.trim('[', ']')
+                continue
+            }
             if (lines.isEmpty()) plain.add(row)
             else if (!row.startsWith('[')) {
                 for (index in lastStart until lines.size) {
@@ -225,18 +269,45 @@ private fun parseLrc(input: String): MusicLyrics {
 }
 
 private fun parseChordBook(input: String): MusicLyrics {
-    val directives = Regex("""^\{([^}:]+)(?::([^}]+))?}$""")
-    val rows = input.lineSequence().take(MAX_LYRIC_LINES).mapNotNull { row ->
-        val directive = directives.matchEntire(row.trim())
-        when {
-            directive != null -> when (directive.groupValues[1].lowercase()) {
-                "start_of_chorus", "soc" -> "副歌"
-                "start_of_verse", "sov", "start_of_bridge" -> directive.groupValues[2].ifBlank { "主歌" }
-                "title", "t", "artist", "subtitle", "comment", "c" -> directive.groupValues[2].trim()
-                else -> null
+    val directives = Regex("""^\{([^}:]+)(?::([^}]*))?\}$""")
+    val rows = mutableListOf<String>()
+    val credits = linkedSetOf<String>()
+    for (source in input.lineSequence().take(MAX_LYRIC_LINES)) {
+        val row = source.take(4096).trimEnd()
+        val directive = directives.matchEntire(row.trimStart())
+        if (directive != null) {
+            val name = directive.groupValues[1].trim().lowercase()
+            val value = directive.groupValues[2].trim()
+            val heading = when (name) {
+                "start_of_chorus", "soc", "chorus" -> "副歌"
+                "start_of_verse", "sov" -> "主歌"
+                "start_of_bridge", "sob" -> "过渡"
+                "start_of_intro" -> "前奏"
+                "start_of_interlude" -> "间奏"
+                "start_of_outro" -> "尾奏"
+                else -> ""
             }
-            else -> row.take(1024)
+            when {
+                heading.isNotEmpty() -> rows.add("[" + value.ifBlank { heading } + "]")
+                name in setOf("title", "t", "artist", "subtitle", "st", "album", "composer", "lyricist") -> {
+                    if (value.isNotEmpty()) {
+                        rows += value
+                        if (credits.size < 32) credits += value.take(180)
+                    }
+                }
+                name in setOf("comment", "c", "comment_italic", "ci", "comment_box", "cb") -> rows += value
+            }
+            continue
         }
-    }.toList()
-    return MusicLyrics(plain = rows.joinToString("\n").trim().take(128 * 1024))
+        // A separate chord line keeps the verse legible in proportional fonts, without
+        // inventing a time axis or dropping a chord-only instrumental passage.
+        val symbols = chord.findAll(row).joinToString("  ") { it.value }
+        if (symbols.isBlank()) rows.add(row)
+        else {
+            rows += symbols
+            val words = chord.replace(row, "").trim()
+            if (words.isNotBlank()) rows += words
+        }
+    }
+    return MusicLyrics(plain = rows.joinToString("\n").trim().take(128 * 1024), credits = credits.toList())
 }

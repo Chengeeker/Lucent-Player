@@ -8,6 +8,36 @@ import org.junit.Test
 class StructuredLyricsTest {
     private fun parse(file: String, text: String) = parseLyricFile(text.trimIndent().toByteArray(), file)
 
+    @Test fun disablingTranslationCannotHideAnOrdinaryWrappedSubtitle() {
+        val wrapped = listOf(
+            "a.srt" to "00:00:01,000 --> 00:00:03,000\nWe walk\ninto the light",
+            "a.vtt" to "WEBVTT\n\n00:01.000 --> 00:03.000\nWe walk<br>into the light",
+            "a.ass" to "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,We walk\\Ninto the light",
+            "a.mpl2" to "[10][30]We walk|into the light",
+        )
+        for ((file, text) in wrapped) {
+            val lyric = parse(file, text)
+            assertEquals("We walk\ninto the light", lyric.forDisplay(false).lines.single().text)
+            assertEquals("", lyric.lines.single().translation)
+        }
+        val zh = parse("a.srt", "00:00:01,000 --> 00:00:03,000\n大海\n与天空\nSea and sky")
+        assertEquals("大海\n与天空", zh.forDisplay(false).lines.single().text)
+        assertEquals("Sea and sky", zh.lines.single().translation)
+    }
+
+    @Test fun explicitLanguageTagsDistinguishTranslationsUsingTheSameScript() {
+        val samples = listOf(
+            "a.vtt" to "WEBVTT\n\n00:01.000 --> 00:02.000\n<lang en>Sea</lang>\n<lang fr>Mer</lang>",
+            "a.smi" to "<SAMI><BODY><SYNC Start=1000><P Class=en>Sea<P Class=fr>Mer</BODY></SAMI>",
+            "a.srt" to "00:00:01,000 --> 00:00:02,000\nSea\n[Translation] Mer",
+        )
+        for ((name, source) in samples) {
+            val lyric = parse(name, source)
+            assertEquals("Sea", lyric.lines.single().text)
+            assertEquals("Mer", lyric.lines.single().translation)
+            assertEquals("", lyric.forDisplay(false).lines.single().translation)
+        }
+    }
     @Test fun ttmlKeepsWordsVoiceColorSectionHarmonyAndIndependentLanguages() {
         val xml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"

@@ -5,6 +5,54 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LyricTextTest {
+    @Test fun cleaningSpeakerHeadingsAndChordsPreservesOriginalSyllableTimes() {
+        val lyric = parseLyricText(
+            "[00:01] [副歌] 女：<00:01.20>[Am]风<00:01.65>[G]声 <00:02.10>",
+        )
+        val line = lyric.lines.single()
+        assertEquals("风声", line.text)
+        assertEquals("女", line.marks.singer)
+        assertEquals("副歌", line.marks.section)
+        assertEquals("Am  G", line.marks.chords)
+        assertEquals(listOf(MusicLyricWord("风", 1200, 1650), MusicLyricWord("声", 1650, 2100)),
+            musicKaraokeWords(lyric.lines, 0, 4000, MusicKaraokeMode.TIMED))
+        val split = parseLyricText("[00:01]A: [A<00:01.2>m]Sea <00:01.6>wind<00:02>").lines.single()
+        assertEquals("Sea wind", split.text)
+        assertEquals(listOf("Sea ", "wind"), split.words.map { it.text })
+        assertEquals(listOf(1200L, 1600L), split.words.map { it.timeMs })
+    }
+
+    @Test fun invalidWordEndsAndUnrelatedWordsCannotPaintPastTheirLine() {
+        assertTrue(lyricLine(1000, "风", 2000, listOf(MusicLyricWord("风", 1100, 2300)))!!.words.isEmpty())
+        assertTrue(lyricLine(1000, "风", 2000, listOf(MusicLyricWord("另", 1100, 1300)))!!.words.isEmpty())
+    }
+
+    @Test fun companionValidationAgreesWithMatchingBeforeImport() {
+        val original = parseLyricText("[00:01]风\n[00:03]声")
+        assertFalse(canMatchLyricCompanion(parseLyricText("风\n声"), parseLyricText("A\nB")))
+        for (source in listOf("", "wind", "风\n声", "[00:02]wind", "[00:01]风")) {
+            val other = parseLyricText(source)
+            assertFalse(canMatchLyricCompanion(original, other))
+            assertSame(original, original.withCompanion(other))
+        }
+        for (source in listOf("wind\nsound", "[00:01]wind", "[00:01]风\n[00:01]wind")) {
+            val other = parseLyricText(source)
+            assertTrue(canMatchLyricCompanion(original, other))
+            assertEquals("wind", original.withCompanion(other).lines.first().translation)
+        }
+    }
+
+    @Test fun chordBookHasReadableChordsAndVersesWithoutFictitiousTimes() {
+        val sheet = "{title: River}\n{artist: 舟}\n{start_of_verse: 主歌 1}\n[Am]风[G]声\n{eov}\n{soc}\n[C/G][F]\n{eoc}"
+        for (ext in listOf("chordpro", "chopro", "cho", "crd", "pro", "chord")) {
+            val result = parseLyricFile(sheet.toByteArray(), "song.$ext")
+            assertFalse(result.isTimed)
+            assertEquals(listOf("River", "舟"), result.credits)
+            assertEquals("River\n舟\n[主歌 1]\n[Am]  [G]\n风声\n[副歌]\n[C/G]  [F]", result.plain)
+        }
+        assertEquals("[副歌]\n海浪", parseLyricText("[副歌]\n海浪").plain)
+    }
+
     @Test fun enhancedLrcAppliesOffsetToEveryWordAndTheClosingTimestamp() {
         val line = parseLyricFile(
             "[offset:125]\n[00:01.2]<00:01.20>归<00:01.540>来<00:02.000>".toByteArray(),

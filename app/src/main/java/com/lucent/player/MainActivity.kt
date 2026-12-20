@@ -154,7 +154,7 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     var message by remember { mutableStateOf<String?>(null) }
     val music = remember(app) { app.music }
     val musicState by music.state.collectAsState()
-    var musicExpanded by remember { mutableStateOf(false) }
+    var musicExpanded by rememberSaveable { mutableStateOf(false) }
     var playRequest by remember { mutableStateOf<Job?>(null) }
     // Session-only: swiping the bar down hides UI but does not stop MediaSession.
     var miniDismissed by rememberSaveable { mutableStateOf(false) }
@@ -166,6 +166,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     // (or a conscious tap on the top-bar action / new music file) may undo it.
     LaunchedEffect(musicState.current?.scopeId, musicState.playing, prefs.musicMiniRecovery) {
         val currentTrack = musicState.current?.scopeId
+        // A saved fullscreen flag can outlive the in-process queue after process death.
+        if (currentTrack == null) musicExpanded = false
         val switched = observedMusicTrack != null && currentTrack != null &&
             observedMusicTrack != currentTrack
         val resumed = !observedMusicPlaying && musicState.playing && currentTrack != null
@@ -300,10 +302,10 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
                 gallery = null; galleryCurrentIndex = null; galleryPrepareReturn = null
             }
         }
-        val queued = music.state.value.songs
-        if (queued.isNotEmpty()) {
-            val available = view.pages[LibraryTab.MUSIC.page].orEmpty().asSequence().map { it.url }.toHashSet()
-            if (queued.any { it.url !in available }) {
+        if (music.state.value.songs.isNotEmpty()) {
+            val visible = view.pages[LibraryTab.MUSIC.page].orEmpty()
+            val available = withContext(Dispatchers.Default) { visible.associateBy { it.url } }
+            if (!canPlayMusic || !music.syncQueueLyrics(available)) {
                 playRequest?.cancel()
                 music.stop(clear = true)
             }

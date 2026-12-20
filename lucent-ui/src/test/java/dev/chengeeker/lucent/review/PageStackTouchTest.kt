@@ -63,13 +63,16 @@ class PageStackTouchTest {
             }
         }
         ui.mainClock.autoAdvance = false
+        ui.waitForIdle()
     }
 
     private fun tap(x: Float = .5f) {
         host.performTouchInput {
             down(Offset(width * x, center.y))
+            advanceEventTime(24)
             up()
         }
+        ui.waitForIdle()
     }
 
     @Test fun secondTapOnSameRowCannotToggleNewSettingOrReopenExposedPage() {
