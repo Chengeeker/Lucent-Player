@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import dev.chengeeker.lucent.LocalLucentStyle
 import dev.chengeeker.lucent.review.hapticClick
 import dev.chengeeker.lucent.review.reviewWeight
 import kotlinx.coroutines.launch
@@ -162,6 +163,14 @@ private fun currentLyric(lyrics: MusicLyrics, now: Long, fallback: String): Stri
 
 internal fun showCoverLyrics(enabled: Boolean, pureMusic: Boolean, lyrics: MusicLyrics): Boolean =
     enabled && (!pureMusic || lyrics.hasText)
+
+/** Reserve the first loading slot, then hold the last settled layout across track changes. */
+internal fun reserveCoverLyrics(
+    enabled: Boolean, loading: Boolean, resolved: Boolean, previous: Boolean?,
+): Boolean = enabled && (if (loading) previous ?: true else resolved)
+
+internal fun playerCoverSize(available: Dp, previewFraction: Float): Dp =
+    androidx.compose.ui.unit.lerp(available, minOf(available, 320.dp), previewFraction)
 
 /** Compact mini-player: no progress rail; only metadata and playback actions. */
 internal val miniPlayerCompactRowHeight = 58.dp
@@ -1029,13 +1038,17 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                     album = {
                         // Keep this node mounted even while lyrics are displayed.
                         // Decoding the cover again on return caused a brief placeholder flash.
-                        // Avoid repeating the artist in a second, empty lyric area in music mode.
-                        // A track change briefly clears the previous lyrics. Preserve only the slot
-                        // height until the new read completes so the cover does not bounce twice.
                         val resolved = showCoverLyrics(prefs.musicCoverLyrics, prefs.pureMusic, lyric)
-                        var lastPreview by remember(prefs.musicCoverLyrics, prefs.pureMusic) { mutableStateOf(resolved) }
+                        var lastPreview by remember(prefs.musicCoverLyrics, prefs.pureMusic) { mutableStateOf<Boolean?>(null) }
                         if (!loadingLyrics) SideEffect { lastPreview = resolved }
-                        val preview = if (loadingLyrics) lastPreview else resolved
+                        val preview = reserveCoverLyrics(prefs.musicCoverLyrics, loadingLyrics, resolved, lastPreview)
+                        // Move the cover's size limit and the space below it together so the
+                        // shared cover never jumps to a new endpoint when the lyric read finishes.
+                        val target = if (preview) 1f else 0f
+                        val previewFraction = if (prefs.pureMusic && prefs.musicCoverLyrics && LocalLucentStyle.current.motion)
+                            animateFloatAsState(target, tween(200), label = "cover-lyric-space").value
+                        else target
+                        val previewHeight = (if (compactPortrait) 76.dp else 112.dp) * previewFraction
                         Column(Modifier.fillMaxSize(),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp),
@@ -1043,12 +1056,12 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                                 BoxWithConstraints(Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center) {
                                     val available = minOf(maxWidth, maxHeight).coerceAtLeast(1.dp)
-                                    val coverSize = if (preview) minOf(available, 320.dp) else available
+                                    val coverSize = playerCoverSize(available, previewFraction)
                                     artwork(coverSize, Modifier.clickable(onClick = hapticClick { showLyrics = true }))
                                 }
                             }
                             // Reserve a stable height for both languages as the active line changes.
-                            if (preview) Box(Modifier.fillMaxWidth().height(if (compactPortrait) 76.dp else 112.dp),
+                            if (preview) Box(Modifier.fillMaxWidth().height(previewHeight),
                                 contentAlignment = Alignment.Center) {
                                 Column(Modifier.fillMaxWidth().then(controls)
                                     .clickable(onClick = hapticClick { showLyrics = true })
@@ -1069,7 +1082,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                                             maxLines = if (compactPortrait) 1 else 2, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
-                            }
+                            } else if (previewFraction > 0f) Spacer(Modifier.height(previewHeight))
                         }
                     },
                     lyrics = { lyricsPanel() },

@@ -150,10 +150,7 @@ internal fun lyricLine(
 
 // Cleaning tags and validating timestamps must happen before splitting. The
 // painter uses UTF-16 positions in the cleaned original, never the translation.
-private fun MusicLyricLine.separateTranslation(nextTime: Long?): MusicLyricLine {
-    val pair = splitBilingualLyric(text) ?: return this
-    // A separately authored translation is stronger evidence than a script change.
-    if (translation.isNotBlank() && translation.trim() != pair.translation) return this
+private fun MusicLyricLine.separateTranslation(pair: BilingualLyric, nextTime: Long?): MusicLyricLine {
     var cursor = 0
     val kept = words.mapNotNull { word ->
         val start = cursor
@@ -175,10 +172,31 @@ private fun MusicLyricLine.separateTranslation(nextTime: Long?): MusicLyricLine 
 
 internal fun timedLyrics(rows: List<MusicLyricLine>, credits: List<String> = emptyList()): MusicLyrics {
     val groups = rows.take(MAX_LYRIC_LINES).sortedBy { it.timeMs }.groupBy { it.timeMs }.values.toList()
+    val pattern = BilingualPattern()
+    val candidates = groups.map { group ->
+        val first = group.first()
+        val companion = first.translation.takeIf { it.isNotBlank() } ?: group.firstOrNull {
+            it.text != first.text && (it.marks.singer.isEmpty() || it.marks.singer == first.marks.singer)
+        }?.text
+        val pair = splitBilingualLyric(first.text)
+        val candidate = when {
+            pair == null || first.hasSungChinese(pair) -> null
+            companion == null -> pair
+            companion == pair.translation || companion == pair.original -> pair.copy(explicit = true)
+            // Already translated by the author. The primary may itself be mixed.
+            else -> null
+        }
+        pattern.observe(candidate?.original ?: first.text.takeIf {
+            companion != null && isAuthoredBilingualPair(it, companion)
+        })
+        candidate
+    }
     val lines = groups.mapIndexed { index, group ->
         val first = group.first()
         val nextTime = groups.getOrNull(index + 1)?.first()?.timeMs
-        val lead = first.separateTranslation(nextTime)
+        val pair = candidates[index]
+        val lead = if (pair != null && (pair.explicit || pattern.consistent))
+            first.separateTranslation(pair, nextTime) else first
         if (group.size == 1) return@mapIndexed lead
         val (voices, other) = group.drop(1).filter { it.text != first.text }.partition {
             it.marks.singer.isNotEmpty() && it.marks.singer != lead.marks.singer
@@ -186,8 +204,12 @@ internal fun timedLyrics(rows: List<MusicLyricLine>, credits: List<String> = emp
         val harmony = (listOf(lead.marks.harmony) + voices.map { "${it.marks.singer} · ${it.text}" })
             .filter(String::isNotBlank).distinct().joinToString(" / ").take(1024)
         val translated = (listOf(lead.translation) + other.map {
-            val row = it.separateTranslation(nextTime)
-            if (row.text == lead.text) row.translation else it.text
+            val repeated = splitBilingualLyric(it.text)
+            when {
+                it.text == lead.text -> it.translation
+                repeated?.original == lead.text -> repeated.translation
+                else -> it.text
+            }
         }).filter(String::isNotBlank)
             .distinct().joinToString(" / ").take(1024)
         lead.copy(translation = translated, marks = lead.marks.copy(harmony = harmony))
@@ -198,6 +220,17 @@ internal fun timedLyrics(rows: List<MusicLyricLine>, credits: List<String> = emp
 private fun MusicLyrics.companionTexts(other: MusicLyrics): List<String> {
     if (!isTimed || !other.hasText) return emptyList()
     val byTime = other.lines.associateBy { it.timeMs }
+    if (!other.isTimed && other.plainTranslationRows.isNotEmpty()) {
+        // A bilingual TXT has two display rows per cue. Never pair it by row
+        // number alone, since an unmatched original would be shown as a translation.
+        val rows = other.plain.lines()
+        val originals = rows.indices.filterNot { it in other.plainTranslationRows }
+        if (originals.size != lines.size || originals.indices.any { rows[originals[it]].trim() != lines[it].text })
+            return emptyList()
+        return originals.map { i ->
+            if (i + 1 in other.plainTranslationRows) rows.getOrNull(i + 1).orEmpty().trim().take(1024) else ""
+        }
+    }
     val plainLines = if (other.isTimed) emptyList() else other.plain.lines().filter { it.isNotBlank() }
     if (!other.isTimed && plainLines.size != lines.size) return emptyList()
     return lines.mapIndexed { index, row ->
@@ -231,38 +264,56 @@ internal fun MusicLyrics.withCompanion(
 internal fun untimedLyrics(
     rows: List<String>, credits: List<String>, authored: Map<Int, String> = emptyMap(),
 ): MusicLyrics {
-    val result = mutableListOf<String>()
-    val translations = mutableSetOf<Int>()
+    val pattern = BilingualPattern()
+    val pairs = mutableMapOf<Int, BilingualLyric>()
+    val consumesNext = mutableSetOf<Int>()
     var chars = 0
-    var i = 0
-    while (i < rows.size && chars < 128 * 1024) {
-        val row = rows[i++]
+    var limit = 0
+    while (limit < rows.size && chars < 128 * 1024) {
+        val i = limit++
+        val row = rows[i]
         chars += row.length + 1
-        val translation = authored[i - 1]
+        val translation = authored[i]
         if (translation != null) {
-            result += row
-            translations += result.size
-            result += translation
             chars += translation.length + 1
+            pattern.observe(row.takeIf { isAuthoredBilingualPair(it, translation) })
             continue
         }
-        val pair = splitBilingualLyric(row)
-        if (pair != null) {
-            result += pair.original
-            translations += result.size
-            result += pair.translation
-        } else {
-            result += row
-            // Recognize consecutive foreign/Chinese rows only in that order.
-            if (i in authored) continue
-            val next = rows.getOrNull(i) ?: continue
-            val adjacent = splitBilingualLyric("$row\n$next") ?: continue
-            if (adjacent.original != row.trim() || adjacent.translation != next.trim()) continue
-            translations += result.size
-            result += next
-            chars += next.length + 1
-            i++
+        if (row.isBlank() || heading.matches(row)) continue
+        val next = rows.getOrNull(limit)?.takeUnless { limit in authored }
+        val inline = splitBilingualLyric(row)
+        val pair = when {
+            inline != null && inline.translation == next -> inline.copy(explicit = true)
+            inline != null || next == null -> inline
+            // Two adjacent plain rows are weak evidence, even though the
+            // temporary separator looks like a hard break to the tokenizer.
+            else -> splitBilingualLyric("$row\n$next")?.takeIf {
+                it.original == row && it.translation == next
+            }?.copy(explicit = false)
         }
+        pattern.observe(pair?.original)
+        if (pair != null) {
+            pairs[i] = pair
+            if (next != null && next == pair.translation) {
+                consumesNext += i
+                chars += next.length + 1
+                limit++
+            }
+        }
+    }
+    val result = mutableListOf<String>()
+    val translations = mutableSetOf<Int>()
+    var i = 0
+    while (i < limit) {
+        val pair = pairs[i]?.takeIf { it.explicit || pattern.consistent }
+        result += pair?.original ?: rows[i]
+        val translation = authored[i] ?: pair?.translation
+        if (translation != null) {
+            translations += result.size
+            result += translation
+            if (i in consumesNext) i++
+        }
+        i++
     }
     val plain = result.joinToString("\n").take(128 * 1024)
     return MusicLyrics(plain = plain, credits = credits, plainTranslationRows = translations)

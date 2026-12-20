@@ -119,7 +119,8 @@ internal class PlayerExpansion(
     fun request(open: Boolean, origin: PlayerOpenOrigin = PlayerOpenOrigin.MINI) {
         settle?.cancel()
         isDragging = false
-        openingFromBrowser = open && origin == PlayerOpenOrigin.BROWSER
+        // An early Back must retrace the same path, including the initial fade.
+        if (open) openingFromBrowser = origin == PlayerOpenOrigin.BROWSER
         if (target != open) {
             target = open
             onTarget(open)
