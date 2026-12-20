@@ -121,14 +121,16 @@ internal fun LyricDisplayFeatures.extras() = buildList {
     if (hasAnnotations) add(LyricExtra.ANNOTATIONS)
 }
 
-internal fun lyricFontSizes(current: Int) =
-    (listOf(16, 18, 20, 24, 28, 32, 36, 40) + current).distinct().sorted().map { LucentChoice(it, "$it sp") }
+internal val lyricSizePresets = setOf(16, 18, 20, 24, 28, 32, 36, 40)
+internal val lyricWeightPresets = mapOf(300 to "细", 400 to "常规", 600 to "半粗", 700 to "粗", 900 to "特粗")
 
-internal fun lyricWeights(current: Int): List<LucentChoice<Int>> {
-    // Keep any previously selected weight available while offering a few readable presets.
-    val presets = mapOf(300 to "细", 400 to "常规", 600 to "半粗", 700 to "粗", 900 to "特粗")
-    return (presets.keys + current).sorted().map { LucentChoice(it, presets[it] ?: "自定（$it）") }
-}
+internal fun lyricFontSizes(current: Int, saved: Int? = null) =
+    (lyricSizePresets + listOfNotNull(current, saved)).sorted().map { LucentChoice(it, "$it sp") }
+
+internal fun lyricWeights(current: Int, saved: Int? = null) =
+    (lyricWeightPresets.keys + listOfNotNull(current, saved)).sorted().map {
+        LucentChoice(it, lyricWeightPresets[it] ?: "原有粗细（$it）")
+    }
 
 // The player sheet and the settings route expose exactly the same options.
 @Composable
@@ -140,7 +142,7 @@ internal fun MusicLyricSettings(prefs: AlbumPreferences) {
     val extras = remember(raw) { raw.displayFeatures().extras() }
     MusicGroup("歌词显示", Icons.Outlined.Lyrics) {
         LucentToggle("封面下显示歌词", prefs.musicCoverLyrics, prefs::updateMusicCoverLyrics)
-        MusicChoice("歌词字号", prefs.musicLyricsFontSize, lyricFontSizes(prefs.musicLyricsFontSize),
+        MusicChoice("歌词字号", prefs.musicLyricsFontSize, lyricFontSizes(prefs.musicLyricsFontSize, prefs.savedLyricSize),
             onSelect = prefs::updateMusicLyricsFontSize)
         MusicChoice("逐字高亮", prefs.musicLyricKaraoke,
             MusicKaraokeMode.entries.map { LucentChoice(it, it.label, it.description) },
@@ -149,7 +151,7 @@ internal fun MusicLyricSettings(prefs: AlbumPreferences) {
     }
     LucentCard {
         val weight: @Composable () -> Unit = {
-            MusicChoice("歌词粗细", prefs.musicLyricsWeight, lyricWeights(prefs.musicLyricsWeight),
+            MusicChoice("歌词粗细", prefs.musicLyricsWeight, lyricWeights(prefs.musicLyricsWeight, prefs.savedLyricWeight),
                 onSelect = prefs::updateMusicLyricsWeight)
         }
         if (style == LyricStyle.PICTURE) {

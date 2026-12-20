@@ -156,26 +156,31 @@ internal fun interludeProgress(lines: List<MusicLyricLine>, time: Long): Float? 
 }
 
 @Composable
-internal fun LyricToolbar(lyrics: MusicLyrics, time: Long, prefs: AlbumPreferences, compact: Boolean, manage: () -> Unit) {
+internal fun LyricToolbar(
+    lyrics: MusicLyrics, features: LyricDisplayFeatures, time: Long, prefs: AlbumPreferences,
+    compact: Boolean, manage: () -> Unit,
+) {
     val opts = prefs.lyricOptions
     val colors = MaterialTheme.colorScheme
     val next = opts.pictureSwitchTarget
-    val translated = remember(lyrics.lines) { lyrics.lines.any { it.translation.isNotBlank() } }
-    val progress = if (opts.interlude) interludeProgress(lyrics.lines, time) else null
+    val translated = features.hasTranslation
+    val progress = if (features.hasInterlude && opts.interlude) interludeProgress(lyrics.lines, time) else null
+    val source = lyrics.lyricSourceLabel("导入歌词")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp))
+        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp))
             .clickable(onClick = hapticClick(manage)).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.Outlined.Lyrics, "本曲歌词", Modifier.size(17.dp), tint = colors.onSurfaceVariant)
-            Text(lyrics.source.ifBlank { "导入歌词" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+            contentAlignment = Alignment.CenterStart) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Outlined.Lyrics, "管理本曲歌词", Modifier.size(17.dp), tint = colors.onSurfaceVariant)
+                Text(if (progress == null) source else "${instrumentalLabel(lyrics.lines, time)} · $source",
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant,
+                    style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium)
+            }
+            if (progress != null) LinearProgressIndicator(progress = { progress },
+                modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp).fillMaxWidth().height(3.dp),
+                color = colors.primary)
         }
-        if (progress != null && !compact) Row(Modifier.width(80.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(instrumentalLabel(lyrics.lines, time), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-            LinearProgressIndicator(progress = { progress }, modifier = Modifier.weight(1f), color = colors.primary)
-        }
-        IconButton(onClick = hapticClick { opts.setMode(next) }) {
+        if (lyrics.hasText) IconButton(onClick = hapticClick { opts.setMode(next) }) {
             Icon(if (next == LyricStyle.PICTURE) Icons.Outlined.Image else Icons.Outlined.ViewList,
                 "切换到${next.resolved(prefs.pureMusic).label}歌词", Modifier.size(21.dp))
         }
@@ -204,14 +209,24 @@ private fun Modifier.pictureLyricBackdrop() = drawWithCache {
 }
 
 @Composable
+private fun PictureImportError() {
+    TextButton(onClick = hapticClick(LocalOpenLyrics.current)) {
+        Text("配图无法读取，点此管理配图", color = Color.White, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
 internal fun PictureLyrics(
     track: MusicTrack, lyrics: MusicLyrics, time: Long, duration: Long, prefs: AlbumPreferences,
     modifier: Modifier, seek: (Long) -> Unit,
 ) {
     val bytes = lyrics.picture ?: track.artwork
-    val art by produceState<ImageBitmap?>(null, bytes) {
-        value = null
-        value = withContext(Dispatchers.Default) { decodeMusicArtwork(bytes) }
+    // Reset synchronously when the bytes change, including while the next song's image is being read.
+    var art by remember(bytes) { mutableStateOf<ImageBitmap?>(null) }
+    var decoding by remember(bytes) { mutableStateOf(bytes != null) }
+    LaunchedEffect(bytes) {
+        art = withContext(Dispatchers.Default) { decodeMusicArtwork(bytes) }
+        decoding = false
     }
     val current = lyrics.lines.lyricAnchor(time)
     val line = lyrics.lines.getOrNull(current)?.takeIf { it.singingAt(time) }
@@ -224,18 +239,25 @@ internal fun PictureLyrics(
         val side = minOf(maxWidth, maxHeight, 540.dp)
         val small = side < 230.dp
         val textSize = prefs.musicLyricsFontSize
-        val imageOnly = !lyrics.hasText && lyrics.picture != null
-        Box(Modifier.size(side).clip(RoundedCornerShape(if (small) 14.dp else 22.dp))
-            .background(Color(0xFF112137)), contentAlignment = Alignment.BottomCenter) {
-            if (art != null) Image(art!!, if (imageOnly) "本曲图片歌词" else null,
-                Modifier.fillMaxSize(), contentScale = if (imageOnly) ContentScale.Fit else ContentScale.Crop)
-            else MusicArtwork(track, Modifier.fillMaxSize())
+        val imageOnly = lyrics.isPictureOnly
+        val frame = if (imageOnly) Modifier.fillMaxSize()
+            else Modifier.size(side).clip(RoundedCornerShape(if (small) 14.dp else 22.dp)).background(Color(0xFF112137))
+        Box(frame, contentAlignment = if (imageOnly) Alignment.Center else Alignment.BottomCenter) {
+            val bitmap = art
+            when {
+                bitmap != null -> Image(bitmap, if (imageOnly) "本曲图片歌词" else null,
+                    Modifier.fillMaxSize(), contentScale = if (imageOnly) ContentScale.Fit else ContentScale.Crop)
+                !imageOnly -> MusicArtwork(track, Modifier.fillMaxSize())
+                decoding -> CircularProgressIndicator(Modifier.size(24.dp))
+                else -> PictureImportError()
+            }
             if (!imageOnly) {
                 key(track.scopeId, lyrics.source, current) {
                     Column(Modifier.fillMaxWidth().pictureLyricBackdrop().verticalScroll(rememberScrollState())
                         .padding(horizontal = if (small) 10.dp else 18.dp, vertical = if (small) 8.dp else 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(if (small) 3.dp else 8.dp)) {
+                        if (lyrics.picture != null && !decoding && bitmap == null) PictureImportError()
                         if (line == null) {
                             Text(if (lyrics.isTimed) instrumentalLabel(lyrics.lines, time)
                                 else lyrics.plain.ifBlank { "暂无歌词，可在下方导入" },

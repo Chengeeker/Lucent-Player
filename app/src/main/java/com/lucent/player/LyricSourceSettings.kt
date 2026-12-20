@@ -206,8 +206,10 @@ internal fun SongLyricDialog(
                         modifier = Modifier.fillMaxWidth(), minLines = 6, maxLines = 10, readOnly = busy,
                         label = { Text("歌词正文") })
                 } else {
-                    Text(lyrics.source.ifBlank { "没有匹配的歌词" } +
+                    Text(if (loading) "正在读取歌词…" else lyrics.lyricSourceLabel("没有匹配的歌词") +
                         if (lyrics.isTimed) " · ${lyrics.lines.size} 行" else "", color = MaterialTheme.colorScheme.primary)
+                    if (!loading && lyrics.picture != null && lyrics.hasText && options.style != LyricStyle.PICTURE)
+                        Text("已添加配图，在歌词页切换到「图文」即可查看。", style = MaterialTheme.typography.bodySmall)
                     if (lyrics.credits.isNotEmpty()) Text(lyrics.credits.joinToString(" · "), maxLines = 3)
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween) {
@@ -219,13 +221,13 @@ internal fun SongLyricDialog(
                                 editTitle = track.title
                                 editing = editableLyrics(lyrics)
                             }
-                        }, enabled = editable && !loading) { Text("编辑") }
-                        TextButton(onClick = hapticClick {
+                        }, enabled = editable && !loading) { Text(if (lyrics.hasText) "编辑" else "填写歌词") }
+                        if (!loading && lyrics.hasText) TextButton(onClick = hapticClick {
                             val text = lyrics.forDisplay(prefs.musicShowTranslation).displayText(options)
                             app.getSystemService(ClipboardManager::class.java)
                                 .setPrimaryClip(ClipData.newPlainText(track.title, text.take(128 * 1024)))
                             notify(if (text.length > 128 * 1024) "歌词过长，已复制前 128 K 字符" else "歌词已复制")
-                        }, enabled = lyrics.hasText) { Text("复制全文") }
+                        }) { Text("复制显示的歌词") }
                     }
                     if (actions.canSync) {
                         Text("单曲校时", style = MaterialTheme.typography.labelLarge)
@@ -236,7 +238,11 @@ internal fun SongLyricDialog(
                             }
                             TextButton(onClick = hapticClick { options.adjust(track.url, 0) },
                                 enabled = !busy && actions.canReset, modifier = Modifier.weight(1f)) {
-                                Text(offsetLabel)
+                                if (actions.canReset) {
+                                    Icon(Icons.Outlined.Restore, "重置单曲校时", Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                Text(offsetLabel, Modifier.weight(1f, fill = false))
                             }
                             IconButton(onClick = hapticClick { options.adjust(track.url, offset + 500) },
                                 enabled = !busy && offset < 30000) {
