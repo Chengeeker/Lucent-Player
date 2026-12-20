@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.chengeeker.lucent.*
 import dev.chengeeker.lucent.review.ReviewAlertDialog
@@ -109,6 +110,20 @@ internal class SongLyricActions(lyrics: MusicLyrics, loading: Boolean, offsetMs:
     fun canImport(slot: LyricSlot) = when (slot) {
         LyricSlot.MAIN -> true
         LyricSlot.TRANSLATION, LyricSlot.PHONETIC -> canSync
+    }
+}
+
+@Composable
+private fun LyricDialogBody(editing: Boolean, content: @Composable (Boolean) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // With a landscape IME, scroll the text inside the field. Scrolling its parent
+        // to the cursor instead clips the field label and the first line of a long song.
+        val compact = editing && maxHeight < 196.dp
+        val scroll = key(editing) { rememberScrollState() }
+        Column(
+            if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().verticalScroll(scroll),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) { content(compact) }
     }
 }
 
@@ -212,17 +227,25 @@ internal fun SongLyricDialog(
         },
         title = { Text(if (editor == null) "本曲歌词" else "编辑歌词") },
         text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(songTitle, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+            LyricDialogBody(editing = editor != null) { compact ->
+                if (!compact) Text(songTitle, style = MaterialTheme.typography.titleMedium, maxLines = 2)
                 if (editor != null) {
-                    if (track == null) Text("保存后将更新上方歌曲的本机歌词。")
-                    else if (songUrl != track.url) Text("已切歌，保存仍会更新上方歌曲。", color = MaterialTheme.colorScheme.primary)
+                    val changedSong = songUrl != track?.url
+                    if (!compact && changedSong) {
+                        Text(if (track == null) "保存后将更新上方歌曲的本机歌词。" else "已切歌，保存仍会更新上方歌曲。",
+                            color = MaterialTheme.colorScheme.primary)
+                    }
+                    val label = when {
+                        !compact -> "歌词正文"
+                        changedSong -> "保存到《$songTitle》"
+                        else -> "歌词正文 · $songTitle"
+                    }
                     OutlinedTextField(value = editor, onValueChange = { if (it.length <= 64000) editing = it },
                         modifier = Modifier.fillMaxWidth().focusRequester(
                             rememberEditorFocus(requestKeyboard) { requestKeyboard = false }),
-                        minLines = 4, maxLines = 10, readOnly = busy,
-                        label = { Text("歌词正文") })
-                    Text("支持纯文本或 LRC。本机副本只保留行时间、原文和译文。恢复自动查找会删除副本。")
+                        minLines = if (compact) 1 else 4, maxLines = 10, readOnly = busy,
+                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                    if (!compact) Text("支持纯文本或 LRC。本机副本只保留行时间、原文和译文。恢复自动查找会删除副本。")
                 } else {
                     Text(if (loading) "正在读取歌词…" else lyrics.lyricSourceLabel("没有匹配的歌词") +
                         if (lyrics.isTimed) " · ${lyrics.lines.size} 行" else "", color = MaterialTheme.colorScheme.primary)
