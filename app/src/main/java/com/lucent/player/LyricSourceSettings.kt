@@ -56,7 +56,7 @@ internal fun LyricSourceSettings(prefs: AlbumPreferences) {
 internal fun LyricExtraSettings(prefs: AlbumPreferences) {
     val app = LocalContext.current.applicationContext as AlbumApplication
     val options = prefs.lyricOptions
-    MusicDisclosure("歌词时间与来源", "调整所有歌曲的歌词时间、查找顺序和歌词目录") {
+    MusicDisclosure("歌词时间与来源", "所有歌曲的歌词时间、查找顺序和目录") {
         LyricOffsetSetting(prefs)
         MusicChoice("自动查找顺序", options.order, listOf(
             LucentChoice(LyricOrder.LOCAL, "同名文件优先", "先找歌曲旁的歌词，再找已选目录，最后用内嵌歌词"),

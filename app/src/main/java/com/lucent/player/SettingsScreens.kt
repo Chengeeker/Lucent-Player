@@ -13,7 +13,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -23,6 +25,7 @@ import dev.chengeeker.lucent.review.AppearancePalette
 import dev.chengeeker.lucent.review.FontSizeSetting
 import dev.chengeeker.lucent.review.FontWeightSetting
 import dev.chengeeker.lucent.review.NavigationGlassChoice
+import dev.chengeeker.lucent.review.ReviewRoute
 import dev.chengeeker.lucent.review.hapticClick
 import kotlin.math.roundToInt
 
@@ -36,6 +39,15 @@ internal val AlbumPreferences.canManageMusic: Boolean
     get() = MediaKind.AUDIO in enabledMedia || lyricOptions.tree != null
 
 internal val LocalSettingsMiniVisible = compositionLocalOf { false }
+
+// A font or display-scale change can recreate the activity while the user is in settings.
+// PageStack uses these keys to restore scroll and expanded rows. Never save an in-flight back gesture.
+internal val settingsStackSaver = listSaver<SnapshotStateList<ReviewRoute>, Any>(
+    save = { routes -> routes.flatMap { listOf(it.key, it.name) } },
+    restore = { entries ->
+        entries.chunked(2) { (key, name) -> ReviewRoute(key as Long, name as String) }.toMutableStateList()
+    },
+)
 
 internal fun mediaPermissionSummary(enabled: Set<MediaKind>, access: MediaAccess): String =
     MediaKind.entries.filter { it in enabled || access.canRead(it) }.joinToString(" · ") { kind ->
@@ -201,7 +213,7 @@ internal fun MediaTypesPage(prefs: AlbumPreferences, onBack: () -> Unit, report:
                 LucentToggle("音乐专属模式", prefs.pureMusic, onChange = { enabled ->
                     runCatching { prefs.updatePureMusic(enabled) }
                         .onFailure { report("无法保存音乐专属模式设置，请重试。") }
-                }, subtitle = "用首页、搜索和曲库替代单页歌曲列表。听歌记录仅保存在本机。",
+                }, subtitle = "歌曲列表换成首页、搜索和曲库。听歌记录只存本机。",
                     icon = Icons.Outlined.Headphones)
             }
         } else if (prefs.canChooseTabLayout && !LocalLyricsLocked.current) LucentSection("底栏入口") {

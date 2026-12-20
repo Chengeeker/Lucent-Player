@@ -63,15 +63,15 @@ internal fun MusicSettingsPage(
     MusicPreferences("音乐播放器", miniVisible, onBack) {
         MusicGroup("播放", Icons.Outlined.Headphones) {
             LucentToggle("后台播放", prefs.musicKeepBackground, prefs::updateMusicKeepBackground,
-                "锁屏或切换应用后继续播放")
-            LucentToggle("划掉应用时暂停", prefs.musicStopOnTaskRemoved, prefs::updateMusicStopOnTaskRemoved,
-                "从最近任务划掉时也会取消睡眠定时")
+                "锁屏或切换应用时生效")
+            LucentToggle("从最近任务划掉时暂停", prefs.musicStopOnTaskRemoved, prefs::updateMusicStopOnTaskRemoved,
+                "同时取消睡眠定时")
             LucentToggle("跳过静音", prefs.musicSkipSilence, prefs::updateMusicSkipSilence,
-                "略过歌曲中的静音片段")
+                "缩短歌曲中的无声停顿")
         }
         MusicGroup("播放页", Icons.Outlined.Album) {
             LucentToggle("播放页保持亮屏", prefs.musicKeepScreenOn, prefs::updateMusicKeepScreenOn,
-                "暂停或收起播放页后恢复系统设置")
+                "暂停或收起后跟随系统")
             val entry = MusicPlayerEntry.from(prefs.musicMiniPlayer, prefs.musicOpenPlayer)
             MusicChoice("点歌后的界面", entry, MusicPlayerEntry.entries.map { LucentChoice(it, it.label, it.description) },
                 summary = entry.summary) {
@@ -81,7 +81,7 @@ internal fun MusicSettingsPage(
         }
         LucentCard {
             MusicDisclosure("外观与歌曲列表", if (prefs.musicMiniPlayer)
-                "歌曲列表、封面、进度条与迷你播放器" else "歌曲列表、封面与进度条") {
+                "歌名、按钮、封面、进度条和迷你播放器" else "歌名、按钮、封面和进度条") {
                 LucentToggle("列表用文件名代替歌名", prefs.musicListFilename, prefs::updateMusicListFilename)
                 LucentToggle("显示「下一首播放」按钮", prefs.musicShowPlayNext, prefs::updateMusicShowPlayNext,
                     "仅在可以安排下一首时显示在歌曲旁")
@@ -108,9 +108,10 @@ internal fun LyricSettingsPage(prefs: AlbumPreferences, miniVisible: Boolean, on
 
 // Only offer controls which the source can actually supply. Inspect the original
 // lyrics so switching an option off never hides the way to turn it back on.
-internal enum class LyricExtra(val label: String) {
-    COLOR("歌词配色"), INTERLUDE("前奏与间奏进度"), PHONETIC("注音与音译"),
-    HARMONY("和声歌词"), ANNOTATIONS("段落、演唱者与乐谱提示")
+internal enum class LyricExtra(val label: String, val summary: String) {
+    COLOR("歌词配色", "配色"), INTERLUDE("前奏与间奏进度", "前奏与间奏"),
+    PHONETIC("注音与音译", "注音与音译"), HARMONY("和声歌词", "和声"),
+    ANNOTATIONS("段落、演唱者与乐谱提示", "歌曲标注")
 }
 
 internal fun LyricDisplayFeatures.extras() = buildList {
@@ -157,7 +158,7 @@ internal fun MusicLyricSettings(prefs: AlbumPreferences) {
         if (style == LyricStyle.PICTURE) {
             weight()
         } else {
-            MusicDisclosure("歌词排版", "对齐方式、行间淡化与文字粗细") {
+            MusicDisclosure("歌词排版", "居中对齐、淡化其他行和歌词粗细") {
                 if (style == LyricStyle.IMMERSIVE)
                     LucentToggle("居中对齐", options.centered, options::useCenter)
                 else LucentToggle("居中对齐", prefs.musicLyricsCenter, prefs::updateMusicLyricsCenter)
@@ -166,8 +167,8 @@ internal fun MusicLyricSettings(prefs: AlbumPreferences) {
             }
         }
         if (extras.isNotEmpty()) {
-            MusicDisclosure("歌词附加内容", extras.joinToString("、") { it.label }) {
-                Text("只列出当前歌曲支持的内容，选择也适用于其他歌曲。",
+            MusicDisclosure("歌词附加内容", extras.joinToString("、") { it.summary }) {
+                Text("只列出本曲支持的选项，更改对所有歌曲生效。",
                     Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 for (extra in extras) key(extra) {

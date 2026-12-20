@@ -195,8 +195,8 @@ fun AlbumScreen(app: AlbumApplication, prefs: AlbumPreferences, lock: AppLock, a
     var selecting by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
     var rangeOriginal by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val routes = remember { mutableStateListOf(ReviewRoute(0, "root")) }
-    var nextKey by remember { mutableLongStateOf(1) }
+    val routes = rememberSaveable(saver = settingsStackSaver) { mutableStateListOf(ReviewRoute(0, "root")) }
+    var nextKey by remember { mutableLongStateOf(routes.last().key + 1) }
     var folderError by remember { mutableStateOf<String?>(null) }
     val locked = session.locked
     var properties by remember(locked, access) { mutableStateOf<List<LocalMedia>?>(null) }
