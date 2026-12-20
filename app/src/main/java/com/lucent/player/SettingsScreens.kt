@@ -122,7 +122,7 @@ private fun UnavailableMusicHistory(prefs: AlbumPreferences, visibleMusic: List<
     }
     if (!recentHidden && !countsHidden) return
     var clearCounts by remember { mutableStateOf<Boolean?>(null) }
-    MusicDisclosure("本机听歌记录", "管理当前曲库中看不到的记录") {
+    MusicDisclosure("本机听歌记录", "管理当前曲库中看不到的记录", animateExpansion = false) {
         if (recentHidden) LucentRow("清空最近播放", onClick = { clearCounts = false })
         if (countsHidden) LucentRow("清空播放次数", onClick = { clearCounts = true })
     }

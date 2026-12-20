@@ -1,7 +1,9 @@
 package com.lucent.player
 
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -186,7 +188,9 @@ internal fun MusicLyricSettings(prefs: AlbumPreferences) {
 }
 
 @Composable
-internal fun MusicDisclosure(title: String, summary: String, content: @Composable () -> Unit) {
+internal fun MusicDisclosure(
+    title: String, summary: String, animateExpansion: Boolean = true, content: @Composable () -> Unit,
+) {
     var expanded by rememberSaveable(title) { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().lucentClick(role = Role.Button) { expanded = !expanded }.semantics {
         stateDescription = if (expanded) "已展开" else "已收起"
@@ -198,12 +202,17 @@ internal fun MusicDisclosure(title: String, summary: String, content: @Composabl
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    // Reveal rows from the top without fading the whole card or moving its header.
-    // Remove collapsed controls from both keyboard focus and hit testing immediately.
-    val reveal = if (LocalLucentStyle.current.motion) Modifier.animateContentSize(tween(180)) else Modifier
-    Column(Modifier.fillMaxWidth().then(reveal)) {
-        if (expanded) content()
-    }
+    // Keep the rows and their space together. Animating an already empty column
+    // on collapse leaves a blank card between this header and the next row.
+    if (animateExpansion && LocalLucentStyle.current.motion) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(animationSpec = tween(180), expandFrom = Alignment.Top),
+            exit = ExitTransition.None,
+        ) {
+            Column(Modifier.fillMaxWidth()) { content() }
+        }
+    } else if (expanded) content()
 }
 
 @Composable

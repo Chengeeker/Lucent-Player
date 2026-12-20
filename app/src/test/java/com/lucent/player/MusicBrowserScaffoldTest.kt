@@ -202,6 +202,8 @@ class MusicBrowserScaffoldTest {
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val label = layouts.single()
             assertEquals(tab.label, 1, label.lineCount)
+            assertEquals(tab.label, tab.barLabel.length, label.getLineEnd(0, visibleEnd = true))
+            assertTrue(tab.label, !label.isLineEllipsized(0))
             assertTrue("${tab.label} ${label.size}, font scale ${label.layoutInput.density.fontScale}, " +
                 "text ${label.multiParagraph.width} x ${label.multiParagraph.height}", !label.hasVisualOverflow)
         }
