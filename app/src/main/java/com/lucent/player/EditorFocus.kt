@@ -11,14 +11,18 @@ import kotlinx.coroutines.flow.first
 
 /** Call inside the editor's own window. Dialogs may be composed before they can accept input. */
 @Composable
-internal fun rememberEditorFocus(): FocusRequester {
+internal fun rememberEditorFocus(
+    request: Boolean = true, onRequested: () -> Unit = {},
+): FocusRequester {
     val requester = remember { FocusRequester() }
     val window = LocalWindowInfo.current
     val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(requester) {
+    LaunchedEffect(requester, request) {
+        if (!request) return@LaunchedEffect
         snapshotFlow { window.isWindowFocused }.first { it }
         requester.requestFocus()
         keyboard?.show()
+        onRequested()
     }
     return requester
 }

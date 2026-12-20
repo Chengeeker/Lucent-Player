@@ -46,13 +46,13 @@ internal fun musicSortMenuTop(anchorBottom: Dp, safeTop: Dp, availableBottom: Dp
 @Composable
 internal fun MusicBrowserScaffold(
     prefs: AlbumPreferences, bottom: Dp, interactive: Boolean, modifier: Modifier = Modifier,
-    header: @Composable ColumnScope.() -> Unit,
+    topRequest: Int = 0, header: @Composable ColumnScope.() -> Unit,
     content: @Composable (top: Dp, sorting: Boolean, openSort: (Float) -> Unit) -> Unit,
 ) {
     val layer = rememberGraphicsLayer()
     val backdrop = remember(layer) { LucentBackdrop(layer) }
     val density = LocalDensity.current
-    val menu = remember(interactive) { MutableTransitionState(false) }
+    val menu = remember(interactive, topRequest) { MutableTransitionState(false) }
     var anchor by remember { mutableStateOf(0.dp) }
     val sorting = menu.currentState || menu.targetState
     BackHandler(enabled = sorting) { menu.targetState = false }

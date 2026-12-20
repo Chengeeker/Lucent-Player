@@ -182,11 +182,17 @@ internal fun rememberPhotoActions(
         catch (_: Exception) { finish("操作失败，请检查文件、目标图集和可用存储空间。") }
     }
 
-    if (visible) prompt?.let { edit ->
+    prompt?.let { edit ->
+        // Hide the dialog while locked, retaining this edit only until it is dismissed.
+        val draft = remember(edit, creatingAlbum) {
+            mutableStateOf(if (edit.action == PhotoAction.RENAME) edit.item.name.substringBeforeLast('.') else "")
+        }
+        val autofocus = remember(edit, creatingAlbum) { mutableStateOf(true) }
+        if (!visible) return@let
         fun dismiss() { prompt = null; creatingAlbum = false }
         when (edit.action) {
             PhotoAction.MOVE, PhotoAction.COPY -> {
-                if (creatingAlbum) PhotoNameDialog("新建图集", "", "", ::dismiss,
+                if (creatingAlbum) PhotoNameDialog("新建图集", draft, autofocus, "", ::dismiss,
                     { it.trim().takeIf(::photoNamePart) }) { name ->
                     val volume = if (Build.VERSION.SDK_INT >= 29) MediaStore.VOLUME_EXTERNAL_PRIMARY else "external"
                     submit(edit.copy(target = PhotoAlbumTarget(mediaFolderKey(volume, "Pictures/$name"))))
@@ -223,7 +229,7 @@ internal fun rememberPhotoActions(
             PhotoAction.RENAME -> {
                 val file = edit.item.name
                 val suffix = file.substringAfterLast('.', "").takeIf(String::isNotEmpty)?.let { ".$it" }.orEmpty()
-                PhotoNameDialog("重命名", file.substringBeforeLast('.', file), suffix, ::dismiss,
+                PhotoNameDialog("重命名", draft, autofocus, suffix, ::dismiss,
                     { photoRenamedTo(file, it) }) { name -> submit(edit.copy(name = name)) }
             }
             PhotoAction.WALLPAPER -> {
@@ -281,14 +287,15 @@ private fun launchWallpaperEditor(context: Context, uri: Uri): Boolean = runCatc
 
 @Composable
 private fun PhotoNameDialog(
-    title: String, initial: String, suffix: String, dismiss: () -> Unit,
+    title: String, draft: MutableState<String>, autofocus: MutableState<Boolean>, suffix: String, dismiss: () -> Unit,
     validate: (String) -> String?, confirm: (String) -> Unit,
 ) {
-    var value by rememberSaveable(initial, title) { mutableStateOf(initial) }
+    var value by draft
     val name = validate(value)
     AlertDialog(onDismissRequest = dismiss, title = { Text(title) },
         text = {
-            OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().focusRequester(rememberEditorFocus()),
+            val focus = rememberEditorFocus(autofocus.value) { autofocus.value = false }
+            OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().focusRequester(focus),
                 label = { Text("名称") },
                 suffix = if (suffix.isEmpty()) null else { { Text(suffix) } },
                 isError = value.isNotBlank() && name == null,

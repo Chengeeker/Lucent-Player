@@ -42,7 +42,7 @@ import dev.chengeeker.lucent.review.reviewWeight
 internal fun MusicCollectionGrid(
     grid: LazyGridState, bottom: Dp, music: LucentPlayerMusicPlayback, prefs: AlbumPreferences,
     section: MusicSection?, groups: List<MusicGroup>?, group: MusicGroup?, tracks: List<MusicTrack>,
-    searching: Boolean, query: String, pending: Boolean, error: String?, retry: () -> Unit,
+    searching: Boolean, pending: Boolean, error: String?, retry: () -> Unit,
     currentId: String?, showPlayNext: Boolean, selecting: Boolean, selected: List<String>,
     onSelect: (String) -> Unit, onAudio: (List<MusicTrack>, Int) -> Unit,
     onPlayAlbum: (List<MusicTrack>) -> Unit, onShuffle: (List<MusicTrack>) -> Unit, openGroup: (String) -> Unit,
@@ -50,7 +50,6 @@ internal fun MusicCollectionGrid(
 ) {
     if (groups == null && tracks.isEmpty() && error == null) {
         when {
-            searching && query.isEmpty() -> MusicBrowserMessage("搜索本机音乐", "输入歌名、歌手、专辑或文件名。")
             searching && pending -> MusicBrowserMessage("正在搜索", busy = true)
             searching -> MusicBrowserMessage("没有匹配的歌曲", "试试更短的关键词或其他写法。")
             section == MusicSection.FAVORITES -> MusicBrowserMessage("还没有收藏", "轻点歌曲旁的爱心，就能在这里找到它。")
@@ -88,7 +87,7 @@ internal fun MusicCollectionGrid(
                     } else if (groups == null && tracks.isNotEmpty()) {
                         MusicQueueActions(
                             tracks, prefs, if (group?.key == HISTORY_KEY) MusicSection.RECENT else section,
-                            searching && query.isEmpty(), group?.key == TOP_KEY, selecting, onShuffle, onSort,
+                            group?.key == TOP_KEY, selecting, onShuffle, onSort,
                         )
                     } else if (groups != null) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -177,13 +176,13 @@ private fun MusicGroupHeading(
 
 @Composable
 private fun MusicQueueActions(
-    tracks: List<MusicTrack>, prefs: AlbumPreferences, section: MusicSection?, recentSearch: Boolean,
+    tracks: List<MusicTrack>, prefs: AlbumPreferences, section: MusicSection?,
     top: Boolean, selecting: Boolean, shuffle: (List<MusicTrack>) -> Unit,
     onSort: (Float) -> Unit,
 ) {
-    var clearing by remember(top, section, recentSearch) { mutableStateOf(false) }
+    var clearing by remember(top, section) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (recentSearch) "最近播放" else "${tracks.size} 首", Modifier.weight(1f).padding(start = 6.dp),
+        Text("${tracks.size} 首", Modifier.weight(1f).padding(start = 6.dp),
             style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (!selecting) {
             FilledTonalButton(
@@ -194,7 +193,7 @@ private fun MusicQueueActions(
                 Spacer(Modifier.width(6.dp))
                 Text("随机播放")
             }
-            if (top || section == MusicSection.RECENT || recentSearch) {
+            if (top || section == MusicSection.RECENT) {
                 TextButton(onClick = hapticClick { clearing = true },
                     modifier = Modifier.heightIn(min = 48.dp).semantics {
                         contentDescription = if (top) "清空播放次数" else "清空最近播放"

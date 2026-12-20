@@ -127,7 +127,7 @@ internal fun GreenMusicCover(
     val image = if (listArtworkReady) decodedForList else decoded.value
     Box(modifier.clip(RoundedCornerShape(radius))
         .background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-        if (recordFallback && image == null && artwork == null) {
+        if (recordFallback && image == null) {
             MusicFallbackArtwork(track, Modifier.fillMaxSize())
         } else if (listArtworkReady || !fadeArtwork) {
             // Mini swipe already moves the complete artwork into position.
@@ -895,7 +895,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                         label = "fullscreen-song-crossfade") { song ->
                         GreenMusicCover(song, Modifier.fillMaxSize().then(coverInput),
                             if (prefs.musicRoundCover) coverSize / 2 else minOf(28.dp, coverSize / 4),
-                            recordFallback = prefs.pureMusic)
+                            fadeArtwork = false, recordFallback = prefs.pureMusic)
                     }
                 }
             }
@@ -1016,7 +1016,12 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
                         // Keep this node mounted even while lyrics are displayed.
                         // Decoding the cover again on return caused a brief placeholder flash.
                         // Avoid repeating the artist in a second, empty lyric area in music mode.
-                        val preview = showCoverLyrics(prefs.musicCoverLyrics, prefs.pureMusic, lyric)
+                        // A track change briefly clears the previous lyrics. Preserve only the slot
+                        // height until the new read completes so the cover does not bounce twice.
+                        val resolved = showCoverLyrics(prefs.musicCoverLyrics, prefs.pureMusic, lyric)
+                        var lastPreview by remember(prefs.musicCoverLyrics, prefs.pureMusic) { mutableStateOf(resolved) }
+                        if (!loadingLyrics) SideEffect { lastPreview = resolved }
+                        val preview = if (loadingLyrics) lastPreview else resolved
                         Column(Modifier.fillMaxSize(),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp),

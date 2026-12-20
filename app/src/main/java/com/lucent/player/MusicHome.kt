@@ -335,7 +335,7 @@ internal fun MusicTile(
 @Composable
 internal fun MusicArtwork(track: MusicTrack, modifier: Modifier) {
     if (track.artwork != null) {
-        GreenMusicCover(track, modifier, 0.dp, fadeArtwork = LocalLucentStyle.current.motion)
+        GreenMusicCover(track, modifier, 0.dp, fadeArtwork = LocalLucentStyle.current.motion, recordFallback = true)
         return
     }
     MusicFallbackArtwork(track, modifier)

@@ -114,7 +114,7 @@ internal class SongLyricActions(lyrics: MusicLyrics, loading: Boolean, offsetMs:
 
 @Composable
 internal fun SongLyricDialog(
-    app: AlbumApplication, track: MusicTrack, prefs: AlbumPreferences, close: () -> Unit,
+    app: AlbumApplication, track: MusicTrack?, prefs: AlbumPreferences, close: () -> Unit,
 ) {
     val options = prefs.lyricOptions
     val music = app.music
@@ -125,9 +125,14 @@ internal fun SongLyricDialog(
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var editUrl by rememberSaveable { mutableStateOf("") }
     var editTitle by rememberSaveable { mutableStateOf("") }
+    var requestKeyboard by remember { mutableStateOf(false) }
     val editor = editing
-    val songUrl = if (editor != null) editUrl else track.url
-    val songTitle = if (editor != null) editTitle else track.title
+    if (editor == null && track == null) {
+        SideEffect { close() }
+        return
+    }
+    val songUrl = if (editor != null) editUrl else requireNotNull(track).url
+    val songTitle = if (editor != null) editTitle else requireNotNull(track).title
     val files = remember(songUrl) { SongLyricFiles(app, songUrl) }
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
     var requested by rememberSaveable { mutableStateOf("") }
@@ -189,7 +194,7 @@ internal fun SongLyricDialog(
     }
     val editable = !busy && slots != null
     val currentCopy = slots?.get(LyricSlot.MAIN)
-    val offset = options.songOffset(track.url)
+    val offset = options.songOffset(songUrl)
     val actions = SongLyricActions(lyrics, loading, offset)
     val offsetLabel = if (offset == 0) "同步" else (if (offset > 0) "提前 " else "延后 ") +
         "${kotlin.math.abs(offset) / 1000f} 秒"
@@ -200,10 +205,12 @@ internal fun SongLyricDialog(
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(songTitle, style = MaterialTheme.typography.titleMedium, maxLines = 2)
                 if (editor != null) {
-                    if (songUrl != track.url) Text("已切歌，保存仍会更新上方歌曲。", color = MaterialTheme.colorScheme.primary)
+                    if (track == null) Text("保存后将更新上方歌曲的本机歌词。")
+                    else if (songUrl != track.url) Text("已切歌，保存仍会更新上方歌曲。", color = MaterialTheme.colorScheme.primary)
                     Text("可写纯文本或 LRC，只保存在本机。编辑副本只保留行时间、原文和译文。恢复自动查找会删除副本。")
                     OutlinedTextField(value = editor, onValueChange = { if (it.length <= 64000) editing = it },
-                        modifier = Modifier.fillMaxWidth().focusRequester(rememberEditorFocus()),
+                        modifier = Modifier.fillMaxWidth().focusRequester(
+                            rememberEditorFocus(requestKeyboard) { requestKeyboard = false }),
                         minLines = 4, maxLines = 10, readOnly = busy,
                         label = { Text("歌词正文") })
                 } else {
@@ -216,26 +223,27 @@ internal fun SongLyricDialog(
                             if (lyrics.plain.length > 64000 || lyrics.lines.sumOf { it.text.length + it.translation.length + 30 } > 64000)
                                 notify("歌词过长，请使用文件导入")
                             else {
-                                editUrl = track.url
-                                editTitle = track.title
+                                editUrl = songUrl
+                                editTitle = songTitle
+                                requestKeyboard = true
                                 editing = editableLyrics(lyrics)
                             }
                         }, enabled = editable && !loading) { Text(if (lyrics.hasText) "编辑" else "填写歌词") }
                         if (!loading && lyrics.hasText) TextButton(onClick = hapticClick {
                             val text = lyrics.forDisplay(prefs.musicShowTranslation).displayText(options)
                             app.getSystemService(ClipboardManager::class.java)
-                                .setPrimaryClip(ClipData.newPlainText(track.title, text.take(128 * 1024)))
+                                .setPrimaryClip(ClipData.newPlainText(songTitle, text.take(128 * 1024)))
                             notify(if (text.length > 128 * 1024) "歌词过长，已复制前 128 K 字符" else "歌词已复制")
                         }) { Text("复制显示的歌词") }
                     }
                     if (actions.canSync) {
                         Text("单曲校时", style = MaterialTheme.typography.labelLarge)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = hapticClick { options.adjust(track.url, offset - 500) },
+                            IconButton(onClick = hapticClick { options.adjust(songUrl, offset - 500) },
                                 enabled = !busy && offset > -30000) {
                                 Icon(Icons.Outlined.Remove, "本曲歌词延后半秒")
                             }
-                            TextButton(onClick = hapticClick { options.adjust(track.url, 0) },
+                            TextButton(onClick = hapticClick { options.adjust(songUrl, 0) },
                                 enabled = !busy && actions.canReset, modifier = Modifier.weight(1f)) {
                                 if (actions.canReset) {
                                     Icon(Icons.Outlined.Restore, "重置单曲校时", Modifier.size(18.dp))
@@ -243,13 +251,13 @@ internal fun SongLyricDialog(
                                 }
                                 Text(offsetLabel, Modifier.weight(1f, fill = false))
                             }
-                            IconButton(onClick = hapticClick { options.adjust(track.url, offset + 500) },
+                            IconButton(onClick = hapticClick { options.adjust(songUrl, offset + 500) },
                                 enabled = !busy && offset < 30000) {
                                 Icon(Icons.Outlined.Add, "本曲歌词提前半秒")
                             }
                         }
                     } else if (actions.canReset) {
-                        TextButton(onClick = hapticClick { options.adjust(track.url, 0) }, enabled = !busy) {
+                        TextButton(onClick = hapticClick { options.adjust(songUrl, 0) }, enabled = !busy) {
                             Text("重置单曲校时 · $offsetLabel")
                         }
                     }

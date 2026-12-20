@@ -271,6 +271,10 @@ private fun MusicProfileDialog(
                     Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = colors.error)
                 }
             }
+            // Portrait and landscape share the same editable node, including its cursor,
+            // selection and IME composing text. Moving it must not restart the input session.
+            val currentFields by rememberUpdatedState(fields)
+            val editorFields = remember { movableContentOf { currentFields() } }
             val editActions: @Composable () -> Unit = {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = hapticClick(draft::restore), enabled = ready && profile != MusicProfile()) {
@@ -291,13 +295,13 @@ private fun MusicProfileDialog(
                             editActions()
                         }
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)) { fields() }
+                            verticalArrangement = Arrangement.spacedBy(6.dp)) { editorFields() }
                     }
                 } else {
                     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         MusicProfilePreview(profile, Modifier.fillMaxWidth(), onEditName = editName.takeIf { ready })
-                        fields()
+                        editorFields()
                         editActions()
                     }
                 }
