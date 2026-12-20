@@ -58,6 +58,7 @@ internal fun profileSampleSize(width: Int, height: Int, slot: ProfilePhotoSlot):
 private fun decodeProfileBitmap(bytes: ByteArray, length: Int, slot: ProfilePhotoSlot): Bitmap {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, length, options)
+    require(options.outMimeType?.startsWith("image/") == true) { "Unrecognized profile image" }
     options.inSampleSize = profileSampleSize(options.outWidth, options.outHeight, slot)
     options.inJustDecodeBounds = false
     options.inScaled = false
