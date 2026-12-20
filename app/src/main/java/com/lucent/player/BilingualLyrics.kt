@@ -8,6 +8,7 @@ internal data class BilingualLyric(
     val translation: String,
     val originalStart: Int,
     val originalEnd: Int,
+    val explicit: Boolean,
 )
 
 private val boundary = Regex("""[/／|｜\r\n\t—–－→]+| - |[:：]""")
@@ -16,6 +17,12 @@ private val lyricWord = Regex("""\p{L}[\p{L}\p{M}'’-]*""")
 private val shortPhrases = setOf("hello", "goodbye", "bye", "thanks", "sorry", "farewell", "goodnight",
     "bonjour", "merci", "hola", "gracias", "ciao", "привет")
 private val backingWords = setOf("oh", "ooh", "ah", "uh", "hey", "yeah", "baby", "la", "na", "woo", "ha")
+// These endings normally introduce what follows. A script change there can be
+// a sung object or a name ("You are my 唯一"), even in a mostly translated song.
+private val unfinishedPhrase = setOf(
+    "a", "an", "the", "my", "your", "his", "her", "its", "our", "their", "to", "of", "with",
+    "from", "for", "at", "into", "and", "or", "but", "is", "are", "am", "was", "were",
+)
 private val captions = setOf("主歌", "副歌", "前奏", "间奏", "尾奏", "独白", "合唱", "和声", "伴唱", "男声",
     "女声", "旁白", "哼唱", "和音", "伴奏", "音乐", "鼓掌", "掌声", "作词", "作曲", "编曲", "演唱", "翻译", "译文", "注音")
 
@@ -71,6 +78,7 @@ private fun isForeignLine(value: String, marked: Boolean): Boolean {
 
     val words = lyricWord.findAll(value).map { it.value }.toList()
     if (words.all { it.lowercase() in backingWords }) return false
+    if (!marked && words.last().lowercase() in unfinishedPhrase) return false
     val opening = words.first().lowercase()
     if (words.size == 1) return opening in shortPhrases
     // A pair of title-cased words may be a name, including before a speaker colon.
@@ -78,7 +86,10 @@ private fun isForeignLine(value: String, marked: Boolean): Boolean {
     return marked || !looksLikeName || opening in shortPhrases || opening == "good"
 }
 
-/** Prefer explicit boundaries. With only a change of script, require a foreign phrase first. */
+/**
+ * Only propose a split. A script change alone never proves that a passage is a
+ * translation. The caller also checks the timing and the rest of the song.
+ */
 internal fun splitBilingualLyric(text: String): BilingualLyric? {
     val start = text.indexOfFirst { !it.isWhitespace() }
     if (start < 0) return null
@@ -111,10 +122,50 @@ internal fun splitBilingualLyric(text: String): BilingualLyric? {
     val marked = if (marker != null) value[cut] !in ":：" else bracket > 0
     if (!marked && first.last() in ",，、") return null
     if (isChineseLine(second) && isForeignLine(first, marked))
-        return BilingualLyric(first, second, start, start + first.length)
+        return BilingualLyric(first, second, start, start + first.length, marker != null || bracketed)
     if (!marked || !isChineseLine(first)) return null
     // Parenthesized kana or tone-marked pinyin after Han is often a reading.
     if (bracketed && second.any { it in "āǎēěīǐōǒūǔǖǘǚǜ" }) return null
     if (!isForeignLine(second, marked = !bracketed)) return null
-    return BilingualLyric(second, first, start + secondStart, start + secondStart + second.length)
+    return BilingualLyric(second, first, start + secondStart, start + secondStart + second.length, true)
+}
+
+/** A single code switch, even in a repeated chorus, is not a bilingual layout. */
+internal class BilingualPattern {
+    private var total = 0
+    private var paired = 0
+    private var first: String? = null
+    private var varied = false
+
+    fun observe(original: String?) {
+        total++
+        if (original == null) return
+        paired++
+        if (!varied) {
+            val phrase = original.filter(Char::isLetterOrDigit)
+            if (first == null) first = phrase
+            else if (!phrase.equals(first, ignoreCase = true)) varied = true
+        }
+    }
+
+    val consistent: Boolean get() = varied && paired * 3 >= total * 2
+}
+
+internal fun isAuthoredBilingualPair(original: String, translation: String): Boolean =
+    isChineseLine(translation) && isForeignLine(original, marked = true)
+
+/** Preserve a change of language with its own beats, even in a translated song. */
+internal fun MusicLyricLine.hasSungChinese(pair: BilingualLyric): Boolean {
+    if (words.size < 2) return false
+    var cursor = 0
+    var firstTime: Long? = null
+    for (word in words) {
+        val start = cursor
+        cursor += word.text.length
+        if (start >= pair.originalStart && cursor <= pair.originalEnd) continue
+        if (firstHan(word.text) < 0 || word.endMs == word.timeMs) continue
+        if (firstTime == null) firstTime = word.timeMs
+        else if (word.timeMs > firstTime) return true
+    }
+    return false
 }

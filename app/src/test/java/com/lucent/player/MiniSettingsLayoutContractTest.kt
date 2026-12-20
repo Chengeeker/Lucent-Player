@@ -1,5 +1,6 @@
 package com.lucent.player
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -128,6 +129,25 @@ class MiniSettingsLayoutContractTest {
             val columns = musicPresetColumns(count, width.toFloat(), 1.6f)
             assertTrue(columns in 1..count)
             assertEquals(0, count % columns)
+        }
+    }
+
+    @Test fun loadingLyricsReserveSpaceOnFirstOpenAndHoldTheLastLayoutOnTrackChanges() {
+        assertTrue(reserveCoverLyrics(true, loading = true, resolved = false, previous = null))
+        assertFalse(reserveCoverLyrics(false, loading = true, resolved = false, previous = null))
+        for (previous in listOf(false, true)) {
+            assertEquals(previous, reserveCoverLyrics(true, loading = true, resolved = !previous, previous = previous))
+            assertEquals(!previous, reserveCoverLyrics(true, loading = false, resolved = !previous, previous = previous))
+            assertFalse(reserveCoverLyrics(false, loading = true, resolved = false, previous = previous))
+        }
+    }
+
+    @Test fun coverLimitMovesWithLyricSpaceWithoutUpscalingSmallCovers() {
+        assertEquals(320.dp, playerCoverSize(400.dp, 1f))
+        assertEquals(360.dp, playerCoverSize(400.dp, .5f))
+        assertEquals(400.dp, playerCoverSize(400.dp, 0f))
+        for (fraction in listOf(0f, .5f, 1f)) {
+            assertEquals(260.dp, playerCoverSize(260.dp, fraction))
         }
     }
 

@@ -32,7 +32,7 @@ class BilingualIntegrationTest {
     @Test fun translationInsideTheFinalTimedWordPreservesTheEnglishTimingAndGap() {
         val raw = parseMusicLyrics(
             "[00:01.00]<00:01.00>Follow <00:01.50>the river 沿着河流<00:03.00>\n" +
-                "[00:08.00]Stay with me",
+                "[00:08.00]Stay with me陪在我身边",
         )
         assertEquals(translated, raw.lines.first().translation)
         assertEquals(3000L, raw.lines.interludeStartBefore(1))

@@ -196,9 +196,9 @@ internal fun GreenMusicPlayerTransition(
     // Keep this position stable throughout expansion and return. Previously it
     // became zero while fullscreen was visible, so shared elements flew to the
     // selection action bar instead of the raised mini-player.
-    val liftTarget = miniSelectionLift(
-        bottomBarVisible, hasTrack && prefs.musicMiniPlayer, inset,
-    )
+    // Track the destination even before the first song. Otherwise a quick
+    // reversal lands on a compact row that is still rising from under the bar.
+    val liftTarget = miniSelectionLift(bottomBarVisible, prefs.musicMiniPlayer, inset)
     val lift by animateDpAsState(
         targetValue = liftTarget,
         animationSpec = if (!motion) tween(0) else if (bottomBarVisible)
@@ -222,8 +222,7 @@ internal fun GreenMusicPlayerTransition(
     val fillBackground = scheme.surface
     val miniTokens = rememberMiniPlayerGlassTokens()
     val navPx = WindowInsets.navigationBars.getBottom(density).toFloat()
-    // With no visible mini, start above the bottom bar immediately. The normal
-    // mini may still be rising on the very first frame of a new queue.
+    // A player without a visible mini still opens above the bottom bar.
     val sourceLift = if (withoutMini) miniSelectionLift(bottomBarVisible, true, inset) else lift
     val liftPx = with(density) { sourceLift.toPx() }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
