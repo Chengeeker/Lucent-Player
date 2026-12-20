@@ -89,7 +89,9 @@ class MiniSettingsLayoutContractTest {
         assertTrue(result.substringAfter("if (locked) return@LaunchedEffect", "")
             .contains("prefs.lyricOptions.useDirectory(app, folder)"))
         assertTrue(result.contains("app.music.reloadLyrics()"))
-        assertTrue(page.contains("MusicPreferences(\"歌词设置\", miniVisible, onBack) { MusicLyricSettings(prefs) }"))
+        assertTrue(page.contains("MusicPreferences(\"歌词设置\", miniVisible, onBack, overscroll = false)"))
+        assertTrue(page.contains("{ MusicLyricSettings(prefs) }"))
+        assertTrue(source("MusicSettings.kt").contains("verticalScroll(scroll, overscrollEffect = null)"))
         assertTrue(source("MusicTools.kt").contains("MusicTool.LYRICS -> MusicLyricSettings(prefs)"))
         assertTrue(source("MainActivity.kt").contains("\"musicLyrics\" -> LyricSettingsPage("))
     }
