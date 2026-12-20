@@ -85,10 +85,14 @@ internal fun LyricSettingsPage(prefs: AlbumPreferences, miniVisible: Boolean, on
 // The player sheet and the settings route expose exactly the same options.
 @Composable
 internal fun MusicLyricSettings(prefs: AlbumPreferences) {
+    LyricSourceSettings(prefs)
     MusicGroup("显示与排版", Icons.Outlined.TextFields) {
         LucentToggle("封面下显示歌词", prefs.musicCoverLyrics, prefs::updateMusicCoverLyrics)
         LucentToggle("显示译文", prefs.musicShowTranslation, prefs::updateMusicShowTranslation)
-        LucentToggle("居中对齐", prefs.musicLyricsCenter, prefs::updateMusicLyricsCenter)
+        if (prefs.lyricOptions.style.resolved(prefs.pureMusic) == LyricStyle.IMMERSIVE)
+            LucentToggle("居中对齐", prefs.lyricOptions.centered, prefs.lyricOptions::useCenter)
+        else if (prefs.lyricOptions.style.resolved(prefs.pureMusic) == LyricStyle.CLASSIC)
+            LucentToggle("居中对齐", prefs.musicLyricsCenter, prefs::updateMusicLyricsCenter)
         MusicChoice("字号", prefs.musicLyricsFontSize,
             listOf(16, 18, 20, 24, 28, 32, 36, 40).map { LucentChoice(it, "$it sp") },
             prefs::updateMusicLyricsFontSize)
@@ -104,10 +108,11 @@ internal fun MusicLyricSettings(prefs: AlbumPreferences) {
             prefs::updateMusicLyricKaraoke)
     }
     LyricOffsetSetting(prefs)
+    LyricExtraSettings(prefs)
 }
 
 @Composable
-private fun MusicGroup(title: String, icon: ImageVector, content: @Composable ColumnScope.() -> Unit) {
+internal fun MusicGroup(title: String, icon: ImageVector, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.padding(horizontal = 16.dp).semantics { heading() },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -119,7 +124,7 @@ private fun MusicGroup(title: String, icon: ImageVector, content: @Composable Co
 }
 
 @Composable
-private fun <T> MusicChoice(
+internal fun <T> MusicChoice(
     title: String, value: T, options: List<LucentChoice<T>>, onSelect: (T) -> Unit,
 ) {
     var choosing by rememberSaveable(title) { mutableStateOf(false) }

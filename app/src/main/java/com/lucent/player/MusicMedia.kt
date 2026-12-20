@@ -11,6 +11,8 @@ private val audioExtensions = setOf(
 internal fun isAudioFile(name: String, directory: Boolean = false): Boolean =
     !directory && name.substringAfterLast('.', "").lowercase(Locale.ROOT) in audioExtensions
 
+data class LyricFile(val url: String, val name: String, val version: String)
+
 data class MusicTrack(
     val url: String,
     val version: String,
@@ -21,6 +23,7 @@ data class MusicTrack(
     val artwork: ByteArray? = null,
     val lyricsUrl: String? = null,
     val albumArtUri: String? = null,
+    val lyricFiles: List<LyricFile> = emptyList(),
 ) {
     val scopeId: String get() = "$url|$version"
 }
@@ -56,5 +59,6 @@ internal fun folderAudioQueue(items: List<LocalMedia>, mode: AlbumSort, descendi
             val fallback = fallbackMusicLabels(it.name)
             MusicTrack(it.url, it.version, it.name,
                 title = it.musicTitle.ifBlank { fallback.title }, artist = it.musicArtist.ifBlank { fallback.artist },
-                album = it.musicAlbum, lyricsUrl = it.lyricsUrl, albumArtUri = it.musicAlbumArtUri)
+                album = it.musicAlbum, lyricsUrl = it.lyricsUrl, albumArtUri = it.musicAlbumArtUri,
+                lyricFiles = it.lyricFiles)
         }

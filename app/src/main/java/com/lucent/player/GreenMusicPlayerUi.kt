@@ -31,6 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -184,7 +187,7 @@ internal fun GreenMusicMiniPlayer(
         rawLyric.forDisplay(prefs.musicShowTranslation)
     }
     val playbackPosition by music.position.collectAsState()
-    val position = lyricClock(playbackPosition, prefs.musicLyricOffsetMs)
+    val position = lyricClock(playbackPosition, prefs.musicLyricOffsetMs + prefs.lyricOptions.songOffset(track.url))
     val scope = rememberCoroutineScope()
     var showMiniQueue by remember { mutableStateOf(false) }
     val nextIndex = remember(state.index, state.songs.size, state.shuffle) {
@@ -365,7 +368,7 @@ internal fun karaokeGlyphFill(remaining: Float, glyphWidth: Float): Float =
  * with its translated companion, not two competing active indices.
  */
 @Composable
-private fun KaraokeMusicLine(
+internal fun KaraokeMusicLine(
     text: String,
     words: List<MusicLyricWord>,
     positionMs: Float,
@@ -374,6 +377,7 @@ private fun KaraokeMusicLine(
     center: Boolean,
     base: Color,
     accent: Color,
+    complete: Color = accent,
 ) {
     if (words.isEmpty()) {
         Text(text, Modifier.fillMaxWidth(),
@@ -407,9 +411,11 @@ private fun KaraokeMusicLine(
                 begin until cursor
             }
         }
-        Canvas(Modifier.fillMaxWidth().height(with(density) { layout.size.height.toDp() })) {
+        Canvas(Modifier.fillMaxWidth().height(with(density) { layout.size.height.toDp() })
+            .semantics { contentDescription = text }) {
             drawText(layout, color = base.copy(alpha = .55f))
             val mask = Path()
+            val singing = Path()
             words.forEachIndexed { wordIndex, word ->
                 val endMs = word.endMs ?: word.timeMs
                 val fraction = when {
@@ -434,7 +440,7 @@ private fun KaraokeMusicLine(
                                 .coerceAtMost(text.lastIndex)) == androidx.compose.ui.text.style.ResolvedTextDirection.Rtl
                             val left = minOf(rect.left, rect.right)
                             val right = maxOf(rect.left, rect.right)
-                            mask.addRect(androidx.compose.ui.geometry.Rect(
+                            singing.addRect(androidx.compose.ui.geometry.Rect(
                                 if (rtl) right - fill else left,
                                 rect.top,
                                 if (rtl) right else left + fill,
@@ -445,7 +451,8 @@ private fun KaraokeMusicLine(
                     }
                 }
             }
-            clipPath(mask) { drawText(layout, color = accent) }
+            clipPath(mask) { drawText(layout, color = complete) }
+            clipPath(singing) { drawText(layout, color = accent) }
         }
     }
 }
@@ -527,11 +534,14 @@ private fun GreenMusicLyricPanel(
     prefs: AlbumPreferences, onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val options = prefs.lyricOptions
+    val immersive = options.style.resolved(prefs.pureMusic) == LyricStyle.IMMERSIVE
+    val centered = if (immersive) options.centered else prefs.musicLyricsCenter
     if (lyric.lines.isEmpty()) {
         Box(modifier.verticalScroll(rememberScrollState()).padding(24.dp),
             contentAlignment = Alignment.Center) {
             Text(lyric.plain.ifBlank { "这首歌没有可读取的歌词" },
-                textAlign = if (prefs.musicLyricsCenter) TextAlign.Center else TextAlign.Start,
+                textAlign = if (centered) TextAlign.Center else TextAlign.Start,
                 fontSize = prefs.musicLyricsFontSize.sp,
                 lineHeight = (prefs.musicLyricsFontSize * 1.5f).sp,
                 fontWeight = FontWeight(prefs.musicLyricsWeight),
@@ -560,12 +570,12 @@ private fun GreenMusicLyricPanel(
             fontSize = prefs.musicLyricsFontSize.sp,
             lineHeight = (prefs.musicLyricsFontSize * 1.3f).sp,
             fontWeight = FontWeight(prefs.musicLyricsWeight),
-            textAlign = if (prefs.musicLyricsCenter) TextAlign.Center else TextAlign.Start,
+            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
         )
         val translationStyle = androidx.compose.ui.text.TextStyle(
             fontSize = (prefs.musicLyricsFontSize * .68f).sp,
             lineHeight = (prefs.musicLyricsFontSize * .95f).sp,
-            textAlign = if (prefs.musicLyricsCenter) TextAlign.Center else TextAlign.Start,
+            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
         )
         val rowEstimates = remember(lyric.lines, widthPx, mainStyle, translationStyle, density) {
             lyric.lines.map { line ->
@@ -668,8 +678,9 @@ private fun GreenMusicLyricPanel(
         ) {
             itemsIndexed(lyric.lines) { i, line ->
                 val selected = i == current
+                val tint = lyricAccent(line, options.color, immersive)
                 val alpha by animateFloatAsState(
-                    if (selected) 1f else if (prefs.musicLyricsBlur) .48f else .65f,
+                    if (selected) 1f else if (prefs.musicLyricsBlur && immersive) .37f else if (prefs.musicLyricsBlur) .48f else .65f,
                     animationSpec = tween(280, easing = CubicBezierEasing(.645f,.045f,.355f,1f)),
                     label = "GreenMusic lyric fade",
                 )
@@ -691,23 +702,32 @@ private fun GreenMusicLyricPanel(
                                 observedRowHeights[i] = size.height
                         }
                         .graphicsLayer { this.alpha = alpha; scaleX = scale; scaleY = scale }
+                        .then(if (!selected && immersive && prefs.musicLyricsBlur && !dragged &&
+                            android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(1.1.dp) else Modifier)
                         .clickable(onClick = hapticClick { onSeek(line.timeMs) })
                         .padding(vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
+                    LyricHints(line, options, centered, tint)
                     KaraokeMusicLine(
                         text = line.text, words = words, positionMs = karaokeTime,
                         fontSize = prefs.musicLyricsFontSize,
                         weight = if (selected) prefs.musicLyricsWeight
                             else (prefs.musicLyricsWeight - 100).coerceAtLeast(100),
-                        center = prefs.musicLyricsCenter,
-                        base = MaterialTheme.colorScheme.onSurface,
-                        accent = MaterialTheme.colorScheme.primary,
+                        center = centered,
+                        base = if (selected && words.isEmpty() && options.color && line.marks.singer.isNotBlank())
+                            tint else MaterialTheme.colorScheme.onSurface,
+                        accent = tint,
+                        complete = if (immersive && line.marks.color == null && line.marks.singer.isBlank())
+                            MaterialTheme.colorScheme.onSurface else tint,
                     )
+                    if (options.harmony && line.marks.harmony.isNotBlank()) Text(line.marks.harmony,
+                        Modifier.fillMaxWidth(), color = tint, fontSize = (prefs.musicLyricsFontSize * .66f).sp,
+                        textAlign = if (centered) TextAlign.Center else TextAlign.Start)
                     if (line.translation.isNotBlank()) {
                         Text(
                             line.translation, Modifier.fillMaxWidth(),
-                            textAlign = if (prefs.musicLyricsCenter) TextAlign.Center else TextAlign.Start,
+                            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
                             fontSize = (prefs.musicLyricsFontSize * .68f).sp,
                             lineHeight = (prefs.musicLyricsFontSize * .95f).sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -789,10 +809,13 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
     }
     val loadingLyrics by music.lyricsLoading.collectAsState()
     val position by music.position.collectAsState()
-    val lyricPosition = lyricClock(position, prefs.musicLyricOffsetMs)
+    val lyricShift = prefs.musicLyricOffsetMs + (track?.let { prefs.lyricOptions.songOffset(it.url) } ?: 0)
+    val lyricPosition = lyricClock(position, lyricShift)
     val duration by music.duration.collectAsState()
     val scope = rememberCoroutineScope()
-    var showLyrics by remember(track?.scopeId) { mutableStateOf(false) }
+    val lyricStyle = prefs.lyricOptions.style.resolved(prefs.pureMusic)
+    var showLyrics by remember(track?.scopeId.takeIf { lyricStyle == LyricStyle.CLASSIC }) { mutableStateOf(false) }
+    var manageLyrics by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     var tool by remember { mutableStateOf<MusicTool?>(null) }
     MusicScreenAwake(expanded && state.playing && prefs.musicKeepScreenOn)
@@ -807,6 +830,7 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
     }
     LaunchedEffect(expanded) {
         if (!expanded) {
+            manageLyrics = false
             showQueue = false
             tool = null
             showLyrics = false // ensure the album cover is the shared mini-player endpoint
@@ -828,7 +852,9 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
         }
     }
     val artworkScheme = artworkSchemeByTrack ?: base
-    MaterialTheme(colorScheme = artworkScheme) {
+    val rich = lyricStyle != LyricStyle.CLASSIC && showLyrics
+    val scheme = remember(artworkScheme, rich) { if (rich) immersiveLyricScheme(artworkScheme) else artworkScheme }
+    MaterialTheme(colorScheme = scheme) {
     val gradient = Brush.verticalGradient(listOf(
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = .46f)
             .compositeOver(MaterialTheme.colorScheme.surface),
@@ -892,9 +918,19 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
             }
             val lyricsPanel: @Composable () -> Unit = {
                 if (dual && loadingLyrics) CircularProgressIndicator(Modifier.then(controls))
-                else GreenMusicLyricPanel(lyric, lyricPosition, lyricClock(duration, prefs.musicLyricOffsetMs), prefs,
-                        onSeek = { ms -> scope.launch { music.seek(lyricSeek(ms, prefs.musicLyricOffsetMs)) } },
-                        modifier = Modifier.fillMaxSize().then(controls))
+                else BoxWithConstraints(Modifier.fillMaxSize().then(controls)) {
+                    val compact = maxHeight < 230.dp
+                    Column(Modifier.fillMaxSize()) {
+                        val area = Modifier.weight(1f).fillMaxWidth()
+                        val total = lyricClock(duration, lyricShift)
+                        val seek: (Long) -> Unit = { ms -> scope.launch { music.seek(lyricSeek(ms, lyricShift)) } }
+                        if (lyricStyle == LyricStyle.PICTURE) {
+                            PictureLyrics(track, lyric, lyricPosition, total, prefs, area, seek)
+                        } else GreenMusicLyricPanel(lyric, lyricPosition, total, prefs, seek, area)
+                        if (!compact || lyricStyle != LyricStyle.CLASSIC)
+                            LyricToolbar(rawLyric, lyricPosition, prefs, compact) { manageLyrics = true }
+                    }
+                }
             }
             val transport: @Composable () -> Unit = {
                 // Keep its layout measured so the album cover and title do not jump.
@@ -1035,6 +1071,8 @@ internal fun GreenMusicPlayerScreen(music: LucentPlayerMusicPlayback, prefs: Alb
         }
     }
     if (showQueue) GreenMusicQueueSheet(music) { showQueue = false }
+    if (manageLyrics && track != null) SongLyricDialog(LocalContext.current.applicationContext as AlbumApplication,
+        track, prefs) { manageLyrics = false }
     tool?.let { MusicToolSheet(it, music, prefs) { tool = null } }
     }
 }

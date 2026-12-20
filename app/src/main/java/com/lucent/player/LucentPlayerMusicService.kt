@@ -22,6 +22,7 @@ import com.google.common.util.concurrent.Futures
 class LucentPlayerMusicService : MediaSessionService() {
     private var musicSession: MediaSession? = null
     private val music get() = (application as AlbumApplication).music
+    private val playbackTools get() = (application as AlbumApplication).playbackTools
     private val preferences by lazy { getSharedPreferences("appearance", MODE_PRIVATE) }
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         if (key == null || key == "musicSkipSilence") {
@@ -57,6 +58,7 @@ class LucentPlayerMusicService : MediaSessionService() {
                 else Futures.immediateFuture(emptyList())
             }).build()
         music.timer.attach(player)
+        playbackTools.attach(player) { music.sleepTimer }
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (!player.isPlaying || !events.containsAny(
@@ -90,6 +92,7 @@ class LucentPlayerMusicService : MediaSessionService() {
     override fun onDestroy() {
         preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
         musicSession?.let {
+            playbackTools.detach(it.player)
             music.timer.detach(it.player)
             it.player.release()
             it.release()

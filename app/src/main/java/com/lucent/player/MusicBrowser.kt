@@ -130,7 +130,7 @@ internal fun MusicBrowser(
     miniVisible: Boolean, musicDismissed: Boolean, currentId: String?, showPlayNext: Boolean,
     selecting: Boolean, selected: List<String>, onRefresh: () -> Unit, onSettings: () -> Unit,
     onSelect: (String) -> Unit, onSelectAll: (List<MusicTrack>) -> Unit, onCancelSelection: () -> Unit,
-    onRestoreMusic: () -> Unit, onAudio: (List<MusicTrack>, Int) -> Unit,
+    onRestoreMusic: () -> Unit, onAudio: (List<MusicTrack>, Int, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -204,6 +204,8 @@ internal fun MusicBrowser(
             MusicSection.ALBUMS -> library?.albums
             MusicSection.ARTISTS -> library?.artists
             MusicSection.FOLDERS -> library?.folders
+            MusicSection.GENRES -> library?.genres
+            MusicSection.YEARS -> library?.years
             else -> null
         }
         val tracks = when {
@@ -217,12 +219,13 @@ internal fun MusicBrowser(
         val waiting = (library == null || loading) && library?.tracks.isNullOrEmpty()
         val scope = rememberCoroutineScope()
         val interactive = active && page == screen
-        val play: (List<MusicTrack>, Int) -> Unit = { queue, start ->
+        fun requestPlayback(queue: List<MusicTrack>, start: Int, albumOrder: Boolean) {
             if (interactive && !selecting) {
                 focus.clearFocus()
-                onAudio(queue, start)
+                onAudio(queue, start, albumOrder)
             }
         }
+        val play: (List<MusicTrack>, Int) -> Unit = { queue, start -> requestPlayback(queue, start, albumOrder = false) }
         val body: @Composable () -> Unit = {
             val grid = rememberLazyGridState()
             var lastTop by remember { mutableIntStateOf(navigation.topRequest) }
@@ -283,7 +286,8 @@ internal fun MusicBrowser(
                             currentId, showPlayNext, selecting, selected, onSelect = {
                                 if (interactive) { focus.clearFocus(); onSelect(it) }
                             },
-                            onAudio = play, openGroup = { navigation.detail = it },
+                            onAudio = play, onPlayAlbum = { requestPlayback(it, 0, albumOrder = true) },
+                            openGroup = { navigation.detail = it },
                         )
                     }
                 }

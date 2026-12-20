@@ -10,6 +10,7 @@ import dev.chengeeker.lucent.LucentStyle
 
 class AlbumPreferences(private val context: Context) {
     private val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+    internal val lyricOptions = LyricOptions(context)
     internal var favoritePhotos by mutableStateOf(prefs.getStringSet("favoritePhotos", emptySet()).orEmpty().toSet())
         private set
 

@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
@@ -40,8 +41,9 @@ fun PageStack(routes: List<ReviewRoute>, content: @Composable (ReviewRoute) -> U
         mounted.toList().forEach { route -> key(route.key) {
             val live = route.key in liveKeys
             val active = live && route.key == liveKeys.lastOrNull()
-            val offset = remember { Animatable(if (route.name == "root") 0f else 1f) }
+            val offset = remember { Animatable(if (!motion || route.name == "root") 0f else 1f) }
             val underneathOffset = remember { Animatable(0f) }
+            val moving by remember { derivedStateOf { offset.value != 0f || underneathOffset.value != 0f } }
             val owner = remember { PageLifecycle() }
             val currentActive by rememberUpdatedState(active)
             DisposableEffect(host, owner) {
@@ -67,6 +69,17 @@ fun PageStack(routes: List<ReviewRoute>, content: @Composable (ReviewRoute) -> U
             Box(Modifier.fillMaxSize().graphicsLayer { translationX = (offset.value + underneathOffset.value) * width * direction }
                 .then(if (active) Modifier else Modifier.clearAndSetSemantics {})) {
                 CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalPageActive provides active, LocalReviewRoute provides route) { content(route) }
+                // Hit testing happens on down. A sibling above the content keeps a new
+                // press off both moving pages, without taking over an existing gesture
+                // or hiding the active page from accessibility. On pop the departing
+                // page stays mounted above the newly active page until it slides out.
+                if (!active || route.backProgress != null || (motion && (mounted.lastOrNull() !== route || moving))) {
+                    Box(Modifier.matchParentSize().pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    })
+                }
             }
         } }
     }

@@ -40,7 +40,8 @@ internal fun MusicCollectionGrid(
     section: MusicSection?, groups: List<MusicGroup>?, group: MusicGroup?, tracks: List<MusicTrack>,
     searching: Boolean, query: String, pending: Boolean, error: String?, retry: () -> Unit,
     currentId: String?, showPlayNext: Boolean, selecting: Boolean, selected: List<String>,
-    onSelect: (String) -> Unit, onAudio: (List<MusicTrack>, Int) -> Unit, openGroup: (String) -> Unit,
+    onSelect: (String) -> Unit, onAudio: (List<MusicTrack>, Int) -> Unit,
+    onPlayAlbum: (List<MusicTrack>) -> Unit, openGroup: (String) -> Unit,
 ) {
     if (groups == null && tracks.isEmpty() && error == null) {
         when {
@@ -48,7 +49,7 @@ internal fun MusicCollectionGrid(
             searching && pending -> MusicBrowserMessage("正在搜索", busy = true)
             searching -> MusicBrowserMessage("没有匹配的歌曲", "试试更短的关键词或其他写法。")
             section == MusicSection.FAVORITES -> MusicBrowserMessage("还没有收藏", "轻点歌曲旁的爱心，就能在这里找到它。")
-            section == MusicSection.RECENT -> MusicBrowserMessage("暂无播放记录", "在纯音乐模式下听过的歌曲会显示在这里。")
+            section == MusicSection.RECENT -> MusicBrowserMessage("暂无播放记录", "开启音乐专属模式后，听过的歌曲会显示在这里。")
             else -> MusicBrowserMessage("没有可用的歌曲", "请检查媒体库中的文件夹规则。", onRefresh = retry)
         }
         return
@@ -71,7 +72,7 @@ internal fun MusicCollectionGrid(
                 Column {
                     if (error != null) MusicScanError(error, retry)
                     if (group != null) {
-                        MusicGroupHeading(group, music, onAudio, selecting)
+                        MusicGroupHeading(group, music, onAudio, onPlayAlbum, selecting)
                     } else if (groups == null && tracks.isNotEmpty()) {
                         MusicQueueActions(
                             tracks, prefs, section, searching && query.isEmpty(), selecting, onAudio,
@@ -81,6 +82,8 @@ internal fun MusicCollectionGrid(
                             Text("${groups.size} ${when (section) {
                                 MusicSection.ARTISTS -> "位歌手"
                                 MusicSection.FOLDERS -> "个文件夹"
+                                MusicSection.GENRES -> "种流派"
+                                MusicSection.YEARS -> "个年份"
                                 else -> "张专辑"
                             }}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
                             MusicSortMenu(prefs)
@@ -128,10 +131,12 @@ internal fun MusicScanError(error: String, retry: () -> Unit) {
 
 @Composable
 private fun MusicGroupHeading(
-    group: MusicGroup, music: LucentPlayerMusicPlayback, play: (List<MusicTrack>, Int) -> Unit, selecting: Boolean,
+    group: MusicGroup, music: LucentPlayerMusicPlayback, play: (List<MusicTrack>, Int) -> Unit,
+    playAlbum: (List<MusicTrack>) -> Unit, selecting: Boolean,
 ) {
     val artist = group.key.startsWith("artist:")
-    val subtitle = if (artist) group.subtitle else "${group.subtitle} · ${group.tracks.size} 首"
+    val subtitle = if (artist || group.key.startsWith("genre:") || group.key.startsWith("year:"))
+        group.subtitle else "${group.subtitle} · ${group.tracks.size} 首"
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         MusicArtwork(rememberMusicRow(music, group.tracks.first()),
             Modifier.size(96.dp).clip(if (artist) CircleShape else RoundedCornerShape(22.dp)))
@@ -140,7 +145,10 @@ private fun MusicGroupHeading(
             Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             if (!selecting) Row(verticalAlignment = Alignment.CenterVertically) {
-                FilledIconButton(onClick = hapticClick { play(group.tracks, 0) }, modifier = Modifier.size(54.dp)) {
+                FilledIconButton(onClick = hapticClick {
+                    // MusicCatalog already orders album tracks by disc and track number.
+                    if (group.key.startsWith("album:")) playAlbum(group.tracks) else play(group.tracks, 0)
+                }, modifier = Modifier.size(54.dp)) {
                     Icon(Icons.Rounded.PlayArrow, "播放全部", Modifier.size(30.dp))
                 }
                 Spacer(Modifier.width(8.dp))

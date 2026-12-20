@@ -92,7 +92,7 @@ internal fun LibrarySettingsPage(
         LucentCard {
             val types = MediaKind.entries.filter { it in prefs.enabledMedia }.joinToString("、") { it.label }
             val summary = when {
-                prefs.pureMusic -> "音乐 · 纯音乐模式"
+                prefs.pureMusic -> "音乐专属模式"
                 prefs.musicOnly -> "音乐 · 歌曲列表"
                 else -> "$types · ${prefs.tabLayout.label}"
             }
@@ -147,10 +147,10 @@ internal fun MediaTypesPage(prefs: AlbumPreferences, onBack: () -> Unit, report:
             style = MaterialTheme.typography.bodySmall)
         if (prefs.musicOnly) {
             LucentSection("音乐体验") {
-                LucentToggle("纯音乐模式", prefs.pureMusic, onChange = { enabled ->
+                LucentToggle("音乐专属模式", prefs.pureMusic, onChange = { enabled ->
                     runCatching { prefs.updatePureMusic(enabled) }
-                        .onFailure { report("无法保存纯音乐模式，请重试。") }
-                }, subtitle = "开启音乐首页、搜索和曲库，在本机记录最近播放的歌曲。",
+                        .onFailure { report("无法保存音乐专属模式设置，请重试。") }
+                }, subtitle = "关闭时只显示歌曲列表。开启后可切换首页、搜索和曲库，最近播放仅保存在本机。",
                     icon = Icons.Outlined.Headphones)
             }
         } else LucentSection("底栏入口") {
