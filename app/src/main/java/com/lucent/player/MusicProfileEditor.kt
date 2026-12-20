@@ -223,8 +223,14 @@ private fun MusicProfileDialog(
     val profile = draft.value
     val ready = model.ready
     val colors = MaterialTheme.colorScheme
+    var confirmDiscard by remember(draft) { mutableStateOf(false) }
     ReviewAlertDialog(
-        onDismissRequest = model::dismiss, fitKeyboard = true,
+        onDismissRequest = {
+            if (!model.saving) {
+                if (draft.changed) confirmDiscard = true else model.dismiss()
+            }
+        },
+        fitKeyboard = true,
         title = { Text("编辑个人封面") },
         text = {
             val focus = LocalFocusManager.current
@@ -238,17 +244,19 @@ private fun MusicProfileDialog(
                 }
             }
             val config = LocalConfiguration.current
-            val fields: @Composable () -> Unit = {
+            val fields: @Composable (Boolean, Boolean) -> Unit = { nameOnly, showHint ->
                 OutlinedTextField(
                     value = profile.nickname, onValueChange = draft::rename, enabled = ready,
                     modifier = Modifier.fillMaxWidth().focusRequester(nickname),
                     singleLine = true, label = { Text("昵称") },
                     placeholder = { Text(MusicProfile().displayName) },
-                    supportingText = { Text("最多 $MUSIC_PROFILE_NAME_LIMIT 个字，仅保存在本机") },
+                    supportingText = if (showHint) {
+                        { Text("最多 $MUSIC_PROFILE_NAME_LIMIT 个字，仅保存在本机") }
+                    } else null,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                 )
-                for (slot in ProfilePhotoSlot.entries) {
+                if (!nameOnly) for (slot in ProfilePhotoSlot.entries) {
                     val avatar = slot == ProfilePhotoSlot.AVATAR
                     val label = if (avatar) "头像" else "背景"
                     val custom = if (avatar) profile.avatar != null else profile.banner != null
@@ -283,8 +291,12 @@ private fun MusicProfileDialog(
                 }
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val wide = maxWidth >= 440.dp && config.screenWidthDp > config.screenHeightDp
-                val showPreview = maxHeight >= 228.dp || WindowInsets.ime.getBottom(LocalDensity.current) == 0
+                val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                val nameOnly = typing && maxHeight < 228.dp
+                val showHint = !nameOnly || maxHeight >= 104.dp
+                val wide = !nameOnly && maxWidth >= 440.dp && config.screenWidthDp > config.screenHeightDp
+                val showPreview = !typing || maxHeight >= 374.dp
+                val spacing = if (wide || maxHeight < 450.dp) 6.dp else 10.dp
                 val preview: @Composable () -> Unit = {
                     MusicProfilePreview(profile, Modifier.fillMaxWidth(), onEditName = editName.takeIf { ready })
                 }
@@ -297,10 +309,10 @@ private fun MusicProfileDialog(
                     // Keep the input in the same parent on rotation. Removing and reinserting
                     // a focused field ends the IME session, even when the draft survives.
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(if (wide) 6.dp else 10.dp)) {
+                        verticalArrangement = Arrangement.spacedBy(spacing)) {
                         if (!wide && showPreview) preview()
-                        fields()
-                        if (!wide) editActions()
+                        fields(nameOnly, showHint)
+                        if (!wide && !nameOnly) editActions()
                     }
                 }
             }
@@ -313,5 +325,8 @@ private fun MusicProfileDialog(
                 Text(if (model.saving) "保存中" else "保存")
             }
         },
+    )
+    if (confirmDiscard) DiscardEditorDialog(
+        keepEditing = { confirmDiscard = false }, discard = model::dismiss,
     )
 }

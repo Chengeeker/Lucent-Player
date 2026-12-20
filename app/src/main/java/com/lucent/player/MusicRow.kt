@@ -32,27 +32,31 @@ internal fun rememberMusicRow(music: LucentPlayerMusicPlayback, song: MusicTrack
 internal fun artistArtworkCandidates(tracks: List<MusicTrack>): List<MusicTrack> =
     tracks.asSequence().take(16).distinctBy { it.albumArtUri ?: it.album.ifBlank { it.url } }.take(3).toList()
 
+internal inline fun artistCover(
+    candidates: List<MusicTrack>, cacheOnly: Boolean, read: (MusicTrack) -> EmbeddedMusicTags?,
+): MusicTrack? {
+    for (song in candidates) {
+        if (song.artwork != null) return song
+        val tags = read(song)
+        // A cache miss leaves this release undecided. An unsuccessful read can skip it.
+        if (cacheOnly && tags == null) return null
+        if (tags?.cover != null) return musicListTrack(song, tags)
+    }
+    return candidates.firstOrNull()
+}
+
 @Composable
 internal fun rememberGroupCover(music: LucentPlayerMusicPlayback, group: MusicGroup): MusicTrack {
     val first = group.tracks.first()
     if (!group.key.startsWith("artist:") || group.tracks.size == 1) return rememberMusicRow(music, first)
     val candidates = remember(group) { artistArtworkCandidates(group.tracks) }
     var cover by remember(music, group) {
-        mutableStateOf(candidates.firstNotNullOfOrNull { song ->
-            if (song.artwork != null) song
-            else music.cachedTags(song)?.takeIf { it.cover != null }?.let { musicListTrack(song, it) }
-        } ?: first)
+        mutableStateOf(artistCover(candidates, cacheOnly = true) { music.cachedTags(it) })
     }
     LaunchedEffect(music, group) {
-        if (cover.artwork == null) for (song in candidates) {
-            val tags = music.warmTags(song)
-            if (tags?.cover != null) {
-                cover = musicListTrack(song, tags)
-                break
-            }
-        }
+        if (cover == null) cover = artistCover(candidates, cacheOnly = false) { music.warmTags(it) }
     }
-    return cover
+    return cover ?: first
 }
 
 internal const val locateSongLabel = "定位到当前歌曲"
