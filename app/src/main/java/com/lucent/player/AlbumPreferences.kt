@@ -11,7 +11,6 @@ import dev.chengeeker.lucent.LucentStyle
 
 class AlbumPreferences(private val context: Context) {
     private val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
-    internal val lyricOptions = LyricOptions(context)
     internal var favoritePhotos by mutableStateOf(prefs.getStringSet("favoritePhotos", emptySet()).orEmpty().toSet())
         private set
 
@@ -80,6 +79,7 @@ class AlbumPreferences(private val context: Context) {
     internal val savedLyricWeight get() = prefs.getInt("savedLyricWeight", 0).takeIf { it in 100..900 }
     var musicLyricsCenter by mutableStateOf(prefs.getBoolean("musicLyricsCenter", true))
         private set
+    internal val lyricOptions = LyricOptions(context) { musicLyricsCenter }
     var musicLyricsBlur by mutableStateOf(prefs.getBoolean("musicLyricsBlur", true))
         private set
     var musicLyricsStagger by mutableStateOf(prefs.getBoolean("musicLyricsStagger", true))
@@ -100,6 +100,25 @@ class AlbumPreferences(private val context: Context) {
 
     internal fun librarySort(tab: LibraryTab): LibrarySort =
         if (tab == LibraryTab.MIXED) LibrarySort(sortMode, sortDescending) else otherSorts.getValue(tab)
+
+    // The dedicated browser can sort artist and album pages without changing the ordinary music list.
+    private var savedMusicBrowserSort by mutableStateOf(
+        prefs.getString("musicBrowserSortMode", null)?.let { key ->
+            LibraryTab.MUSIC.sortModes.firstOrNull { it.key == key }?.let { mode ->
+                LibrarySort(mode, prefs.getBoolean("musicBrowserSortDescending", true))
+            }
+        },
+    )
+    internal val musicBrowserSort get() = savedMusicBrowserSort ?: librarySort(LibraryTab.MUSIC)
+
+    internal fun updateMusicBrowserSort(mode: AlbumSort) {
+        if (!pureMusic) return
+        require(mode in LibraryTab.MUSIC.sortModes)
+        val next = musicBrowserSort.change(mode)
+        check(prefs.edit().putString("musicBrowserSortMode", next.mode.key)
+            .putBoolean("musicBrowserSortDescending", next.descending).commit())
+        savedMusicBrowserSort = next
+    }
 
     internal fun updateLibrarySort(tab: LibraryTab, mode: AlbumSort) {
         require(mode in tab.sortModes)
@@ -138,10 +157,15 @@ class AlbumPreferences(private val context: Context) {
     internal val musicOnly get() = enabledMedia == LibraryTab.MUSIC.kinds
     private var musicModeEnabled by mutableStateOf(prefs.getBoolean("pureMusic", false))
     internal val pureMusic get() = musicOnly && musicModeEnabled
-    internal var musicStart by mutableStateOf(MusicDestination.from(prefs.getString("musicStart", null)))
+    private val legacyShortcut = prefs.getString("musicShortcut", null)
+    internal var musicShortcuts by mutableStateOf(musicShortcutsFrom(prefs.getString("musicShortcuts", null), legacyShortcut))
         private set
-    internal var musicShortcut by mutableStateOf(musicShortcutFrom(prefs.getString("musicShortcut", null)))
-        private set
+    internal val musicDestinations get() = fixedMusicTabs + musicShortcuts
+    // Keep the preferred start even while its tab is hidden. The ordinary library owns a separate defaultTab.
+    private var preferredMusicStart by mutableStateOf(
+        MusicDestination.from(prefs.getString("musicStart", null), musicShortcutsFrom(null, legacyShortcut).single()),
+    )
+    internal val musicStart get() = preferredMusicStart.takeIf { it in musicDestinations } ?: MusicDestination.LIBRARY
     internal var favoriteSongs by mutableStateOf(prefs.getStringSet("favoriteSongs", null).orEmpty().toSet())
         private set
     internal var recentSongs by mutableStateOf(
@@ -171,15 +195,18 @@ class AlbumPreferences(private val context: Context) {
         musicModeEnabled = enabled
     }
 
-    internal fun updateMusicShortcut(section: MusicSection) {
-        if (!pureMusic || section !in musicShortcutOptions || section == musicShortcut) return
-        check(prefs.edit().putString("musicShortcut", section.name).commit())
-        musicShortcut = section
+    internal fun updateMusicShortcuts(selected: List<MusicDestination>) {
+        if (!pureMusic) return
+        val next = selected.musicShortcutsOnly()
+        if (next == musicShortcuts) return
+        check(prefs.edit().putString("musicShortcuts", next.encodeMusicShortcuts()).commit())
+        musicShortcuts = next
     }
 
     internal fun updateMusicStart(destination: MusicDestination) {
+        if (!pureMusic || destination !in musicDestinations) return
         prefs.edit().putString("musicStart", destination.name).apply()
-        musicStart = destination
+        preferredMusicStart = destination
     }
 
     internal fun toggleFavoriteSong(url: String) {

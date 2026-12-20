@@ -534,11 +534,12 @@ private fun GreenMusicLyricPanel(
     val options = prefs.lyricOptions
     val immersive = options.style.resolved(prefs.pureMusic) == LyricStyle.IMMERSIVE
     val centered = if (immersive) options.centered else prefs.musicLyricsCenter
+    val lyricAlign = if (centered) TextAlign.Center else TextAlign.Start
     if (lyric.lines.isEmpty()) {
         Box(modifier.verticalScroll(rememberScrollState()).padding(24.dp),
             contentAlignment = Alignment.Center) {
-            Text(lyric.plain.ifBlank { "这首歌没有可读取的歌词" },
-                textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+            Text(lyric.plain.ifBlank { "这首歌没有可读取的歌词" }, Modifier.fillMaxWidth(),
+                textAlign = if (lyric.plain.isBlank()) TextAlign.Center else lyricAlign,
                 fontSize = prefs.musicLyricsFontSize.sp,
                 lineHeight = (prefs.musicLyricsFontSize * 1.5f).sp,
                 fontWeight = FontWeight(prefs.musicLyricsWeight),
@@ -562,12 +563,12 @@ private fun GreenMusicLyricPanel(
             fontSize = prefs.musicLyricsFontSize.sp,
             lineHeight = (prefs.musicLyricsFontSize * 1.3f).sp,
             fontWeight = FontWeight(prefs.musicLyricsWeight),
-            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+            textAlign = lyricAlign,
         )
         val translationStyle = androidx.compose.ui.text.TextStyle(
             fontSize = (prefs.musicLyricsFontSize * .68f).sp,
             lineHeight = (prefs.musicLyricsFontSize * .95f).sp,
-            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+            textAlign = lyricAlign,
         )
         val rowEstimates = remember(lyric.lines, widthPx, mainStyle, translationStyle, density) {
             lyric.lines.map { line ->
@@ -713,11 +714,11 @@ private fun GreenMusicLyricPanel(
                     )
                     if (options.harmony && line.marks.harmony.isNotBlank()) Text(line.marks.harmony,
                         Modifier.fillMaxWidth(), color = tint, fontSize = (prefs.musicLyricsFontSize * .66f).sp,
-                        textAlign = if (centered) TextAlign.Center else TextAlign.Start)
+                        textAlign = lyricAlign)
                     if (line.translation.isNotBlank()) {
                         Text(
                             line.translation, Modifier.fillMaxWidth(),
-                            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                            textAlign = lyricAlign,
                             fontSize = (prefs.musicLyricsFontSize * .68f).sp,
                             lineHeight = (prefs.musicLyricsFontSize * .95f).sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

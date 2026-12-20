@@ -46,7 +46,7 @@ internal fun MusicCollectionGrid(
     currentId: String?, showPlayNext: Boolean, selecting: Boolean, selected: List<String>,
     onSelect: (String) -> Unit, onAudio: (List<MusicTrack>, Int) -> Unit,
     onPlayAlbum: (List<MusicTrack>) -> Unit, onShuffle: (List<MusicTrack>) -> Unit, openGroup: (String) -> Unit,
-    tabsVisible: Boolean, onSort: (Float) -> Unit,
+    onSort: (Float) -> Unit,
 ) {
     if (groups == null && tracks.isEmpty() && error == null) {
         when {
@@ -72,7 +72,7 @@ internal fun MusicCollectionGrid(
             groups != null -> GridCells.Adaptive(132.dp)
             else -> GridCells.Fixed(if (maxWidth >= 780.dp) 2 else 1)
         }
-        val top = musicGridTop(LocalContentTop.current, tabsVisible)
+        val top = musicGridTop(LocalContentTop.current)
         LazyVerticalGrid(
             columns = columns, state = grid, modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

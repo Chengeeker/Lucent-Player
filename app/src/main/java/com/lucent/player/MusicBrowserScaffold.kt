@@ -31,11 +31,9 @@ import dev.chengeeker.lucent.review.GalleryPhotoMenuItem
 import dev.chengeeker.lucent.review.LocalContentTop
 import dev.chengeeker.lucent.review.recordBackdrop
 
-internal val musicFilterClearance = 12.dp
 internal val LocalMusicContentBottom = compositionLocalOf { 0.dp }
 
-internal fun musicGridTop(headerHeight: Dp, filtersVisible: Boolean) =
-    if (filtersVisible) headerHeight else headerHeight + musicFilterClearance
+internal fun musicGridTop(headerHeight: Dp) = headerHeight + 12.dp
 
 // Prefer below the 48 dp LucentIcon. Open above it on short displays before resorting to a scrollable menu.
 internal fun musicSortMenuTop(anchorBottom: Dp, safeTop: Dp, availableBottom: Dp): Dp {
@@ -46,7 +44,7 @@ internal fun musicSortMenuTop(anchorBottom: Dp, safeTop: Dp, availableBottom: Dp
     return (anchorBottom - 48.dp - 4.dp - menuHeight).coerceIn(safeTop, lastTop)
 }
 
-/** Measure both header rows before composing the grid. Only the scrolling body feeds the two glass surfaces. */
+/** Measure the header before composing the grid. Only the scrolling body feeds the two glass surfaces. */
 @Composable
 internal fun MusicBrowserScaffold(
     prefs: AlbumPreferences, bottom: Dp, interactive: Boolean, modifier: Modifier = Modifier,
@@ -83,13 +81,13 @@ internal fun MusicBrowserScaffold(
                 }
             }
             if (sorting) BoxWithConstraints(Modifier.fillMaxSize()) {
-                val sort = prefs.librarySort(LibraryTab.MUSIC)
+                val sort = prefs.musicBrowserSort
                 val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
                 val items = LibraryTab.MUSIC.sortModes.map { mode ->
                     GalleryPhotoMenuItem("按${mode.label}", trailingIcon = if (sort.mode != mode) null else ({
                         Icon(if (sort.descending) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,
                             if (sort.descending) "降序" else "升序")
-                    })) { prefs.updateLibrarySort(LibraryTab.MUSIC, mode) }
+                    })) { prefs.updateMusicBrowserSort(mode) }
                 }
                 // Song rows and the solid menu use the same container color. Separate the
                 // floating menu from them without changing the selected glass material.

@@ -4,15 +4,47 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import dev.chengeeker.lucent.review.glassReleaseTarget
 import org.junit.Assert.*
 import org.junit.Test
 
 class ContractsTest {
-    @Test fun twoActionGlassBarCannotSelectAThirdActionOrActivateOnSwipe() {
-        assertEquals(1, dev.chengeeker.lucent.review.glassReleaseTarget(-1, 1, 0f, false, false, false, false, 2))
-        assertNull(dev.chengeeker.lucent.review.glassReleaseTarget(-1, 1, 1200f, false, true, true, false, 2))
-        assertNull(dev.chengeeker.lucent.review.glassReleaseTarget(1, 2, 1200f, false, true, true, false, 2))
-        assertEquals(2, dev.chengeeker.lucent.review.glassReleaseTarget(1, 2, 1200f, false, true, true, false))
+    @Test fun twoActionGlassBarAcceptsOnlyTapsOnPropertiesAndDelete() {
+        for (action in 0..1) {
+            assertEquals(action, glassReleaseTarget(-1, action, 0f, false, false, false, false, 2))
+            assertNull(glassReleaseTarget(-1, action, 180f, false, true, true, false, 2))
+            assertNull(glassReleaseTarget(-1, action, 1200f, false, true, true, false, 2))
+            assertNull(glassReleaseTarget(-1, action, 0f, true, true, false, false, 2))
+        }
+        assertNull(glassReleaseTarget(1, 2, 1200f, false, true, true, false, 2))
+        assertEquals(2, glassReleaseTarget(1, 2, 1200f, false, true, true, false))
+    }
+
+    @Test fun slowDragsSelectTheReleaseTabButFlingsMoveAtMostOneTab() {
+        for (count in 2..5) {
+            val last = count - 1
+            // GlassNavigation passes its moved flag as vertical, including on horizontal drags.
+            fun drag(start: Int, end: Int, velocity: Float) = glassReleaseTarget(
+                start, end, velocity, longPress = false, dragged = true, vertical = true,
+                cancelled = false, itemCount = count,
+            )
+            assertEquals(last, drag(0, last, 180f))
+            assertEquals(0, drag(last, 0, -180f))
+            assertEquals(1, drag(0, last, 1200f))
+            assertEquals(last - 1, drag(last, 0, -1200f))
+            assertEquals(last, drag(last - 1, last, 1200f))
+            assertNull(drag(0, 0, -1200f))
+            assertNull(drag(last, last, 1200f))
+        }
+    }
+
+    @Test fun retappingTheActiveTabCanScrollToTopButVerticalAndCancelledDragsDoNothing() {
+        for (count in 2..5) {
+            val last = count - 1
+            assertEquals(last, glassReleaseTarget(last, last, 0f, false, false, false, false, count))
+            assertNull(glassReleaseTarget(0, last, 0f, false, false, true, false, count))
+            assertNull(glassReleaseTarget(0, last, 1200f, false, true, true, true, count))
+        }
     }
 
     @Test

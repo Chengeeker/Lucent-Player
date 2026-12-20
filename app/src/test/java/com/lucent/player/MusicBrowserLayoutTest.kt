@@ -10,14 +10,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MusicBrowserLayoutTest {
-    @Test fun clearanceIsInsideThePinnedFiltersAndCountedExactlyOnce() {
-        val safeAreaAndTitle = 24.dp + 64.dp
-        assertEquals(12.dp, musicFilterClearance)
-        for (tabHeight in listOf(48.dp, 56.dp, 72.dp)) {
-            val header = safeAreaAndTitle + tabHeight + musicFilterClearance
-            assertEquals(header, musicGridTop(header, filtersVisible = true))
+    @Test fun onlyTheMeasuredTitleAndOneGapSeparateTheGridFromTheTop() {
+        for (titleHeight in listOf(64.dp, 72.dp, 88.dp)) {
+            assertEquals(24.dp + titleHeight + 12.dp, musicGridTop(24.dp + titleHeight))
         }
-        assertEquals(100.dp, musicGridTop(safeAreaAndTitle, filtersVisible = false))
     }
 
     @Test fun menuFollowsTheButtonAndFitsBetweenTheStatusBarAndPlaybackControls() {

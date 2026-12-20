@@ -30,7 +30,7 @@ import dev.chengeeker.lucent.review.hapticClick
 import kotlin.math.roundToInt
 
 internal val AlbumPreferences.canChooseStartPage: Boolean
-    get() = if (pureMusic) MusicDestination.entries.size > 1 else visibleTabs.size > 1
+    get() = pureMusic || visibleTabs.size > 1
 
 internal val AlbumPreferences.canChooseTabLayout: Boolean
     get() = enabledMedia.containsAll(LibraryTab.MIXED.kinds)
@@ -79,7 +79,7 @@ internal fun SettingsHome(
         // Personalisation and music belong to one concise action group.
         LucentSection("偏好与功能") {
             if (prefs.canChooseStartPage) {
-                LucentRow("默认打开位置", if (prefs.pureMusic) prefs.musicStart.label(prefs.musicShortcut) else prefs.effectiveDefaultTab.label,
+                LucentRow("默认打开位置", if (prefs.pureMusic) prefs.musicStart.label else prefs.effectiveDefaultTab.label,
                     Icons.Outlined.Home, onClick = { open("defaultTab") })
             }
             LucentRow("个性化", icon = Icons.Outlined.Palette, onClick = { open("appearance") })
@@ -133,8 +133,8 @@ private fun UnavailableMusicHistory(prefs: AlbumPreferences, visibleMusic: List<
 internal fun DefaultTabSettingsPage(prefs: AlbumPreferences, onBack: () -> Unit) {
     SettingsScaffold("默认打开位置", onBack) {
         LucentSection("启动时显示") {
-            if (prefs.pureMusic) MusicDestination.entries.forEach { destination ->
-                LucentOptionRow(destination.label(prefs.musicShortcut), selected = prefs.musicStart == destination) {
+            if (prefs.pureMusic) prefs.musicDestinations.forEach { destination ->
+                LucentOptionRow(destination.label, selected = prefs.musicStart == destination) {
                     prefs.updateMusicStart(destination)
                 }
             } else prefs.visibleTabs.forEach { tab ->
@@ -216,16 +216,7 @@ internal fun MediaTypesPage(prefs: AlbumPreferences, onBack: () -> Unit, report:
                 }, subtitle = "启用音乐首页、曲库和自选底栏入口。听歌记录只存本机。",
                     icon = Icons.Outlined.Headphones)
                 if (prefs.pureMusic && !LocalLyricsLocked.current) {
-                    LucentChoiceRow(
-                        title = "悬浮底栏第三项",
-                        value = prefs.musicShortcut,
-                        icon = Icons.Outlined.ViewWeek,
-                        options = musicShortcutOptions.map { LucentChoice(it, it.label) },
-                        onSelect = { section ->
-                            runCatching { prefs.updateMusicShortcut(section) }
-                                .onFailure { report("无法保存底栏入口，请重试。") }
-                        },
-                    )
+                    MusicBarSettings(prefs, report)
                 }
             }
         } else if (prefs.canChooseTabLayout && !LocalLyricsLocked.current) LucentSection("底栏入口") {

@@ -10,7 +10,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -67,13 +66,17 @@ internal fun MusicModeBar(navigation: MusicNavigation, selecting: Boolean, onAct
         val actions = listOf(Icons.Outlined.Info, Icons.Outlined.Delete)
         ReviewBottomBar(-1, true, style.glass, style.translucent, listOf("属性", "删除"), actions, actions, onAction)
     } else {
-        ReviewBottomBar(navigation.destination.ordinal, true, style.glass, style.translucent,
-            names = MusicDestination.entries.map { it.barLabel(navigation.shortcut) },
-            inactive = listOf(Icons.Outlined.Home, Icons.Outlined.LibraryMusic, navigation.shortcut.shortcutIcon(false)),
-            active = listOf(Icons.Filled.Home, Icons.Filled.LibraryMusic, navigation.shortcut.shortcutIcon(true)),
-        ) { target ->
-            focus.clearFocus()
-            navigation.select(MusicDestination.entries[target])
+        val tabs = navigation.destinations
+        // The glass bar caches its gesture targets and artwork. Invalidate both on a same-size swap too.
+        key(tabs) {
+            ReviewBottomBar(tabs.indexOf(navigation.destination), true, style.glass, style.translucent,
+                names = tabs.map { it.barLabel },
+                inactive = tabs.map { it.section?.shortcutIcon(false) ?: Icons.Outlined.Home },
+                active = tabs.map { it.section?.shortcutIcon(true) ?: Icons.Filled.Home },
+            ) { target ->
+                focus.clearFocus()
+                tabs.getOrNull(target)?.let(navigation::select)
+            }
         }
     }
 }
@@ -114,7 +117,7 @@ internal fun MusicBrowser(
     val focus = LocalFocusManager.current
     val motion = LocalLucentStyle.current.motion
     val day = musicDay()
-    val sort = prefs.librarySort(LibraryTab.MUSIC)
+    val sort = prefs.musicBrowserSort
     var catalog by remember(media) { mutableStateOf<MusicCatalog?>(null) }
     var mix by remember(media) { mutableStateOf(emptyList<MusicTrack>()) }
     var hasAddedDates by remember(media) { mutableStateOf(false) }
@@ -156,9 +159,7 @@ internal fun MusicBrowser(
     }
     val detail = navigation.detail
     val page = MusicPage(destination, navigation.section, detail)
-    val sections = remember(navigation.shortcut) { librarySections(navigation.shortcut) }
     val holder = rememberSaveableStateHolder()
-    val tabs = rememberLazyListState()
     BackHandler(enabled = active && !selecting && (navigation.searching || detail != null ||
         navigation.section != null || destination != MusicDestination.HOME)) {
         focus.clearFocus()
@@ -175,7 +176,8 @@ internal fun MusicBrowser(
             val direction = when {
                 targetState.detail != null -> 1
                 initialState.detail != null -> -1
-                else -> targetState.destination.ordinal.compareTo(initialState.destination.ordinal)
+                else -> navigation.destinations.indexOf(targetState.destination)
+                    .compareTo(navigation.destinations.indexOf(initialState.destination))
             }
             if (!motion) EnterTransition.None togetherWith ExitTransition.None
             else (fadeIn(tween(190)) + slideInHorizontally(tween(220)) { it * direction / 8 }) togetherWith
@@ -191,7 +193,6 @@ internal fun MusicBrowser(
         val homeChild = screen.destination == MusicDestination.HOME && screen.section != null
         val home = screen.destination == MusicDestination.HOME && !homeChild && screen.detail == null && !showingResults
         val section = screen.section.takeIf { screen.detail == null && !showingResults }
-        val tabsVisible = !selecting && !searching && screen.destination == MusicDestination.LIBRARY && section != null
         val ranked = if (screen.detail == TOP_KEY) prefs.mostPlayedSongs else emptyList()
         val group = remember(library, screen.detail, mix, recent, ranked, suggestions, hasAddedDates) {
             when (val key = screen.detail) {
@@ -244,8 +245,8 @@ internal fun MusicBrowser(
             if (!interactive || selecting) return
             focus.clearFocus()
             navigation.closeSearch()
-            if (key == HISTORY_KEY && navigation.shortcut == MusicSection.RECENT)
-                navigation.select(MusicDestination.SHORTCUT)
+            if (key == HISTORY_KEY && MusicDestination.RECENT in navigation.destinations)
+                navigation.select(MusicDestination.RECENT)
             else navigation.detail = key
         }
         val body: @Composable () -> Unit = {
@@ -279,7 +280,7 @@ internal fun MusicBrowser(
                     restore = onRestoreMusic.takeIf { musicDismissed }, settings = onSettings,
                 ) else MusicBrowserHeader(
                     title = group?.title ?: if (homeChild) screen.section!!.label
-                        else screen.destination.label(navigation.shortcut),
+                        else screen.destination.label,
                     back = if (screen.detail != null || homeChild) navigation::back else null,
                     onSearch = if (screen.detail == null && !homeChild) navigation::startSearch else null,
                     selectedCount = if (selecting) selected.size else null,
@@ -299,7 +300,6 @@ internal fun MusicBrowser(
                         }
                     }),
                 )
-                if (tabsVisible && section != null) MusicSectionTabs(sections, section, tabs, navigation::library)
             }) { top, sorting, openSort ->
                 ReadingRefresh(
                     isRefreshing = loading, onRefresh = hapticClick(onRefresh), modifier = Modifier.fillMaxSize(),
@@ -326,7 +326,7 @@ internal fun MusicBrowser(
                                 if (interactive) { focus.clearFocus(); onSelect(it) }
                             },
                             onAudio = play, onPlayAlbum = { requestPlayback(it, 0, albumOrder = true) }, onShuffle = shuffle,
-                            openGroup = ::openGroup, tabsVisible = tabsVisible, onSort = openSort,
+                            openGroup = ::openGroup, onSort = openSort,
                         )
                     }
                 }

@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -130,21 +129,66 @@ class MusicBrowserScaffoldTest {
         ui.runOnIdle { assertEquals(MusicDestination.LIBRARY, navigation.destination) }
     }
 
-    @Test fun gridScrollsBehindMeasuredFiltersWithoutTappingThroughThem() {
+    @Test fun musicBarPickerKeepsACancellableDraftAndReflectsEnabledTabsInSelectionOrder() {
+        val prefs = AlbumPreferences(ui.activity)
+        prefs.setMediaEnabled(MediaKind.VIDEO, false)
+        prefs.setMediaEnabled(MediaKind.IMAGE, false)
+        prefs.updatePureMusic(true)
+        val nav = MusicNavigation(MusicDestination.HOME)
+        ui.setContent {
+            CompositionLocalProvider(LocalLucentStyle provides LucentStyle(glass = false, motion = false, haptics = false)) {
+                MaterialTheme {
+                    LaunchedEffect(prefs.musicShortcuts) { nav.updateShortcuts(prefs.musicShortcuts) }
+                    Box(Modifier.fillMaxSize()) {
+                        MusicBarSettings(prefs) { error(it) }
+                        Box(Modifier.align(Alignment.BottomCenter)) { MusicModeBar(nav, false) {} }
+                    }
+                }
+            }
+        }
+        fun item(label: String) = ui.onNode(hasText(label) and isToggleable())
+        val open = ui.onNodeWithText("悬浮底栏显示内容")
+        open.performClick()
+        item("歌手").assertIsOn()
+        item("文件夹").performClick()
+        item("专辑").performClick()
+        item("收藏").assertIsNotEnabled()
+        item("歌手").performClick()
+        item("收藏").assertIsEnabled().performClick()
+        ui.onNodeWithText("取消").performClick()
+        ui.runOnIdle { assertEquals(listOf(MusicDestination.ARTISTS), prefs.musicShortcuts) }
+        open.performClick()
+        item("文件夹").performClick()
+        item("专辑").performClick()
+        ui.onNodeWithText("确定").performClick()
+        ui.onNodeWithText("首页 · 曲库 · 歌手 · 文件夹 · 专辑").assertExists()
+        ui.onNodeWithText("文件夹").performClick()
+        ui.runOnIdle { assertEquals(MusicDestination.FOLDERS, nav.destination) }
+        open.performClick()
+        item("专辑").performClick()
+        item("歌手").performClick()
+        item("文件夹").performClick()
+        ui.onNodeWithText("确定").performClick()
+        ui.onNodeWithText("首页 · 曲库").assertExists()
+        ui.onNodeWithText("文件夹").assertDoesNotExist()
+        ui.runOnIdle {
+            assertEquals(fixedMusicTabs, nav.destinations)
+            assertEquals(MusicDestination.LIBRARY, nav.destination)
+        }
+    }
+
+    @Test fun gridScrollsBehindTheMeasuredHeaderWithoutTappingThroughIt() {
         val prefs = AlbumPreferences(ui.activity)
         var glass by mutableStateOf(false)
         var titleHeight by mutableStateOf(64.dp)
-        val sections = listOf(MusicSection.SONGS, MusicSection.ALBUMS, MusicSection.ARTISTS)
-        var selected by mutableStateOf(MusicSection.SONGS)
         var taps = 0
         ui.setContent {
             CompositionLocalProvider(LocalLucentStyle provides LucentStyle(glass = glass, motion = false)) {
                 MaterialTheme {
                     MusicBrowserScaffold(prefs, 96.dp, true, header = {
-                        Spacer(Modifier.height(titleHeight))
-                        MusicSectionTabs(sections, selected, rememberLazyListState()) { selected = it }
+                        Text("曲库", Modifier.fillMaxWidth().height(titleHeight))
                     }) { _, _, _ ->
-                        val top = musicGridTop(LocalContentTop.current, filtersVisible = true)
+                        val top = musicGridTop(LocalContentTop.current)
                         LazyVerticalGrid(GridCells.Fixed(1), modifier = Modifier.fillMaxSize().testTag("grid"),
                             contentPadding = PaddingValues(top = top)) {
                             items(30) { i ->
@@ -155,7 +199,7 @@ class MusicBrowserScaffoldTest {
                 }
             }
         }
-        fun bottom() = ui.onNodeWithText("歌曲").getUnclippedBoundsInRoot().bottom
+        fun bottom() = ui.onNodeWithText("曲库").getUnclippedBoundsInRoot().bottom
         fun rowTop(i: Int) = ui.onNodeWithText("歌曲 $i").getUnclippedBoundsInRoot().top
         val initial = bottom()
         assertEquals(12f, (rowTop(0) - initial).value, 1f)
@@ -167,9 +211,9 @@ class MusicBrowserScaffoldTest {
         grid.performScrollToIndex(2)
         assertEquals(pinned, bottom())
         assertTrue(rowTop(1) < pinned)
-        ui.onNodeWithText("专辑").performTouchInput { click(center) }
-        ui.onNodeWithText("专辑").assertIsSelected()
-        val touchY = pinned + 6.dp - grid.getUnclippedBoundsInRoot().top
+        ui.onNodeWithText("专辑").assertDoesNotExist()
+        ui.onNodeWithText("歌曲").assertDoesNotExist()
+        val touchY = pinned - 6.dp - grid.getUnclippedBoundsInRoot().top
         grid.performTouchInput { click(Offset(center.x, touchY.toPx())) }
         ui.runOnIdle { assertEquals(0, taps) }
         grid.performTouchInput { click(center) }
@@ -179,6 +223,10 @@ class MusicBrowserScaffoldTest {
     @Test fun sortMenuFollowsItsButtonAndClosesOnBackOrLossOfInteractivity() {
         val activity = ui.activity
         val prefs = AlbumPreferences(activity)
+        prefs.setMediaEnabled(MediaKind.VIDEO, false)
+        prefs.setMediaEnabled(MediaKind.IMAGE, false)
+        prefs.updatePureMusic(true)
+        val ordinary = prefs.librarySort(LibraryTab.MUSIC)
         var active by mutableStateOf(true)
         ui.setContent {
             CompositionLocalProvider(LocalLucentStyle provides LucentStyle(glass = true, motion = false, haptics = false)) {
@@ -201,11 +249,17 @@ class MusicBrowserScaffoldTest {
         sortByName.assertDoesNotExist()
         button.performClick()
         sortByName.performClick()
-        ui.runOnIdle { assertEquals(LibrarySort(AlbumSort.NAME, true), prefs.librarySort(LibraryTab.MUSIC)) }
+        ui.runOnIdle {
+            assertEquals(LibrarySort(AlbumSort.NAME, true), prefs.musicBrowserSort)
+            assertEquals(ordinary, prefs.librarySort(LibraryTab.MUSIC))
+        }
         sortByName.assertDoesNotExist()
         button.performClick()
         sortByName.performClick()
-        ui.runOnIdle { assertEquals(LibrarySort(AlbumSort.NAME, false), prefs.librarySort(LibraryTab.MUSIC)) }
+        ui.runOnIdle {
+            assertEquals(LibrarySort(AlbumSort.NAME, false), prefs.musicBrowserSort)
+            assertEquals(ordinary, prefs.librarySort(LibraryTab.MUSIC))
+        }
         sortByName.assertDoesNotExist()
         button.performClick()
         sortByName.assertExists()

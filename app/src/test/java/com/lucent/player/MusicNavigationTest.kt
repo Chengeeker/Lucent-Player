@@ -13,21 +13,36 @@ class MusicNavigationTest {
         restore(requireNotNull(scope.save(navigation)))!!
     }
 
-    @Test fun homeAndLibraryAreFixedAndTheShortcutDoesNotDuplicateALibraryFilter() {
-        assertEquals(listOf("首页", "曲库", "歌手"), MusicDestination.entries.map { it.label(MusicSection.ARTISTS) })
-        for (pin in musicShortcutOptions) {
-            val filters = librarySections(pin)
-            assertEquals(MusicSection.SONGS, filters.first())
-            assertFalse(pin in filters)
-            assertTrue(filters.size in 3..4)
-            assertFalse(MusicSection.FAVORITES in filters || MusicSection.RECENT in filters)
-            val nav = MusicNavigation(MusicDestination.HOME, pin)
-            nav.library(pin)
-            assertEquals(MusicDestination.SHORTCUT, nav.destination)
-            assertEquals(pin, nav.section)
+    @Test fun libraryAlwaysOpensSongsAndZeroToThreeExtrasKeepTheirChosenOrder() {
+        assertEquals(listOf("首页", "曲库", "歌手"),
+            MusicNavigation(MusicDestination.HOME).destinations.map { it.label })
+        val extras = listOf(MusicDestination.YEARS, MusicDestination.ALBUMS, MusicDestination.FOLDERS)
+        for (count in 0..3) {
+            val pins = extras.take(count)
+            val nav = MusicNavigation(MusicDestination.HOME, pins)
+            assertEquals(fixedMusicTabs + pins, nav.destinations)
+            for (pin in pins) {
+                nav.library(requireNotNull(pin.section))
+                val restored = recreate(nav)
+                assertEquals(nav.destinations, restored.destinations)
+                assertEquals(pin, restored.destination)
+                assertEquals(pin.section, restored.section)
+            }
             nav.select(MusicDestination.LIBRARY)
             assertEquals(MusicSection.SONGS, nav.section)
+            nav.select(MusicDestination.GENRES)
+            assertEquals(MusicSection.SONGS, nav.section)
+            assertEquals(nav.destinations, recreate(nav).destinations)
         }
+    }
+
+    @Test fun invalidOrRepeatedTabsCannotDisplaceFixedEntriesOrExceedFive() {
+        val pins = musicShortcutsFrom("HOME,FOLDERS,FOLDERS,LIBRARY,obsolete,YEARS,ALBUMS,ARTISTS")
+        assertEquals("FOLDERS,YEARS,ALBUMS", pins.encodeMusicShortcuts())
+        assertEquals(5, MusicNavigation(MusicDestination.HOME, MusicDestination.entries).destinations.size)
+        assertTrue(musicShortcutsFrom("", "ARTISTS").isEmpty())
+        assertEquals(listOf(MusicDestination.RECENT), musicShortcutsFrom(null, "RECENT"))
+        assertEquals(listOf(MusicDestination.ARTISTS), musicShortcutsFrom("broken"))
     }
 
     @Test fun homeSubcategoriesAndTheirAlbumsReturnInOrder() {
@@ -77,16 +92,15 @@ class MusicNavigationTest {
 
     @Test fun barLabelsStayShortWhilePageTitlesRemainDescriptive() {
         for (pin in musicShortcutOptions) {
-            assertTrue(MusicDestination.SHORTCUT.barLabel(pin).length <= 3)
-            assertEquals(pin.label, MusicDestination.SHORTCUT.label(pin))
+            assertTrue(pin.barLabel.length <= 3)
+            assertEquals(pin.label, pin.section?.label)
         }
-        assertEquals("最近", MusicDestination.SHORTCUT.barLabel(MusicSection.RECENT))
+        assertEquals("最近", MusicDestination.RECENT.barLabel)
     }
 
     @Test fun searchIsTransientAndReturnsToItsActualOrigin() {
         for (start in MusicDestination.entries) {
-            val nav = MusicNavigation(start)
-            if (start == MusicDestination.LIBRARY) nav.library(MusicSection.FOLDERS)
+            val nav = MusicNavigation(start, listOf(start))
             val section = nav.section
             nav.startSearch()
             nav.query = "橘月"
@@ -107,19 +121,43 @@ class MusicNavigationTest {
         }
     }
 
-    @Test fun pinningTheOpenCategoryKeepsItReachableAndReleasesItsOldTab() {
+    @Test fun pinningOrReorderingKeepsTheOpenAlbumAndRemovingItClearsStaleContent() {
         val nav = MusicNavigation(MusicDestination.LIBRARY)
         nav.library(MusicSection.ALBUMS)
+        assertEquals(MusicDestination.HOME, nav.destination)
         nav.detail = "album:1"
-        nav.pin(MusicSection.ALBUMS)
+        val pins = listOf(MusicDestination.ARTISTS, MusicDestination.ALBUMS)
+        nav.updateShortcuts(pins)
+        nav.updateShortcuts(pins.reversed())
         assertEquals("album:1", nav.detail)
-        assertEquals(MusicDestination.SHORTCUT, nav.destination)
+        assertEquals(MusicDestination.ALBUMS, nav.destination)
         nav.back()
         assertEquals(MusicSection.ALBUMS, nav.section)
-        nav.select(MusicDestination.LIBRARY)
+        nav.startSearch()
+        nav.query = "album"
+        nav.updateShortcuts(emptyList())
+        assertEquals(MusicDestination.LIBRARY, nav.destination)
         assertEquals(MusicSection.SONGS, nav.section)
-        nav.pin(MusicSection.SONGS)
-        assertEquals(MusicSection.ALBUMS, nav.shortcut)
+        assertFalse(nav.searching)
+        assertEquals("", nav.query)
+        assertFalse(nav.searchFocusRequested)
+        nav.updateShortcuts(pins)
+        nav.select(MusicDestination.ALBUMS)
+        nav.detail = "album:2"
+        nav.updateShortcuts(listOf(MusicDestination.FOLDERS))
+        assertNull(nav.detail)
+        assertEquals(MusicDestination.LIBRARY, nav.destination)
+    }
+
+    @Test fun restoringAnOldFilterOrShortcutDoesNotLeaveHiddenTabsOrRequestTheKeyboard() {
+        val pin = MusicNavigation.Saver.restore(listOf("SHORTCUT", "SONGS", "folder:1", "", "FOLDERS"))!!
+        assertEquals(MusicDestination.FOLDERS, pin.destination)
+        assertEquals("folder:1", pin.detail)
+        val album = MusicNavigation.Saver.restore(listOf("LIBRARY", "ALBUMS", "album:1", "", "FOLDERS"))!!
+        assertEquals(MusicSection.ALBUMS, album.section)
+        assertEquals("album:1", album.detail)
+        album.select(MusicDestination.LIBRARY)
+        assertEquals(MusicSection.SONGS, album.section)
         val old = MusicNavigation.Saver.restore(listOf("SEARCH", "SONGS", "", "旧搜索"))!!
         assertEquals(MusicDestination.LIBRARY, old.destination)
         assertFalse(old.searching)

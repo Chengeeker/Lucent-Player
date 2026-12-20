@@ -39,7 +39,8 @@ import dev.chengeeker.lucent.LucentIcon
 import dev.chengeeker.lucent.lucentClick
 import dev.chengeeker.lucent.review.reviewWeight
 
-private val bannerShape = RoundedCornerShape(26)
+// Keep the same proportion on the short landscape banner and in the profile editor.
+internal val musicBannerShape = RoundedCornerShape(22)
 
 @Composable
 internal fun MusicHomeHeader(
@@ -88,7 +89,7 @@ internal fun MusicProfilePreview(
             .coerceAtLeast(74.dp * LocalDensity.current.fontScale.coerceAtMost(1.65f))
         val scrim = Color(0xFF120F1C)
         val shadow = Shadow(Color.Black.copy(alpha = .48f), Offset(0f, 1.5f), 5f)
-        Box(Modifier.fillMaxWidth().height(height).clip(bannerShape)
+        Box(Modifier.fillMaxWidth().height(height).clip(musicBannerShape)
             .background(MaterialTheme.colorScheme.primaryContainer)) {
             val custom = profile.banner
             if (custom != null) {
@@ -142,7 +143,7 @@ internal fun MusicWelcome(
     val compact = headroom < 190.dp
     val heightLimit = if (wide) headroom.coerceIn(98.dp, 250.dp) else 250.dp
     val banner: @Composable () -> Unit = {
-        MusicProfilePreview(profile, Modifier.fillMaxWidth().clip(bannerShape)
+        MusicProfilePreview(profile, Modifier.fillMaxWidth().clip(musicBannerShape)
             .lucentClick(role = Role.Button, onClick = edit)
             .semantics { contentDescription = "编辑昵称、头像和首页封面" }, heightLimit)
     }
