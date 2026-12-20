@@ -32,12 +32,15 @@ fun PageStack(routes: List<ReviewRoute>, content: @Composable (ReviewRoute) -> U
     val motion = dev.chengeeker.lucent.LocalLucentStyle.current.motion
     val mounted = remember(routes.firstOrNull()?.key) { mutableStateListOf<ReviewRoute>().apply { addAll(routes) } }
     val liveKeys = routes.map { it.key }
-    SideEffect { routes.forEach { if (it !in mounted) mounted.add(it) } }
+    SideEffect {
+        if (!motion) mounted.removeAll { it.key !in liveKeys }
+        routes.forEach { if (it !in mounted) mounted.add(it) }
+    }
     val host = LocalLifecycleOwner.current
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
     // A pushed route must participate in hit testing on the first recomposition,
     // without waiting for a second layout pass. Keep outgoing routes for their exit.
-    val pages = mounted.toList() + routes.filterNot { it in mounted }
+    val pages = if (motion) mounted.toList() + routes.filterNot { it in mounted } else routes
     Box(Modifier.fillMaxSize().clipToBounds()) {
         pages.forEach { route -> key(route.key) {
             val live = route.key in liveKeys
@@ -56,7 +59,7 @@ fun PageStack(routes: List<ReviewRoute>, content: @Composable (ReviewRoute) -> U
             SideEffect { owner.lifecycle.currentState = if (active) host.lifecycle.currentState else minOf(host.lifecycle.currentState, Lifecycle.State.CREATED) }
             LaunchedEffect(live, route.backProgress, motion) {
                 if (live && route.backProgress != null) offset.snapTo(route.backProgress!!.coerceIn(0f, 1f))
-                else if (!motion) { offset.snapTo(if (live) 0f else 1f); if (!live) mounted.remove(route) }
+                else if (!motion) offset.snapTo(0f)
                 else if (live) offset.animateTo(0f, tween(320, easing = CubicBezierEasing(.215f, .61f, .355f, 1f)))
                 else { offset.animateTo(1f, tween(220, easing = CubicBezierEasing(.55f, .055f, .675f, .19f))); mounted.remove(route) }
             }
