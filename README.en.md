@@ -31,4 +31,4 @@ Download the APK from [GitHub Releases](https://github.com/Chengeeker/Lucent-Pla
 
 The app uses Kotlin, Jetpack Compose, Media3, and Coil. See [DEVELOPMENT.md](DEVELOPMENT.md) for build instructions.
 
-Licensed under the [MIT License](LICENSE). See [NOTICE.md](NOTICE.md) for attribution and third-party notices.
+Licensed under the [MITNC-1.0 License](LICENSE). See [NOTICE.md](NOTICE.md) for attribution and third-party notices.

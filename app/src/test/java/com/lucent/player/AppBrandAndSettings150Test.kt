@@ -40,7 +40,7 @@ class AppBrandAndSettings150Test {
         assertFalse(about.contains("VERSION_CODE"))
         assertFalse(about.contains("WebAlbum", ignoreCase = true))
         assertTrue(about.contains("R.raw.lucent_player_license"))
-        assertTrue(appFile("src/main/res/raw/lucent_player_license.txt").readText().startsWith("MIT License"))
+        assertTrue(appFile("src/main/res/raw/lucent_player_license.txt").readText().startsWith("MIT + NO CLAUDE License (MITNC-1.0)"))
         assertTrue(about.contains("LucentSection(\"界面与技术\")"))
     }
 

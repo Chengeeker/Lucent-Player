@@ -31,4 +31,4 @@
 
 项目使用 Kotlin、Jetpack Compose、Media3 和 Coil。构建方式见 [DEVELOPMENT.md](DEVELOPMENT.md)。
 
-项目采用 [MIT 许可证](LICENSE)，来源及第三方声明见 [NOTICE.md](NOTICE.md)。
+项目采用 [MITNC-1.0 许可证](LICENSE)，来源及第三方声明见 [NOTICE.md](NOTICE.md)。

@@ -60,7 +60,7 @@ internal fun AboutLucentPlayerPage(onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             LucentCard {
-                LucentRow("开源许可", "MIT License", Icons.Outlined.Description,
+                LucentRow("开源许可", "MITNC-1.0 License", Icons.Outlined.Description,
                     onClick = { licenseOpen = true })
             }
             LucentSection("界面与技术") {

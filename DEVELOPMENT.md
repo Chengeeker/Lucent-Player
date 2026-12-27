@@ -10,4 +10,4 @@ APK 默认由 GitHub Actions 的 [Android preview](.github/workflows/android-pre
 
 ## 开发检查
 
-界面设置交互见 [设置交互规范](docs/SETTINGS_SELECTION_SPEC.md)。关于页的 MIT 许可资源与根目录 [LICENSE](LICENSE) 一致。
+界面设置交互见 [设置交互规范](docs/SETTINGS_SELECTION_SPEC.md)。关于页的 MITNC-1.0 许可资源与根目录 [LICENSE](LICENSE) 一致。
